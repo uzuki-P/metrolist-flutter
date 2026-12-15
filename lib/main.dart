@@ -25,14 +25,22 @@ Future<void> main() async {
   // When launched directly by the user (not as child of the Kotlin backend),
   // spawn the Kotlin backend with METROLIST_MYGO pointing back to this binary.
   final env = Platform.environment;
-  if ((env['METROLIST_MYGO'] ?? '').isEmpty && (env['METROLIST_STANDALONE'] ?? '').isEmpty) {
+  if ((env['METROLIST_MYGO'] ?? '').isEmpty &&
+      (env['METROLIST_STANDALONE'] ?? '').isEmpty) {
     final backend = _findBackendExecutable();
     if (backend != null) {
+      final dataHome = Platform.isWindows
+          ? env['LOCALAPPDATA']
+          : env['XDG_DATA_HOME'] ?? '${env['HOME']}/.local/share';
+      final profile = Directory('$dataHome/Metrolist Flutter/profile');
+      await profile.create(recursive: true);
+      await File('${profile.path}/portable.txt').create();
       await Process.start(
         backend,
         const [],
         environment: {
           ...env,
+          'APPIMAGE': '${profile.path}/player',
           'METROLIST_MYGO': Platform.resolvedExecutable,
         },
         mode: ProcessStartMode.detached,
@@ -66,7 +74,7 @@ class MetrolistApp extends StatelessWidget {
       animation: ctrl,
       builder: (context, _) {
         return MaterialApp(
-          title: 'Metrolist+ · Flutter 14.2.0',
+          title: 'Metrolist+ · Flutter 14.2.1',
           debugShowCheckedModeBanner: false,
           themeMode: _themeMode(ctrl.themeMode),
           theme: MetrolistTheme.build(ctrl.lightScheme),

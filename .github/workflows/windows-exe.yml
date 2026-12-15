@@ -1,0 +1,85 @@
+name: windows-exe
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", ".scratch/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: windows-exe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: uzuki-P/Metrolist
+          ref: 097d9b19962b348c916cba3de6d4ff961cb659dc
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: client
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Apply the Flutter adapter to the disposable engine checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest=desktopApp/src/jvmMain/kotlin/com/metrolist/desktop
+          git apply --ignore-space-change client/backend/backend.patch
+          git apply --ignore-space-change --directory="$dest/storage" client/backend/download.patch
+          cp client/backend/*.kt "$dest/"
+          version=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' client/pubspec.yaml)
+          sed -i "s/^appVersion=.*/appVersion=$version/" gradle.properties
+
+      - name: Set timezone
+        run: tzutil /s "SE Asia Standard Time"
+
+      - name: Prepare desktop FFmpeg
+        uses: ./.github/actions/desktop-ffmpeg
+        with:
+          platform: windows-x86_64
+
+      - name: Prepare CI Gradle
+        uses: ./.github/actions/prepare-ci-gradle
+        with:
+          cache-scope: plus-desktop-windows
+          persist-configuration-cache: 'false'
+
+      - name: Generate installer icons
+        uses: ./.github/actions/generate-icons
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: metro-wv2-helper/global.json
+
+      - name: Build Windows login helper
+        shell: pwsh
+        working-directory: metro-wv2-helper
+        run: |
+          $output = "../desktopApp/src/desktopMain/resources/windows"
+          dotnet publish "metro-wv2-helper.csproj" --configuration Release --runtime win-x64 --self-contained true --output $output -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -p:PublishReadyToRun=true
+          if ($LASTEXITCODE -ne 0) { throw "Windows login helper build failed with exit code $LASTEXITCODE" }
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+          cache: true
+      - uses: extractions/setup-just@v3
+      - name: Build and stage EXE
+        working-directory: client
+        env:
+          METROLIST_ENGINE: ${{ github.workspace }}
+        run: just build-exe
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metrolist-flutter-exe
+          path: client/_apk/*.exe
+          if-no-files-found: error
+          retention-days: 7

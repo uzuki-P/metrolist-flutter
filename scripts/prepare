@@ -21,3 +21,5 @@ trap 'rm -f "$tmp"' EXIT
 git -C "$source_repo" show "$revision:$download" >"$tmp"
 patch -s "$tmp" <backend/download.patch
 if ! cmp -s "$tmp" "$base/$download"; then cp "$tmp" "$base/$download"; fi
+version=$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml)
+sed -i "s/^appVersion=.*/appVersion=$version/" "$base/gradle.properties"

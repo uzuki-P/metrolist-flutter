@@ -25,3 +25,18 @@ dev backup="": build-linux
     mkdir -p -m 700 profile
     touch profile/portable.txt
     cd build/backend && APPIMAGE="$(realpath ../../profile/player)" METROLIST_BACKUP="{{backup}}" METROLIST_MYGO="$(realpath ../../build/linux/x64/release/bundle/metrolist_flutter)" {{gradle}} --no-configuration-cache :desktopApp:run
+
+# Build and stage the per-user Windows installer.
+[windows]
+build-exe:
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-exe.ps1
+
+# Install the current Windows build over the previous version.
+[windows]
+update-exe: build-exe
+    powershell.exe -NoProfile -Command "Start-Process -Wait (Get-ChildItem _apk/*.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName"
+
+# Fetch the Windows installer for the pushed commit.
+[linux]
+ci-exe:
+    bash scripts/ci-exe
