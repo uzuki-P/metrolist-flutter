@@ -1,183 +1,746 @@
+import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
+import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
 
-class NowPlayingView extends StatelessWidget {
+class NowPlayingView extends StatefulWidget {
   const NowPlayingView({super.key, required this.ctrl, required this.compact});
+
   final MetrolistController ctrl;
   final bool compact;
 
   @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final artSize = compact ? 230.0 : 340.0;
-    final isQueue = ctrl.route == 'queue' || ctrl.sideSheet == 'queue';
-    final isLyrics = ctrl.route == 'lyrics' || ctrl.sideSheet == 'lyrics';
+  State<NowPlayingView> createState() => _NowPlayingViewState();
+}
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        IconButton.filledTonal(
-          onPressed: ctrl.goBack,
-          icon: const Icon(Icons.arrow_back_rounded),
-          tooltip: ctrl.label('back', 'Back'),
+class _NowPlayingViewState extends State<NowPlayingView>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _wideLyricsCtrl;
+  late final CurvedAnimation _wideLyricsAnim;
+
+  bool get _lyricsOpen => widget.ctrl.sideSheet == 'lyrics';
+
+  List<LyricLine> get _activeLyrics =>
+      widget.ctrl.sheetLyrics.isNotEmpty ? widget.ctrl.sheetLyrics : widget.ctrl.lyrics;
+
+  @override
+  void initState() {
+    super.initState();
+    _wideLyricsCtrl = AnimationController(
+      vsync: this,
+      duration: MetrolistMotion.wideLyricsDuration,
+      value: _lyricsOpen ? 1.0 : 0.0,
+    );
+    _wideLyricsAnim = CurvedAnimation(
+      parent: _wideLyricsCtrl,
+      curve: MetrolistMotion.wideLyricsCurve,
+      reverseCurve: MetrolistMotion.wideLyricsCurve.flipped,
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncLyricsAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant NowPlayingView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncLyricsAnimation();
+  }
+
+  void _syncLyricsAnimation() {
+    final target = _lyricsOpen ? 1.0 : 0.0;
+    if (_wideLyricsCtrl.value == target && !_wideLyricsCtrl.isAnimating) return;
+    final reduced = MetrolistMotion.isReducedMotion(context);
+    if (reduced) {
+      _wideLyricsCtrl.value = target;
+    } else if (_lyricsOpen) {
+      _wideLyricsCtrl.forward();
+    } else {
+      _wideLyricsCtrl.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _wideLyricsAnim.dispose();
+    _wideLyricsCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.ctrl;
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): c.goBack,
+      },
+      child: AnimatedContainer(
+        duration: MetrolistMotion.duration(
+          context,
+          const Duration(milliseconds: 500),
         ),
-        Expanded(
-          child: Center(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+        curve: MetrolistMotion.fastEffectsCurve,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: RadialGradient(
+            center: const Alignment(-0.45, -0.35),
+            radius: 1.35,
+            colors: [
+              cs.primaryContainer.withValues(alpha: isDark ? 0.28 : 0.34),
+              cs.secondaryContainer.withValues(alpha: isDark ? 0.14 : 0.18),
+              cs.surface.withValues(alpha: 0.0),
+            ],
+          ),
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final maxW = constraints.maxWidth;
+            final maxH = constraints.maxHeight;
+            final isWide = AdaptiveLayoutMetrics.isWideNowPlaying(maxW, maxH);
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                MetrolistArtwork(url: ctrl.track.art, size: artSize, radius: 20),
-                const SizedBox(width: 36),
-                Flexible(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 460),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    ctrl.track.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 24,
-                                      fontWeight: FontWeight.bold,
-                                      color: cs.onSurface,
-                                    ),
-                                  ),
-                                  if (ctrl.track.artist.isNotEmpty)
-                                    Text(
-                                      ctrl.track.artist,
-                                      style: TextStyle(fontSize: 15, color: cs.onSurfaceVariant),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            IconButton.filledTonal(
-                              onPressed: () => ctrl.send('like'),
-                              style: IconButton.styleFrom(
-                                backgroundColor: ctrl.liked ? cs.primary : cs.secondaryContainer,
-                                foregroundColor: ctrl.liked ? cs.onPrimary : cs.onSecondaryContainer,
-                              ),
-                              icon: Icon(
-                                ctrl.liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                              ),
-                            ),
-                          ],
+                // Top action bar: back button + optional lyrics toggle hint
+                Row(
+                  children: [
+                    IconButton.filledTonal(
+                      onPressed: c.goBack,
+                      icon: const Icon(Icons.arrow_back_rounded),
+                      tooltip: c.label('back', 'Back'),
+                    ),
+                    const Spacer(),
+                    if (c.track.album.isNotEmpty)
+                      Flexible(
+                        child: Text(
+                          c.track.album,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: cs.onSurfaceVariant,
+                          ),
                         ),
-                        const SizedBox(height: 14),
-                        ExpressiveSeekBar(
-                          value: ctrl.seekFraction,
-                          onChangeStart: () => ctrl.draggingSeek = true,
-                          onChanged: ctrl.previewSeekFraction,
-                          onChangeEnd: (v) {
-                            ctrl.draggingSeek = false;
-                            ctrl.seekToFraction(v);
-                          },
-                        ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              formatClock((ctrl.durationMs * ctrl.seekFraction).round()),
-                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                            ),
-                            Text(
-                              formatClock(ctrl.durationMs),
-                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            SizedBox(
-                              width: 76,
-                              height: 52,
-                              child: FilledButton.tonal(
-                                onPressed: () => ctrl.send('previous'),
-                                child: const Icon(Icons.skip_previous_rounded, size: 24),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: SizedBox(
-                                height: 52,
-                                child: FilledButton.icon(
-                                  onPressed: ctrl.togglePlay,
-                                  icon: Icon(
-                                    ctrl.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                  ),
-                                  label: Text(ctrl.playing ? 'Pause' : 'Play'),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            SizedBox(
-                              width: 76,
-                              height: 52,
-                              child: FilledButton.tonal(
-                                onPressed: () => ctrl.send('next'),
-                                child: const Icon(Icons.skip_next_rounded, size: 24),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            ConnectedSegmentButton(
-                              icon: Icons.queue_music_rounded,
-                              tooltip: 'Queue',
-                              active: isQueue,
-                              position: 0,
-                              onTap: () => ctrl.toggleSheet('queue', compact: compact),
-                            ),
-                            const SizedBox(width: 3),
-                            ConnectedSegmentButton(
-                              icon: Icons.lyrics_rounded,
-                              tooltip: 'Lyrics',
-                              active: isLyrics,
-                              position: 1,
-                              onTap: () => ctrl.toggleSheet('lyrics', compact: compact),
-                            ),
-                            const SizedBox(width: 3),
-                            ConnectedSegmentButton(
-                              icon: Icons.shuffle_rounded,
-                              tooltip: 'Shuffle',
-                              active: ctrl.shuffle,
-                              position: 1,
-                              onTap: () => ctrl.send('shuffle'),
-                            ),
-                            const SizedBox(width: 3),
-                            ConnectedSegmentButton(
-                              icon: ctrl.repeat == 'ONE'
-                                  ? Icons.repeat_one_rounded
-                                  : Icons.repeat_rounded,
-                              tooltip: 'Repeat',
-                              active: ctrl.repeat != 'OFF',
-                              position: 2,
-                              onTap: () => ctrl.send('repeat'),
-                            ),
-                          ],
-                        ),
-                      ],
+                      ),
+                    const Spacer(),
+                    const SizedBox(width: 40),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: isWide
+                      ? _buildWideLayout(context, maxW, maxH - 56.0)
+                      : _buildStackedLayout(context, maxW, maxH - 56.0),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Two-pane landscape layout matching v14 WidePlayerLayout in FullscreenContentLayout.kt.
+  ///
+  /// When lyrics open, the artwork scales down and glides over to the right pane
+  /// above the controls while full synced lyrics fade and slide in on the left pane.
+  Widget _buildWideLayout(BuildContext context, double maxW, double availH) {
+    final c = widget.ctrl;
+    final reduced = MetrolistMotion.isReducedMotion(context);
+    final safeH = math.max(240.0, availH);
+    final horizontalPad = (maxW * 0.05).clamp(16.0, 96.0);
+    final paneGap = (maxW * 0.04).clamp(24.0, 64.0);
+    final contentW = math.max(360.0, maxW - horizontalPad * 2.0);
+    final paneW = math.max(220.0, (contentW - paneGap) / 2.0);
+    final controlsW = math.min(paneW, 480.0);
+    const controlsEstH = 276.0;
+    const controlsGap = 20.0;
+
+    final closedArt = math.min(paneW, math.min(safeH - 16.0, 440.0)).clamp(150.0, 440.0);
+    final openArt = math
+        .min(paneW, math.min((safeH - controlsEstH - controlsGap - 12.0).clamp(110.0, 290.0), 280.0))
+        .clamp(110.0, 280.0);
+
+    final leftCenterX = horizontalPad + paneW / 2.0;
+    final rightCenterX = horizontalPad + paneW + paneGap + paneW / 2.0;
+    final openStackH = openArt + controlsGap + controlsEstH;
+    final openTopY = ((safeH - openStackH) / 2.0).clamp(0.0, safeH);
+    final closedControlsY = ((safeH - controlsEstH) / 2.0).clamp(0.0, safeH);
+
+    return AnimatedBuilder(
+      animation: _wideLyricsAnim,
+      builder: (context, _) {
+        final progress = reduced
+            ? (_lyricsOpen ? 1.0 : 0.0)
+            : _wideLyricsAnim.value.clamp(0.0, 1.0);
+        final liftT = (progress / 0.55).clamp(0.0, 1.0);
+        final horizontalT = ((progress - 0.55) / 0.45).clamp(0.0, 1.0);
+
+        final artSize = lerpDouble(closedArt, openArt, liftT)!;
+        final artCenterX = lerpDouble(leftCenterX, rightCenterX, horizontalT)!;
+        final artTopY = lerpDouble((safeH - artSize) / 2.0, openTopY, liftT)!;
+        final controlsTopY = lerpDouble(
+          closedControlsY,
+          openTopY + openArt + controlsGap,
+          liftT,
+        )!;
+        final captionAlpha = (1.0 - progress * 2.5).clamp(0.0, 1.0);
+
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            // Left pane: Full synced lyrics when open or animating
+            if (_lyricsOpen || progress > 0.001)
+              Positioned(
+                left: horizontalPad,
+                top: 0,
+                width: paneW,
+                height: safeH,
+                child: IgnorePointer(
+                  ignoring: !_lyricsOpen || progress < 0.9,
+                  child: Opacity(
+                    opacity: progress,
+                    child: Transform.translate(
+                      offset: Offset(
+                        reduced ? 0.0 : -paneW * 0.14 * (1.0 - progress),
+                        0.0,
+                      ),
+                      child: SyncedLyricsList(
+                        lines: _activeLyrics,
+                        activeIndex: c.activeLyricIndex,
+                        waiting: c.sheetLyricsWaiting,
+                        trackKey: '${c.track.id}:${c.track.key}',
+                        loadingLabel: c.label('loading', 'Loading...'),
+                        emptyLabel: c.label('lyrics_not_found', 'Lyrics not found'),
+                        autoScrollLabel: c.label('lyrics_auto_scroll', 'Auto-scroll'),
+                        onSeek: (ms) => c.send('seek $ms'),
+                        textScale: 1.22,
+                        textAlign: TextAlign.start,
+                      ),
                     ),
                   ),
                 ),
-              ],
+              ),
+
+            // Gliding artwork with active-lyric overlay when lyrics are collapsed
+            Positioned(
+              left: artCenterX - artSize / 2.0,
+              top: artTopY,
+              width: artSize,
+              height: artSize,
+              child: _NowPlayingArtworkCard(
+                artUrl: c.track.art,
+                size: artSize,
+                radius: lerpDouble(22.0, 16.0, liftT)!,
+                lines: _activeLyrics,
+                activeLyricIndex: c.activeLyricIndex,
+                captionAlpha: captionAlpha,
+              ),
             ),
+
+            // Right pane controls (slides smoothly beneath artwork when lyrics open)
+            Positioned(
+              left: rightCenterX - controlsW / 2.0,
+              top: controlsTopY,
+              width: controlsW,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(180.0, safeH - controlsTopY),
+                ),
+                child: SingleChildScrollView(
+                  child: _NowPlayingControls(
+                    ctrl: c,
+                    isWide: true,
+                    compactControls: controlsW < 340.0,
+                    lyricsOpen: _lyricsOpen,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Stacked portrait / narrow layout matching v14 PlayerCoreContent & FullscreenContentLayout.
+  Widget _buildStackedLayout(BuildContext context, double maxW, double availH) {
+    final c = widget.ctrl;
+    final reduced = MetrolistMotion.isReducedMotion(context);
+    final scale = AdaptiveLayoutMetrics.fullscreenPlayerScale(maxW, availH + 56.0);
+    final maxControlsW = math.min(maxW - 16.0, math.max(300.0, 560.0 * scale));
+    final baseArt = math.min(maxControlsW, math.min(availH * 0.44, 360.0)).clamp(150.0, 360.0);
+    final targetArt = _lyricsOpen
+        ? (baseArt * 0.68).clamp(120.0, 220.0)
+        : baseArt;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 20),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxControlsW),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Animated artwork sizing matching v14 PlayerCoreContent (400ms emphasized decelerate)
+              TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: targetArt),
+                duration: MetrolistMotion.duration(
+                  context,
+                  MetrolistMotion.artworkResizeDuration,
+                ),
+                curve: MetrolistMotion.curve(
+                  context,
+                  MetrolistMotion.emphasizedDecelerate,
+                ),
+                builder: (context, size, _) => _NowPlayingArtworkCard(
+                  artUrl: c.track.art,
+                  size: size,
+                  radius: 20,
+                  lines: _activeLyrics,
+                  activeLyricIndex: c.activeLyricIndex,
+                  captionAlpha: _lyricsOpen ? 0.0 : 1.0,
+                ),
+              ),
+              SizedBox(height: 18.0 * scale.clamp(0.7, 1.0)),
+              _NowPlayingControls(
+                ctrl: c,
+                isWide: false,
+                compactControls: maxControlsW < 340.0,
+                lyricsOpen: _lyricsOpen,
+              ),
+              const SizedBox(height: 14),
+              // Expandable inline synced lyrics matching v14 FullscreenContentLayout
+              AnimatedSize(
+                duration: MetrolistMotion.duration(
+                  context,
+                  MetrolistMotion.sidePaneEnterDuration,
+                ),
+                curve: MetrolistMotion.curve(
+                  context,
+                  MetrolistMotion.sidePaneEnter,
+                ),
+                alignment: Alignment.topCenter,
+                child: _lyricsOpen
+                    ? AnimatedOpacity(
+                        opacity: _lyricsOpen ? 1.0 : 0.0,
+                        duration: MetrolistMotion.duration(
+                          context,
+                          MetrolistMotion.fastEffectsIn,
+                        ),
+                        child: Container(
+                          height: math.min(360.0, math.max(210.0, availH * 0.45)),
+                          margin: const EdgeInsets.only(top: 6),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainer
+                                .withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: SyncedLyricsList(
+                            lines: _activeLyrics,
+                            activeIndex: c.activeLyricIndex,
+                            waiting: c.sheetLyricsWaiting,
+                            trackKey: '${c.track.id}:${c.track.key}',
+                            loadingLabel: c.label('loading', 'Loading...'),
+                            emptyLabel: c.label('lyrics_not_found', 'Lyrics not found'),
+                            autoScrollLabel: c.label('lyrics_auto_scroll', 'Auto-scroll'),
+                            onSeek: (ms) => c.send('seek $ms'),
+                            compact: true,
+                            textScale: reduced ? 1.0 : 1.05,
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _NowPlayingArtworkCard extends StatelessWidget {
+  const _NowPlayingArtworkCard({
+    required this.artUrl,
+    required this.size,
+    required this.radius,
+    required this.lines,
+    required this.activeLyricIndex,
+    required this.captionAlpha,
+  });
+
+  final String artUrl;
+  final double size;
+  final double radius;
+  final List<LyricLine> lines;
+  final int activeLyricIndex;
+  final double captionAlpha;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: [
+          BoxShadow(
+            color: cs.shadow.withValues(alpha: 0.22),
+            blurRadius: 28,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              MetrolistArtwork(
+                url: artUrl,
+                size: size,
+                radius: radius,
+                animateChange: true,
+              ),
+              if (captionAlpha > 0.01)
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Opacity(
+                    opacity: captionAlpha,
+                    child: ActiveLyricCaption(
+                      lines: lines,
+                      activeIndex: activeLyricIndex,
+                      overArtwork: true,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NowPlayingControls extends StatelessWidget {
+  const _NowPlayingControls({
+    required this.ctrl,
+    required this.isWide,
+    required this.compactControls,
+    required this.lyricsOpen,
+  });
+
+  final MetrolistController ctrl;
+  final bool isWide;
+  final bool compactControls;
+  final bool lyricsOpen;
+
+  IconData _volumeIcon(double volume) {
+    if (volume <= 0.0) return Icons.volume_off_rounded;
+    if (volume <= 0.55) return Icons.volume_down_rounded;
+    return Icons.volume_up_rounded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final reduced = MetrolistMotion.isReducedMotion(context);
+    final isQueue = ctrl.route == 'queue' || ctrl.sideSheet == 'queue';
+    final trackIdentity = '${ctrl.track.id}:${ctrl.track.title}:${ctrl.track.artist}';
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Track title + artist + like toggle
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: MetrolistMotion.duration(
+                  context,
+                  MetrolistMotion.fastEffectsIn,
+                ),
+                switchInCurve: MetrolistMotion.fastEffectsCurve,
+                switchOutCurve: MetrolistMotion.fastEffectsCurve,
+                layoutBuilder: (currentChild, previousChildren) => Stack(
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    ...previousChildren,
+                    if (currentChild != null) currentChild,
+                  ],
+                ),
+                transitionBuilder: (child, anim) {
+                  if (reduced) return child;
+                  return FadeTransition(opacity: anim, child: child);
+                },
+                child: Column(
+                  key: ValueKey<String>(trackIdentity),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      ctrl.track.title.isNotEmpty
+                          ? ctrl.track.title
+                          : ctrl.label('now_playing', 'Now playing'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: isWide ? 24 : 21,
+                        fontWeight: FontWeight.w700,
+                        height: 1.2,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                    if (ctrl.track.artist.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        ctrl.track.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: isWide ? 15 : 14,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            ConnectedSegmentButton(
+              icon: ctrl.liked
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+              tooltip: ctrl.liked
+                  ? ctrl.label('unlike', 'Unlike')
+                  : ctrl.label('action_like', 'Like'),
+              active: ctrl.liked,
+              position: 3,
+              height: 40,
+              width: 44,
+              iconSize: 20,
+              onTap: () => ctrl.send('like'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        // Expressive wavy seek bar
+        ExpressiveSeekBar(
+          value: ctrl.seekFraction,
+          isPlaying: ctrl.playing,
+          wavy: ctrl.track.id.isNotEmpty,
+          onChangeStart: () => ctrl.draggingSeek = true,
+          onChanged: ctrl.previewSeekFraction,
+          onChangeEnd: (v) {
+            ctrl.draggingSeek = false;
+            ctrl.seekToFraction(v);
+          },
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              formatClock((ctrl.durationMs * ctrl.seekFraction).round()),
+              style: TextStyle(
+                fontSize: 12,
+                color: cs.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            Text(
+              formatClock(ctrl.durationMs),
+              style: TextStyle(
+                fontSize: 12,
+                color: cs.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        // Expressive transport row matching v14 PlayerTransportControls
+        Center(
+          child: ExpressivePlayerControls(
+            playing: ctrl.playing,
+            loading: ctrl.loading,
+            playLabel: ctrl.label('play', 'Play'),
+            pauseLabel: ctrl.label('pause', 'Pause'),
+            previousTooltip: ctrl.label('previous', 'Previous'),
+            nextTooltip: ctrl.label('next', 'Next'),
+            onPrevious: () => ctrl.send('previous'),
+            onTogglePlay: ctrl.togglePlay,
+            onNext: () => ctrl.send('next'),
+            buttonHeight: isWide ? 60.0 : 54.0,
+            showLabels: !compactControls,
+            maxWidth: isWide ? 480.0 : 420.0,
+            sideContainerColor: cs.secondaryContainer,
+            sideContentColor: cs.onSecondaryContainer,
+            centerContainerColor: cs.primary,
+            centerContentColor: cs.onPrimary,
+          ),
+        ),
+        const SizedBox(height: 16),
+        // Secondary connected cluster + volume scroll/popover
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            ConnectedSegmentButton(
+              icon: Icons.queue_music_rounded,
+              tooltip: ctrl.label('queue', 'Queue'),
+              active: isQueue,
+              position: 0,
+              height: 40,
+              width: 46,
+              iconSize: 20,
+              onTap: () => ctrl.toggleSheet('queue', compact: false),
+            ),
+            const SizedBox(width: 3),
+            ConnectedSegmentButton(
+              icon: Icons.lyrics_rounded,
+              tooltip: ctrl.label('lyrics', 'Lyrics'),
+              active: lyricsOpen,
+              position: 1,
+              height: 40,
+              width: 46,
+              iconSize: 20,
+              onTap: () => ctrl.toggleSheet('lyrics', compact: false),
+            ),
+            const SizedBox(width: 3),
+            ConnectedSegmentButton(
+              icon: Icons.shuffle_rounded,
+              tooltip: ctrl.label('shuffle', 'Shuffle'),
+              active: ctrl.shuffle,
+              position: 1,
+              height: 40,
+              width: 46,
+              iconSize: 20,
+              onTap: () => ctrl.send('shuffle'),
+            ),
+            const SizedBox(width: 3),
+            ConnectedSegmentButton(
+              icon: ctrl.repeat == 'ONE'
+                  ? Icons.repeat_one_rounded
+                  : Icons.repeat_rounded,
+              tooltip: ctrl.label('repeat', 'Repeat'),
+              active: ctrl.repeat != 'OFF',
+              position: 1,
+              height: 40,
+              width: 46,
+              iconSize: 20,
+              onTap: () => ctrl.send('repeat'),
+            ),
+            const SizedBox(width: 3),
+            _NowPlayingVolumeButton(
+              ctrl: ctrl,
+              icon: _volumeIcon(ctrl.volume),
+            ),
+          ],
+        ),
       ],
+    );
+  }
+}
+
+class _NowPlayingVolumeButton extends StatelessWidget {
+  const _NowPlayingVolumeButton({required this.ctrl, required this.icon});
+
+  final MetrolistController ctrl;
+  final IconData icon;
+
+  void _handleScroll(PointerSignalEvent event) {
+    if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
+      final step = event.scrollDelta.dy > 0 ? -0.05 : 0.05;
+      ctrl.setVolume((ctrl.volume + step).clamp(0.0, 1.0));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Listener(
+      onPointerSignal: _handleScroll,
+      child: MenuAnchor(
+        alignmentOffset: const Offset(-170, -76),
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(cs.surface),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          ),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          ),
+        ),
+        menuChildren: [
+          AnimatedBuilder(
+            animation: ctrl,
+            builder: (context, _) => Listener(
+              onPointerSignal: _handleScroll,
+              child: SizedBox(
+                width: 220,
+                child: Row(
+                  children: [
+                    IconButton(
+                      onPressed: ctrl.toggleMute,
+                      icon: Icon(icon, size: 20),
+                    ),
+                    Expanded(
+                      child: ExpressiveSeekBar(
+                        value: ctrl.volume,
+                        onChanged: ctrl.setVolume,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 38,
+                      child: Text(
+                        '${(ctrl.volume * 100).round()}%',
+                        textAlign: TextAlign.end,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+        builder: (context, menuCtrl, _) => ConnectedSegmentButton(
+          icon: icon,
+          tooltip:
+              '${ctrl.label('volume', 'Volume')} (${(ctrl.volume * 100).round()}%)',
+          active: menuCtrl.isOpen || ctrl.volume == 0,
+          position: 2,
+          height: 40,
+          width: 46,
+          iconSize: 20,
+          onTap: () => menuCtrl.isOpen ? menuCtrl.close() : menuCtrl.open(),
+        ),
+      ),
     );
   }
 }

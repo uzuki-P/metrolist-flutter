@@ -59,6 +59,7 @@ class MetrolistController extends ChangeNotifier {
   Map<String, String> labels = {};
   int requestId = 0;
   String status = 'Loading...';
+  bool pageLoading = false;
   PageData? page;
   List<Song> songs = [];
   List<Song> downloads = [];
@@ -91,8 +92,39 @@ class MetrolistController extends ChangeNotifier {
   // Account
   bool signedIn = false;
   bool signing = false;
+  bool authFailed = false;
   String account = '';
   String authStatus = '';
+
+  bool get supportsInteractiveAuth => Platform.isWindows;
+
+  bool get hasActiveDownloads => downloads.any(
+        (d) =>
+            d.state.isNotEmpty &&
+            d.state != 'DOWNLOADED' &&
+            d.state != 'FAILED' &&
+            d.state != 'NOT_DOWNLOADED',
+      );
+
+  String get activeStatsPeriod {
+    if (route.startsWith('stats ')) {
+      final p = route.substring('stats '.length).trim();
+      if (p.isNotEmpty) return p;
+    }
+    return page?.stats?.period ?? 'week';
+  }
+
+  Song? get firstPlayableVisibleSong {
+    final list = visibleSongs;
+    if (list.isEmpty) return null;
+    if (route == 'downloads') {
+      for (final s in list) {
+        if (s.state == 'DOWNLOADED') return s;
+      }
+      return null;
+    }
+    return list.first;
+  }
 
   bool _connected = false;
   bool get connected => _connected;
@@ -180,7 +212,9 @@ class MetrolistController extends ChangeNotifier {
 
   void send(String command) {
     if (!_connected) return;
-    stdout.writeln(command);
+    final clean = command.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    if (clean.isEmpty) return;
+    stdout.writeln(clean);
   }
 
   void _savePrefs() {
@@ -212,8 +246,9 @@ class MetrolistController extends ChangeNotifier {
         brightness: Brightness.dark,
       );
       notifyListeners();
-    } else if (_lastArtUrl.isNotEmpty) {
-      _extractThemeFromArt(_lastArtUrl);
+    } else {
+      notifyListeners();
+      if (_lastArtUrl.isNotEmpty) _extractThemeFromArt(_lastArtUrl);
     }
   }
 
@@ -253,7 +288,7 @@ class MetrolistController extends ChangeNotifier {
   }
 
   void open(String path, String title, {bool fromHistory = false}) {
-    if (isPanel(path)) {
+    if (isPanel(path) && !fromHistory) {
       if (route == path) {
         path = _lastMainPath;
         title = _lastMainTitle;
@@ -267,21 +302,38 @@ class MetrolistController extends ChangeNotifier {
       if (_backStack.length > 50) _backStack.removeAt(0);
       _forwardStack.clear();
     }
+    final sameStatsFamily =
+        route.startsWith('stats') && path.startsWith('stats');
+    final sameHomeFamily = (route == 'home' || route.startsWith('home ')) &&
+        (path == 'home' || path.startsWith('home '));
+    final keepPage = (sameStatsFamily || sameHomeFamily) && page != null;
+
     requestId++;
-    page = null;
+    if (keepPage) {
+      if (sameHomeFamily) {
+        final chipIdx = path.startsWith('home ')
+            ? (int.tryParse(path.substring('home '.length).trim()) ?? -1)
+            : -1;
+        page = page!.copyWith(selected: chipIdx);
+      }
+    } else {
+      page = null;
+    }
     songs = [];
     lyrics = [];
     activeLyricIndex = -1;
     query = '';
     heading = title;
     route = path;
-    if (path == 'playlists' ||
+    final instantRoute = path == 'playlists' ||
         path == 'now_playing' ||
         path == 'downloads' ||
-        path == 'settings') {
+        path == 'settings';
+    pageLoading = !instantRoute;
+    if (instantRoute) {
       status = '';
     } else {
-      status = label('loading', 'Loading...');
+      status = keepPage ? '' : label('loading', 'Loading...');
     }
     notifyListeners();
     if (path != 'settings') {
@@ -375,14 +427,78 @@ class MetrolistController extends ChangeNotifier {
     switch (c.kind) {
       case 'local':
       case 'song':
-        send('play $requestId ${c.key}');
+        if (c.key >= 0) send('play $requestId ${c.key}');
       case 'playlist':
-        open('remote ${c.id}', c.title);
+        if (c.id.trim().isNotEmpty) open('remote ${c.id.trim()}', c.title);
       case 'album':
       case 'artist':
       case 'browse':
-        open('${c.kind} ${c.id}', c.title);
+        if (c.id.trim().isNotEmpty) open('${c.kind} ${c.id.trim()}', c.title);
     }
+  }
+
+  void downloadSong(Song t) {
+    if (route == 'downloads' || t.cannotDownload || t.key < 0) return;
+    send('download $requestId ${t.key}');
+  }
+
+  void downloadAll() {
+    if (route == 'downloads' || songs.isEmpty) return;
+    send('downloadAll $requestId');
+  }
+
+  void deleteDownload(String id) {
+    if (id.trim().isEmpty) return;
+    send('deleteDownload ${id.trim()}');
+  }
+
+  void retryDownload(String id) {
+    if (id.trim().isEmpty) return;
+    send('retryDownload ${id.trim()}');
+  }
+
+  void stopDownloads() => send('stopDownloads');
+
+  void createPlaylist(String name) {
+    final clean = name.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    if (clean.isEmpty) return;
+    send('createPlaylist $clean');
+  }
+
+  void renamePlaylist(int index, String name) {
+    final clean = name.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    if (clean.isEmpty) return;
+    send('renamePlaylist $index $clean');
+  }
+
+  void deletePlaylist(int index) => send('deletePlaylist $index');
+
+  void validateAccount() {
+    authFailed = false;
+    send('validate');
+    notifyListeners();
+  }
+
+  void signIn() {
+    if (!supportsInteractiveAuth || signing) return;
+    authFailed = false;
+    send('login');
+    notifyListeners();
+  }
+
+  void signOut() {
+    if (signing) return;
+    authFailed = false;
+    send('logout');
+    notifyListeners();
+  }
+
+  void restoreAccount(String path) {
+    final clean = path.replaceAll(RegExp(r'[\r\n]+'), '').trim();
+    if (clean.isEmpty || signing) return;
+    authFailed = false;
+    send('restore $clean');
+    notifyListeners();
   }
 
   void selectChip(int i) {
@@ -401,8 +517,8 @@ class MetrolistController extends ChangeNotifier {
 
   void togglePlay() {
     if (track.id.isEmpty) {
-      final v = visibleSongs;
-      if (v.isNotEmpty) playSong(v.first);
+      final first = firstPlayableVisibleSong;
+      if (first != null) playSong(first);
       return;
     }
     send('toggle');
@@ -437,6 +553,15 @@ class MetrolistController extends ChangeNotifier {
   }
 
   void _handleEvent(Map<String, dynamic> e) {
+    if (e['raise'] == true) {
+      return;
+    }
+    if (e['authFailed'] == true) {
+      authFailed = true;
+      signing = false;
+      notifyListeners();
+      return;
+    }
     if (e['downloads'] is List) {
       final raw = e['downloads'] as List;
       final list = <Song>[];
@@ -491,11 +616,13 @@ class MetrolistController extends ChangeNotifier {
       return;
     }
     if (e['failed'] == true || e['results'] != null || e['lines'] != null) {
+      var sideUpdated = false;
       if (e['queue'] is List) {
         queueItems = (e['queue'] as List)
             .whereType<Map<String, dynamic>>()
             .map(Song.fromJson)
             .toList();
+        sideUpdated = true;
       }
       if (e['sheetLines'] is List) {
         final raw = e['sheetLines'] as List;
@@ -505,9 +632,15 @@ class MetrolistController extends ChangeNotifier {
               LyricLine.fromJson(raw[i] as Map<String, dynamic>, i),
         ];
         sheetLyricsWaiting = e['waiting'] == true;
+        _updateActiveLyric();
+        sideUpdated = true;
       }
       final req = (e['request'] is num) ? (e['request'] as num).toInt() : -1;
-      if (req != requestId) return;
+      if (req != requestId) {
+        if (sideUpdated) notifyListeners();
+        return;
+      }
+      pageLoading = false;
       status = '';
       if (e['failed'] == true) {
         status = label('error_unknown', 'Failed to load');
@@ -542,8 +675,7 @@ class MetrolistController extends ChangeNotifier {
       if (isShelfRoute() && (page == null || page!.shelves.isEmpty)) {
         status = label('search_no_results', 'No results');
       } else if (songs.isEmpty &&
-          !route.startsWith('search ') &&
-          !route.startsWith('home') &&
+          !isShelfRoute() &&
           route != 'history' &&
           !route.startsWith('stats')) {
         status = label('top_playlist_empty', 'No tracks');
@@ -552,12 +684,30 @@ class MetrolistController extends ChangeNotifier {
       return;
     }
 
-    // Playback state snapshot
+    // Playback state snapshot (guard against unknown auxiliary events)
+    if (!e.containsKey('playing') &&
+        !e.containsKey('position') &&
+        !e.containsKey('authStatus')) {
+      return;
+    }
     if (e['track'] is Map<String, dynamic>) {
       track = Song.fromJson(e['track'] as Map<String, dynamic>);
       if (track.art != _lastArtUrl) {
         _lastArtUrl = track.art;
         if (dynamicColor) _extractThemeFromArt(_lastArtUrl);
+      }
+    } else if (e['track'] == null && track.id.isNotEmpty) {
+      track = const Song();
+      _lastArtUrl = '';
+      if (dynamicColor) {
+        lightScheme = ColorScheme.fromSeed(
+          seedColor: MetrolistTheme.defaultSeed,
+          brightness: Brightness.light,
+        );
+        darkScheme = ColorScheme.fromSeed(
+          seedColor: MetrolistTheme.defaultSeed,
+          brightness: Brightness.dark,
+        );
       }
     }
     playing = e['playing'] == true;
@@ -571,6 +721,7 @@ class MetrolistController extends ChangeNotifier {
     final oldAuth = authStatus;
     signedIn = e['signedIn'] == true;
     signing = e['signing'] == true;
+    if (signedIn || signing) authFailed = false;
     account = (e['account'] ?? '').toString();
     authStatus = (e['authStatus'] ?? '').toString();
     if (oldAuth != authStatus &&

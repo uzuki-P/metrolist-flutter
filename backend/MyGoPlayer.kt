@@ -565,7 +565,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                             }
                         }
                     }
-                    "login", "logout", "restore" -> if ((windows || command == "restore") && login?.isActive != true) {
+                    "login", "logout", "restore" -> if ((windows || command != "login") && login?.isActive != true) {
                         login = launch {
                             try {
                                 if (command == "restore") {

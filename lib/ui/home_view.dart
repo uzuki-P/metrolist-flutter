@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:metrolist_flutter/models/models.dart';
+import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
 
@@ -11,9 +12,38 @@ class HomeBrowseView extends StatelessWidget {
   final MetrolistController ctrl;
   final bool compact;
 
+  List<Shelf> _effectiveShelves(PageData p) {
+    final isLibShelf =
+        ctrl.route == 'library_albums' || ctrl.route == 'library_artists';
+    if (!isLibShelf) return p.shelves;
+    final q = ctrl.query.trim().toLowerCase();
+    return [
+      for (final sh in p.shelves)
+        Shelf(
+          style: sh.style,
+          title: sh.title,
+          items:
+              (sh.items
+                  .where(
+                    (c) =>
+                        q.isEmpty ||
+                        '${c.title} ${c.artist}'.toLowerCase().contains(q),
+                  )
+                  .toList()
+                ..sort((a, b) {
+                  final cmp = a.title.toLowerCase().compareTo(
+                    b.title.toLowerCase(),
+                  );
+                  return ctrl.librarySortDesc ? -cmp : cmp;
+                })),
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final reducedMotion = MetrolistMotion.isReducedMotion(context);
     final p = ctrl.page;
     if (p == null) {
       return Center(
@@ -24,14 +54,22 @@ class HomeBrowseView extends StatelessWidget {
       );
     }
 
+    final shelves = _effectiveShelves(p);
+    final shelvesKey =
+        '${ctrl.route}|${p.selected}|${shelves.map((s) => '${s.title}:${s.items.length}').join(',')}';
+
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
         if (ctrl.route.startsWith('artist ')) ...[
           _DetailHeaderCard(
             page: p,
-            onPlay: ctrl.songs.isNotEmpty ? () => ctrl.playSong(ctrl.songs.first) : null,
-            onShuffle: ctrl.songs.isNotEmpty ? () => ctrl.send('shuffleAll ${ctrl.requestId}') : null,
+            onPlay: ctrl.songs.isNotEmpty
+                ? () => ctrl.playSong(ctrl.songs.first)
+                : null,
+            onShuffle: ctrl.songs.isNotEmpty
+                ? () => ctrl.send('shuffleAll ${ctrl.requestId}')
+                : null,
           ),
           const SizedBox(height: 16),
         ],
@@ -42,53 +80,185 @@ class HomeBrowseView extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               itemCount: p.chips.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (context, i) {
-                final picked = p.selected == i;
-                return ChoiceChip(
-                  label: Text(p.chips[i]),
-                  selected: picked,
-                  showCheckmark: false,
-                  backgroundColor: cs.surfaceContainer,
-                  selectedColor: cs.primaryContainer,
-                  labelStyle: TextStyle(
-                    fontSize: 13,
-                    fontWeight: picked ? FontWeight.w600 : FontWeight.w500,
-                    color: picked ? cs.onPrimaryContainer : cs.onSurfaceVariant,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(picked ? 10 : 18),
-                  ),
-                  onSelected: (_) => ctrl.selectChip(i),
-                );
-              },
+              itemBuilder: (context, i) => _ExpressiveFilterChip(
+                label: p.chips[i],
+                selected: p.selected == i,
+                onTap: () => ctrl.selectChip(i),
+              ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
         ],
-        for (final sh in p.shelves)
-          if (sh.items.isNotEmpty) ...[
-            _ShelfSection(shelf: sh, ctrl: ctrl, compact: compact),
-            const SizedBox(height: 20),
-          ],
-        if (ctrl.status.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Text(ctrl.status, style: TextStyle(color: cs.onSurfaceVariant)),
+        // Revalidation progress indicator matching v14 HomeRevalidationIndicator
+        AnimatedSize(
+          duration: reducedMotion
+              ? Duration.zero
+              : MetrolistMotion.fastSpatialDuration,
+          curve: MetrolistMotion.fastSpatialCurve,
+          alignment: Alignment.topCenter,
+          child: AnimatedOpacity(
+            duration: reducedMotion
+                ? Duration.zero
+                : MetrolistMotion.defaultEffectsDuration,
+            curve: MetrolistMotion.defaultEffectsCurve,
+            opacity: ctrl.pageLoading ? 1.0 : 0.0,
+            child: ctrl.pageLoading
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: const LinearProgressIndicator(minHeight: 3),
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
+        ),
+        if (p.chips.isNotEmpty && !ctrl.pageLoading) const SizedBox(height: 6),
+        AnimatedSwitcher(
+          duration: reducedMotion
+              ? Duration.zero
+              : MetrolistMotion.defaultSpatialDuration,
+          reverseDuration: reducedMotion
+              ? Duration.zero
+              : MetrolistMotion.fastEffectsDuration,
+          switchInCurve: MetrolistMotion.defaultSpatialCurve,
+          switchOutCurve: MetrolistMotion.fastFadeCurve,
+          transitionBuilder: (child, animation) {
+            if (reducedMotion) return child;
+            final fade = CurvedAnimation(
+              parent: animation,
+              curve: MetrolistMotion.defaultEffectsCurve,
+              reverseCurve: MetrolistMotion.fastFadeCurve,
+            );
+            final scale = Tween<double>(begin: 0.96, end: 1.0).animate(
+              CurvedAnimation(
+                parent: animation,
+                curve: MetrolistMotion.defaultSpatialCurve,
+              ),
+            );
+            return FadeTransition(
+              opacity: fade,
+              child: ScaleTransition(
+                scale: scale,
+                alignment: Alignment.topCenter,
+                child: child,
+              ),
+            );
+          },
+          child: Column(
+            key: ValueKey(shelvesKey),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final sh in shelves)
+                if (sh.items.isNotEmpty) ...[
+                  _ShelfSection(shelf: sh, ctrl: ctrl, compact: compact),
+                  const SizedBox(height: 20),
+                ],
+              if (ctrl.status.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    ctrl.status,
+                    style: TextStyle(color: cs.onSurfaceVariant),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }
 }
 
+class _ExpressiveFilterChip extends StatefulWidget {
+  const _ExpressiveFilterChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_ExpressiveFilterChip> createState() => _ExpressiveFilterChipState();
+}
+
+class _ExpressiveFilterChipState extends State<_ExpressiveFilterChip> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final reducedMotion = MetrolistMotion.isReducedMotion(context);
+    final radius = _pressed ? 8.0 : (widget.selected ? 10.0 : 18.0);
+    final bg = widget.selected ? cs.primaryContainer : cs.surfaceContainer;
+    final fg = widget.selected ? cs.onPrimaryContainer : cs.onSurfaceVariant;
+
+    return AnimatedScale(
+      scale: _pressed ? 0.96 : 1.0,
+      duration: reducedMotion
+          ? Duration.zero
+          : MetrolistMotion.fastSpatialDuration,
+      curve: MetrolistMotion.fastSpatialCurve,
+      child: AnimatedContainer(
+        duration: reducedMotion
+            ? Duration.zero
+            : MetrolistMotion.fastSpatialDuration,
+        curve: MetrolistMotion.fastSpatialCurve,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(radius),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(radius),
+            onHighlightChanged: (v) {
+              if (_pressed != v) setState(() => _pressed = v);
+            },
+            onTap: widget.onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Center(
+                child: AnimatedDefaultTextStyle(
+                  duration: reducedMotion
+                      ? Duration.zero
+                      : MetrolistMotion.fastEffectsDuration,
+                  curve: MetrolistMotion.fastFadeCurve,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: widget.selected
+                        ? FontWeight.w600
+                        : FontWeight.w500,
+                    color: fg,
+                  ),
+                  child: Text(widget.label, maxLines: 1),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ShelfSection extends StatelessWidget {
-  const _ShelfSection({required this.shelf, required this.ctrl, required this.compact});
+  const _ShelfSection({
+    required this.shelf,
+    required this.ctrl,
+    required this.compact,
+  });
 
   final Shelf shelf;
   final MetrolistController ctrl;
   final bool compact;
 
   bool get _isSpeedDial =>
-      shelf.style == 'SPEED_DIAL' || shelf.title.toLowerCase().contains('speed dial');
+      shelf.style == 'SPEED_DIAL' ||
+      shelf.title.toLowerCase().contains('speed dial');
 
   @override
   Widget build(BuildContext context) {
@@ -111,102 +281,23 @@ class _ShelfSection extends StatelessWidget {
                   ),
                 ),
               ),
-              InkWell(
-                borderRadius: BorderRadius.circular(13),
+              _ExpressiveActionPill(
                 onTap: () => ctrl.playCard(shelf.items.first),
-                child: Container(
-                  width: 34,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    color: cs.primary,
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  child: Icon(Icons.chevron_right_rounded, size: 20, color: cs.onPrimary),
+                child: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: cs.onPrimary,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
         ],
-        if (_isSpeedDial) _buildSpeedDial(context, cs) else _buildCarousel(context, cs),
+        if (_isSpeedDial)
+          _SpeedDialSection(shelf: shelf, ctrl: ctrl, compact: compact)
+        else
+          _buildCarousel(context, cs),
       ],
-    );
-  }
-
-  Widget _buildSpeedDial(BuildContext context, ColorScheme cs) {
-    final tileSize = compact ? 112.0 : 138.0;
-    const gap = 8.0;
-    final total = shelf.items.length + 1;
-    return SizedBox(
-      height: tileSize * 3 + gap * 2,
-      child: GridView.builder(
-        scrollDirection: Axis.horizontal,
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3,
-          mainAxisSpacing: gap,
-          crossAxisSpacing: gap,
-          childAspectRatio: 1,
-        ),
-        itemCount: total,
-        itemBuilder: (context, idx) {
-          if (idx == 0) {
-            return Material(
-              color: cs.secondaryContainer,
-              borderRadius: BorderRadius.circular(16),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(16),
-                onTap: () {
-                  if (shelf.items.isNotEmpty) {
-                    ctrl.playCard(shelf.items[Random().nextInt(shelf.items.length)]);
-                  }
-                },
-                child: Tooltip(
-                  message: 'Play random from Speed dial',
-                  child: Icon(Icons.casino_rounded, size: tileSize * 0.44, color: cs.onSecondaryContainer),
-                ),
-              ),
-            );
-          }
-          final c = shelf.items[idx - 1];
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: InkWell(
-              onTap: () => ctrl.playCard(c),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  MetrolistArtwork(url: c.art, size: tileSize, radius: 16),
-                  Align(
-                    alignment: Alignment.bottomCenter,
-                    child: Container(
-                      height: 44,
-                      padding: const EdgeInsets.fromLTRB(9, 14, 9, 6),
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Colors.transparent, Color(0xCC000000)],
-                        ),
-                      ),
-                      alignment: Alignment.bottomLeft,
-                      child: Text(
-                        c.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
     );
   }
 
@@ -222,51 +313,14 @@ class _ShelfSection extends StatelessWidget {
         itemBuilder: (context, i) {
           final c = shelf.items[i];
           final isArtist = c.kind == 'artist';
-          return Material(
-            color: cs.surfaceContainer,
-            borderRadius: BorderRadius.circular(18),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(18),
-              onTap: () => ctrl.playCard(c),
-              child: SizedBox(
-                width: cardW,
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: Column(
-                    crossAxisAlignment:
-                        isArtist ? CrossAxisAlignment.center : CrossAxisAlignment.start,
-                    children: [
-                      MetrolistArtwork(
-                        url: c.art,
-                        size: artSize,
-                        radius: 12,
-                        circle: isArtist,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        c.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: isArtist ? TextAlign.center : TextAlign.start,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: cs.onSurface,
-                        ),
-                      ),
-                      if (c.artist.isNotEmpty)
-                        Text(
-                          c.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: isArtist ? TextAlign.center : TextAlign.start,
-                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          final isCurrent = c.id.isNotEmpty && c.id == ctrl.track.id;
+          return _InteractiveCarouselCard(
+            item: c,
+            width: cardW,
+            artSize: artSize,
+            isArtist: isArtist,
+            isCurrent: isCurrent,
+            onTap: () => ctrl.playCard(c),
           );
         },
       ),
@@ -274,11 +328,623 @@ class _ShelfSection extends StatelessWidget {
   }
 }
 
+class _ExpressiveActionPill extends StatefulWidget {
+  const _ExpressiveActionPill({required this.onTap, required this.child});
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_ExpressiveActionPill> createState() => _ExpressiveActionPillState();
+}
+
+class _ExpressiveActionPillState extends State<_ExpressiveActionPill> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final reducedMotion = MetrolistMotion.isReducedMotion(context);
+    final radius = _pressed ? 8.0 : 13.0;
+    return AnimatedScale(
+      scale: _pressed ? 0.92 : 1.0,
+      duration: reducedMotion
+          ? Duration.zero
+          : MetrolistMotion.fastSpatialDuration,
+      curve: MetrolistMotion.fastSpatialCurve,
+      child: AnimatedContainer(
+        duration: reducedMotion
+            ? Duration.zero
+            : MetrolistMotion.fastSpatialDuration,
+        curve: MetrolistMotion.fastSpatialCurve,
+        width: 34,
+        height: 26,
+        decoration: BoxDecoration(
+          color: cs.primary,
+          borderRadius: BorderRadius.circular(radius),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(radius),
+            onHighlightChanged: (v) {
+              if (_pressed != v) setState(() => _pressed = v);
+            },
+            onTap: widget.onTap,
+            child: Center(child: widget.child),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Speed Dial grid implementing Metrolist+ v14 SpeedDialRollMotion:
+/// 360-degree spin + squash/stretch + cookie-4 shape morph + target tile pulse.
+class _SpeedDialSection extends StatefulWidget {
+  const _SpeedDialSection({
+    required this.shelf,
+    required this.ctrl,
+    required this.compact,
+  });
+
+  final Shelf shelf;
+  final MetrolistController ctrl;
+  final bool compact;
+
+  @override
+  State<_SpeedDialSection> createState() => _SpeedDialSectionState();
+}
+
+class _SpeedDialSectionState extends State<_SpeedDialSection>
+    with TickerProviderStateMixin {
+  final Random _rng = Random();
+  late final AnimationController _rollCtrl;
+  late final AnimationController _highlightCtrl;
+  int _diceFace = 5;
+  bool _rolling = false;
+  int? _highlightedIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _rollCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
+    _highlightCtrl = AnimationController(
+      vsync: this,
+      duration: MetrolistMotion.fastEffectsDuration,
+    );
+  }
+
+  @override
+  void dispose() {
+    _rollCtrl.dispose();
+    _highlightCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _rollDice() async {
+    if (_rolling || widget.shelf.items.isEmpty) return;
+    final reducedMotion = MetrolistMotion.isReducedMotion(context);
+    final pickedIdx = _rng.nextInt(widget.shelf.items.length);
+    final chosen = widget.shelf.items[pickedIdx];
+
+    if (reducedMotion) {
+      setState(() {
+        final candidates = [
+          for (var f = 1; f <= 6; f++)
+            if (f != _diceFace) f,
+        ];
+        _diceFace = candidates[_rng.nextInt(candidates.length)];
+      });
+      widget.ctrl.playCard(chosen);
+      return;
+    }
+
+    setState(() => _rolling = true);
+    try {
+      _rollCtrl.value = 0.0;
+      await _rollCtrl.animateTo(1.0, curve: MetrolistMotion.fastSpatialCurve);
+      if (!mounted) return;
+      final candidates = [
+        for (var f = 1; f <= 6; f++)
+          if (f != _diceFace) f,
+      ];
+      setState(() {
+        _diceFace = candidates[_rng.nextInt(candidates.length)];
+        _highlightedIndex = pickedIdx;
+      });
+      _highlightCtrl.value = 0.0;
+      await _highlightCtrl.animateTo(1.0, curve: MetrolistMotion.fastFadeCurve);
+      if (!mounted) return;
+      await _highlightCtrl.animateTo(0.0, curve: MetrolistMotion.fastFadeCurve);
+      if (!mounted) return;
+      if (pickedIdx < widget.shelf.items.length) {
+        widget.ctrl.playCard(widget.shelf.items[pickedIdx]);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _rolling = false;
+          _highlightedIndex = null;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tileSize = widget.compact ? 112.0 : 138.0;
+    const gap = 8.0;
+    final total = widget.shelf.items.length + 1;
+
+    return SizedBox(
+      height: tileSize * 3 + gap * 2,
+      child: GridView.builder(
+        scrollDirection: Axis.horizontal,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 3,
+          mainAxisSpacing: gap,
+          crossAxisSpacing: gap,
+          childAspectRatio: 1,
+        ),
+        itemCount: total,
+        itemBuilder: (context, idx) {
+          if (idx == 0) {
+            return _SpeedDialDiceTile(
+              face: _diceFace,
+              rollAnimation: _rollCtrl,
+              onTap: _rollDice,
+            );
+          }
+          final itemIdx = idx - 1;
+          final c = widget.shelf.items[itemIdx];
+          final isCurrent = c.id.isNotEmpty && c.id == widget.ctrl.track.id;
+          return AnimatedBuilder(
+            animation: _highlightCtrl,
+            builder: (context, child) {
+              final highlight = _highlightedIndex == itemIdx
+                  ? _highlightCtrl.value
+                  : 0.0;
+              return _SpeedDialMediaTile(
+                item: c,
+                tileSize: tileSize,
+                isCurrent: isCurrent,
+                rollHighlight: highlight,
+                primaryColor: cs.primary,
+                onTap: () {
+                  if (_rolling) {
+                    _rollCtrl.stop();
+                    _highlightCtrl.stop();
+                    setState(() {
+                      _rolling = false;
+                      _highlightedIndex = null;
+                    });
+                  }
+                  widget.ctrl.playCard(c);
+                },
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _SpeedDialDiceTile extends StatelessWidget {
+  const _SpeedDialDiceTile({
+    required this.face,
+    required this.rollAnimation,
+    required this.onTap,
+  });
+
+  final int face;
+  final Animation<double> rollAnimation;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final reducedMotion = MetrolistMotion.isReducedMotion(context);
+
+    return AnimatedBuilder(
+      animation: rollAnimation,
+      builder: (context, child) {
+        final p = rollAnimation.value.clamp(0.0, 1.0);
+        final stretch = sin(p * 2 * pi);
+        final rotation = p * 2 * pi;
+        final scaleX = 1.0 + stretch * 0.18;
+        final scaleY = 1.0 - stretch * 0.14;
+        final morph = sin(p * pi).clamp(0.0, 1.0);
+
+        return Tooltip(
+          message: 'Play random from Speed dial',
+          child: ClipPath(
+            clipper: _DiceMorphClipper(morph: morph, baseRadius: 16.0),
+            child: Material(
+              color: cs.secondaryContainer,
+              child: InkWell(
+                onTap: onTap,
+                child: Center(
+                  child: Transform(
+                    alignment: Alignment.center,
+                    transform: Matrix4.identity()
+                      ..rotateZ(rotation)
+                      ..scale(scaleX, scaleY),
+                    child: AnimatedSwitcher(
+                      duration: reducedMotion
+                          ? Duration.zero
+                          : MetrolistMotion.fastEffectsDuration,
+                      switchInCurve: MetrolistMotion.fastFadeCurve,
+                      switchOutCurve: MetrolistMotion.fastFadeCurve,
+                      child: CustomPaint(
+                        key: ValueKey(face),
+                        size: Size.infinite,
+                        painter: _DiceFacePainter(
+                          face: face,
+                          dotColor: cs.onSecondaryContainer,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Morphs a rounded rectangle toward a 4-lobed cookie silhouette during the dice roll.
+class _DiceMorphClipper extends CustomClipper<Path> {
+  const _DiceMorphClipper({required this.morph, required this.baseRadius});
+
+  final double morph;
+  final double baseRadius;
+
+  @override
+  Path getClip(Size size) {
+    if (morph <= 0.001) {
+      return Path()..addRRect(
+        RRect.fromRectAndRadius(
+          Offset.zero & size,
+          Radius.circular(baseRadius),
+        ),
+      );
+    }
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final rx = cx;
+    final ry = cy;
+    final path = Path();
+    const steps = 64;
+    for (var i = 0; i <= steps; i++) {
+      final theta = (i / steps) * 2 * pi;
+      final cosT = cos(theta);
+      final sinT = sin(theta);
+      // Rounded-square radius (superellipse approximation)
+      final powN = 6.0;
+      final sqDenom = pow(cosT.abs(), powN) + pow(sinT.abs(), powN);
+      final rSquare = pow(sqDenom, -1.0 / powN).toDouble();
+      // 4-sided scalloped cookie silhouette
+      final rCookie = 0.84 + 0.14 * cos(4 * theta);
+      final r = rSquare + (rCookie - rSquare) * morph;
+      final x = cx + cosT * rx * r;
+      final y = cy + sinT * ry * r;
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(covariant _DiceMorphClipper old) =>
+      old.morph != morph || old.baseRadius != baseRadius;
+}
+
+class _DiceFacePainter extends CustomPainter {
+  const _DiceFacePainter({required this.face, required this.dotColor});
+
+  final int face;
+  final Color dotColor;
+
+  static const _positions = <int, List<int>>{
+    1: [4],
+    2: [0, 8],
+    3: [0, 4, 8],
+    4: [0, 2, 6, 8],
+    5: [0, 2, 4, 6, 8],
+    6: [0, 2, 3, 5, 6, 8],
+  };
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final minDim = min(size.width, size.height);
+    final dotRadius = minDim * (15.0 / 123.0) / 2.0;
+    final spacing = minDim * (25.0 / 123.0);
+    final center = Offset(size.width / 2, size.height / 2);
+    final paint = Paint()..color = dotColor;
+    final dots = _positions[face] ?? const [4];
+    for (final index in dots) {
+      final dx = (index % 3 - 1) * spacing;
+      final dy = (index ~/ 3 - 1) * spacing;
+      canvas.drawCircle(center + Offset(dx, dy), dotRadius, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DiceFacePainter old) =>
+      old.face != face || old.dotColor != dotColor;
+}
+
+class _SpeedDialMediaTile extends StatefulWidget {
+  const _SpeedDialMediaTile({
+    required this.item,
+    required this.tileSize,
+    required this.isCurrent,
+    required this.rollHighlight,
+    required this.primaryColor,
+    required this.onTap,
+  });
+
+  final CardItem item;
+  final double tileSize;
+  final bool isCurrent;
+  final double rollHighlight;
+  final Color primaryColor;
+  final VoidCallback onTap;
+
+  @override
+  State<_SpeedDialMediaTile> createState() => _SpeedDialMediaTileState();
+}
+
+class _SpeedDialMediaTileState extends State<_SpeedDialMediaTile> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final reducedMotion = MetrolistMotion.isReducedMotion(context);
+    final radius = _pressed ? 12.0 : 16.0;
+    final br = BorderRadius.circular(radius);
+
+    return AnimatedScale(
+      scale: _pressed ? 0.95 : 1.0,
+      duration: reducedMotion
+          ? Duration.zero
+          : MetrolistMotion.fastSpatialDuration,
+      curve: MetrolistMotion.fastSpatialCurve,
+      child: AnimatedContainer(
+        duration: reducedMotion
+            ? Duration.zero
+            : MetrolistMotion.fastSpatialDuration,
+        curve: MetrolistMotion.fastSpatialCurve,
+        decoration: BoxDecoration(borderRadius: br),
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: br,
+            onHighlightChanged: (v) {
+              if (_pressed != v) setState(() => _pressed = v);
+            },
+            onTap: widget.onTap,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                MetrolistArtwork(
+                  url: widget.item.art,
+                  size: widget.tileSize,
+                  radius: radius,
+                  circle: widget.item.kind == 'artist',
+                ),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Container(
+                    height: 44,
+                    padding: const EdgeInsets.fromLTRB(9, 14, 9, 6),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Color(0xCC000000)],
+                      ),
+                    ),
+                    alignment: Alignment.bottomLeft,
+                    child: Text(
+                      widget.item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                if (widget.isCurrent)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: widget.primaryColor,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.graphic_eq_rounded,
+                        size: 14,
+                        color: Theme.of(context).colorScheme.onPrimary,
+                      ),
+                    ),
+                  ),
+                if (widget.rollHighlight > 0.0)
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: widget.primaryColor.withValues(
+                          alpha: widget.rollHighlight * 0.2,
+                        ),
+                        borderRadius: br,
+                        border: Border.all(
+                          color: widget.primaryColor.withValues(
+                            alpha: widget.rollHighlight,
+                          ),
+                          width: 3,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InteractiveCarouselCard extends StatefulWidget {
+  const _InteractiveCarouselCard({
+    required this.item,
+    required this.width,
+    required this.artSize,
+    required this.isArtist,
+    required this.isCurrent,
+    required this.onTap,
+  });
+
+  final CardItem item;
+  final double width;
+  final double artSize;
+  final bool isArtist;
+  final bool isCurrent;
+  final VoidCallback onTap;
+
+  @override
+  State<_InteractiveCarouselCard> createState() =>
+      _InteractiveCarouselCardState();
+}
+
+class _InteractiveCarouselCardState extends State<_InteractiveCarouselCard> {
+  bool _pressed = false;
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final reducedMotion = MetrolistMotion.isReducedMotion(context);
+    final radius = _pressed ? 14.0 : 18.0;
+    final bg = widget.isCurrent
+        ? cs.primaryContainer
+        : (_pressed
+              ? cs.surfaceContainerHighest
+              : (_hovered ? cs.surfaceContainerHigh : cs.surfaceContainer));
+    final titleColor = widget.isCurrent ? cs.onPrimaryContainer : cs.onSurface;
+    final subColor = widget.isCurrent
+        ? cs.onPrimaryContainer
+        : cs.onSurfaceVariant;
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedScale(
+        scale: _pressed ? 0.96 : 1.0,
+        duration: reducedMotion
+            ? Duration.zero
+            : MetrolistMotion.fastSpatialDuration,
+        curve: MetrolistMotion.fastSpatialCurve,
+        child: AnimatedContainer(
+          duration: reducedMotion
+              ? Duration.zero
+              : MetrolistMotion.fastEffectsDuration,
+          curve: MetrolistMotion.fastFadeCurve,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(radius),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(radius),
+              onHighlightChanged: (v) {
+                if (_pressed != v) setState(() => _pressed = v);
+              },
+              onTap: widget.onTap,
+              child: SizedBox(
+                width: widget.width,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    crossAxisAlignment: widget.isArtist
+                        ? CrossAxisAlignment.center
+                        : CrossAxisAlignment.start,
+                    children: [
+                      MetrolistArtwork(
+                        url: widget.item.art,
+                        size: widget.artSize,
+                        radius: 12,
+                        circle: widget.isArtist,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        widget.item.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: widget.isArtist
+                            ? TextAlign.center
+                            : TextAlign.start,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: titleColor,
+                        ),
+                      ),
+                      if (widget.item.artist.isNotEmpty)
+                        Text(
+                          widget.item.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: widget.isArtist
+                              ? TextAlign.center
+                              : TextAlign.start,
+                          style: TextStyle(fontSize: 12, color: subColor),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _DetailHeaderCard extends StatelessWidget {
-  const _DetailHeaderCard({required this.page, this.onPlay, this.onShuffle});
+  const _DetailHeaderCard({
+    required this.page,
+    this.onPlay,
+    this.onShuffle,
+    this.onDownloadAll,
+  });
+
   final PageData page;
   final VoidCallback? onPlay;
   final VoidCallback? onShuffle;
+  final VoidCallback? onDownloadAll;
 
   @override
   Widget build(BuildContext context) {
@@ -301,14 +967,23 @@ class _DetailHeaderCard extends StatelessWidget {
                   page.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: cs.onSurface),
+                  style: TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                    color: cs.onSurface,
+                  ),
                 ),
                 if (page.subtitle.isNotEmpty) ...[
                   const SizedBox(height: 4),
-                  Text(page.subtitle, style: TextStyle(fontSize: 14, color: cs.onSurfaceVariant)),
+                  Text(
+                    page.subtitle,
+                    style: TextStyle(fontSize: 14, color: cs.onSurfaceVariant),
+                  ),
                 ],
                 const SizedBox(height: 12),
-                Row(
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
                   children: [
                     if (onPlay != null)
                       FilledButton.icon(
@@ -316,14 +991,18 @@ class _DetailHeaderCard extends StatelessWidget {
                         icon: const Icon(Icons.play_arrow_rounded),
                         label: const Text('Play'),
                       ),
-                    if (onShuffle != null) ...[
-                      const SizedBox(width: 10),
+                    if (onShuffle != null)
                       FilledButton.tonalIcon(
                         onPressed: onShuffle,
                         icon: const Icon(Icons.shuffle_rounded),
                         label: const Text('Shuffle'),
                       ),
-                    ],
+                    if (onDownloadAll != null)
+                      FilledButton.tonalIcon(
+                        onPressed: onDownloadAll,
+                        icon: const Icon(Icons.download_rounded),
+                        label: const Text('Download all'),
+                      ),
                   ],
                 ),
               ],
@@ -336,16 +1015,27 @@ class _DetailHeaderCard extends StatelessWidget {
 }
 
 class DetailTracksView extends StatelessWidget {
-  const DetailTracksView({super.key, required this.ctrl, required this.compact});
+  const DetailTracksView({
+    super.key,
+    required this.ctrl,
+    required this.compact,
+  });
+
   final MetrolistController ctrl;
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final reducedMotion = MetrolistMotion.isReducedMotion(context);
     final tracks = ctrl.visibleSongs;
+    final isDownloads = ctrl.route == 'downloads';
     final isLocalPlaylist = ctrl.route.startsWith('playlist ');
-    final plIdx = isLocalPlaylist ? ctrl.route.substring('playlist '.length) : null;
+    final plIdx = isLocalPlaylist
+        ? ctrl.route.substring('playlist '.length)
+        : null;
+    final hasDownloadable =
+        !isDownloads && tracks.any((t) => !t.cannotDownload);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -353,8 +1043,13 @@ class DetailTracksView extends StatelessWidget {
         if (ctrl.isDetailRoute() && ctrl.page != null) ...[
           _DetailHeaderCard(
             page: ctrl.page!,
-            onPlay: tracks.isNotEmpty ? () => ctrl.playSong(tracks.first) : null,
-            onShuffle: tracks.isNotEmpty ? () => ctrl.send('shuffleAll ${ctrl.requestId}') : null,
+            onPlay: tracks.isNotEmpty
+                ? () => ctrl.playSong(tracks.first)
+                : null,
+            onShuffle: tracks.isNotEmpty
+                ? () => ctrl.send('shuffleAll ${ctrl.requestId}')
+                : null,
+            onDownloadAll: hasDownloadable ? ctrl.downloadAll : null,
           ),
           const SizedBox(height: 12),
         ] else ...[
@@ -363,10 +1058,17 @@ class DetailTracksView extends StatelessWidget {
               Expanded(
                 child: Text(
                   ctrl.heading,
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: cs.onSurface),
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                    color: cs.onSurface,
+                  ),
                 ),
               ),
-              Text('${tracks.length} tracks', style: TextStyle(color: cs.onSurfaceVariant)),
+              Text(
+                '${tracks.length} tracks',
+                style: TextStyle(color: cs.onSurfaceVariant),
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -374,86 +1076,185 @@ class DetailTracksView extends StatelessWidget {
         if (ctrl.status.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(ctrl.status, style: TextStyle(color: cs.onSurfaceVariant)),
+            child: Text(
+              ctrl.status,
+              style: TextStyle(color: cs.onSurfaceVariant),
+            ),
           ),
         Expanded(
           child: ListView.builder(
-            itemExtent: 62,
+            itemExtent: 64,
             itemCount: tracks.length,
             itemBuilder: (context, i) {
               final t = tracks[i];
-              final current = t.id == ctrl.track.id;
-              return GestureDetector(
-                onSecondaryTapDown: (d) => showSongContextMenu(
-                  context,
-                  d.globalPosition,
-                  ctrl,
-                  t,
-                  inLocalPlaylist: isLocalPlaylist,
-                  playlistIndex: plIdx,
-                ),
-                child: Material(
-                  color: current ? cs.secondaryContainer.withValues(alpha: 0.55) : Colors.transparent,
-                  borderRadius: BorderRadius.circular(12),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () => ctrl.playSong(t),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      child: Row(
-                        children: [
-                          MetrolistArtwork(url: t.art, size: 44, radius: 8),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  t.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: current ? cs.primary : cs.onSurface,
+              final current = t.id.isNotEmpty && t.id == ctrl.track.id;
+              final dlState = isDownloads
+                  ? t.state
+                  : (ctrl.downloadStates[t.id] ?? '');
+              final dlPct = ctrl.downloadProgress[t.id];
+              final playable = !isDownloads || t.state == 'DOWNLOADED';
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: GestureDetector(
+                  onSecondaryTapDown: (d) => showSongContextMenu(
+                    context,
+                    d.globalPosition,
+                    ctrl,
+                    t,
+                    inLocalPlaylist: isLocalPlaylist,
+                    playlistIndex: plIdx,
+                  ),
+                  child: AnimatedContainer(
+                    duration: reducedMotion
+                        ? Duration.zero
+                        : MetrolistMotion.fastEffectsDuration,
+                    curve: MetrolistMotion.fastFadeCurve,
+                    decoration: BoxDecoration(
+                      color: current ? cs.primaryContainer : Colors.transparent,
+                      borderRadius: BorderRadius.circular(current ? 28 : 12),
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(current ? 28 : 12),
+                        onTap: playable ? () => ctrl.playSong(t) : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            children: [
+                              MetrolistArtwork(
+                                url: t.art,
+                                size: 44,
+                                radius: current ? 22 : 8,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      t.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: current
+                                            ? cs.onPrimaryContainer
+                                            : cs.onSurface,
+                                      ),
+                                    ),
+                                    Text(
+                                      isDownloads && t.state != 'DOWNLOADED'
+                                          ? _downloadStateLabel(
+                                              ctrl,
+                                              t.state,
+                                              dlPct,
+                                            )
+                                          : t.artist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: current
+                                            ? cs.onPrimaryContainer
+                                            : cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (!compact && t.album.isNotEmpty)
+                                SizedBox(
+                                  width: 160,
+                                  child: Text(
+                                    t.album,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: current
+                                          ? cs.onPrimaryContainer
+                                          : cs.onSurfaceVariant,
+                                    ),
                                   ),
                                 ),
+                              if (t.seconds > 0) ...[
+                                const SizedBox(width: 10),
                                 Text(
-                                  t.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                                  formatClock(t.seconds * 1000),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: current
+                                        ? cs.onPrimaryContainer
+                                        : cs.onSurfaceVariant,
+                                  ),
                                 ),
                               ],
-                            ),
+                              const SizedBox(width: 4),
+                              if (isDownloads)
+                                _buildDownloadRowAction(cs, t, dlPct)
+                              else ...[
+                                if (dlState == 'DOWNLOADED')
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    iconSize: 18,
+                                    onPressed: () => ctrl.deleteDownload(t.id),
+                                    icon: Icon(
+                                      Icons.download_done_rounded,
+                                      color: current
+                                          ? cs.onPrimaryContainer
+                                          : cs.primary,
+                                    ),
+                                    tooltip: ctrl.label(
+                                      'remove_download',
+                                      'Remove download',
+                                    ),
+                                  )
+                                else if (!t.cannotDownload &&
+                                    dlState.isEmpty &&
+                                    t.key >= 0)
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    iconSize: 18,
+                                    onPressed: () => ctrl.downloadSong(t),
+                                    icon: Icon(
+                                      Icons.download_outlined,
+                                      color: current
+                                          ? cs.onPrimaryContainer
+                                          : cs.onSurfaceVariant,
+                                    ),
+                                    tooltip: ctrl.label(
+                                      'action_download',
+                                      'Download',
+                                    ),
+                                  ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  iconSize: 18,
+                                  onPressed: () => ctrl.send(
+                                    'add ${ctrl.requestId} ${t.key}',
+                                  ),
+                                  icon: Icon(
+                                    Icons.playlist_add_rounded,
+                                    color: current
+                                        ? cs.onPrimaryContainer
+                                        : cs.onSurfaceVariant,
+                                  ),
+                                  tooltip: ctrl.label(
+                                    'add_to_queue',
+                                    'Add to queue',
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
-                          if (!compact && t.album.isNotEmpty)
-                            SizedBox(
-                              width: 160,
-                              child: Text(
-                                t.album,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                              ),
-                            ),
-                          if (t.seconds > 0) ...[
-                            const SizedBox(width: 10),
-                            Text(
-                              formatClock(t.seconds * 1000),
-                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                            ),
-                          ],
-                          const SizedBox(width: 4),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            iconSize: 18,
-                            onPressed: () => ctrl.send('add ${ctrl.requestId} ${t.key}'),
-                            icon: const Icon(Icons.playlist_add_rounded),
-                            tooltip: ctrl.label('add_to_queue', 'Add to queue'),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -463,6 +1264,52 @@ class DetailTracksView extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+
+  String _downloadStateLabel(MetrolistController ctrl, String state, int? pct) {
+    switch (state) {
+      case 'DOWNLOADING':
+        final base = ctrl.label('downloading', 'Downloading');
+        return pct != null ? '$base ($pct%)' : base;
+      case 'QUEUED':
+        return ctrl.label('queued', 'Queued');
+      case 'FAILED':
+        return ctrl.label('error_unknown', 'Failed');
+      default:
+        return state;
+    }
+  }
+
+  Widget _buildDownloadRowAction(ColorScheme cs, Song t, int? pct) {
+    if (t.state == 'FAILED') {
+      return IconButton(
+        visualDensity: VisualDensity.compact,
+        iconSize: 18,
+        onPressed: () => ctrl.retryDownload(t.id),
+        icon: Icon(Icons.refresh_rounded, color: cs.error),
+        tooltip: ctrl.label('retry', 'Retry'),
+      );
+    }
+    if (t.state == 'DOWNLOADED') {
+      return IconButton(
+        visualDensity: VisualDensity.compact,
+        iconSize: 18,
+        onPressed: () => ctrl.deleteDownload(t.id),
+        icon: Icon(Icons.delete_outline_rounded, color: cs.onSurfaceVariant),
+        tooltip: ctrl.label('remove_download', 'Remove download'),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: SizedBox(
+        width: 18,
+        height: 18,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          value: pct != null ? (pct / 100.0).clamp(0.0, 1.0) : null,
+        ),
+      ),
     );
   }
 }

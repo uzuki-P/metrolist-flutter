@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:metrolist_flutter/models/models.dart';
@@ -6,6 +8,7 @@ import 'package:metrolist_flutter/ui/bottom_player.dart';
 import 'package:metrolist_flutter/ui/history_stats_view.dart';
 import 'package:metrolist_flutter/ui/home_view.dart';
 import 'package:metrolist_flutter/ui/library_view.dart';
+import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:metrolist_flutter/ui/now_playing_view.dart';
 import 'package:metrolist_flutter/ui/settings_view.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
@@ -18,18 +21,126 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+
+  late final AnimationController _sideSheetCtrl;
+  late final CurvedAnimation _sideSheetSizeAnim;
+  late final CurvedAnimation _sideSheetFadeAnim;
+  late final AnimationController _bottomPlayerCtrl;
+  late final CurvedAnimation _bottomPlayerAnim;
+
+  String _lastSheetKind = 'queue';
+  double _preferredSidePaneWidth = AdaptiveLayoutMetrics.defaultSidePaneWidth;
+  bool _compactSearchOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _sideSheetCtrl = AnimationController(
+      vsync: this,
+      duration: MetrolistMotion.sidePaneEnterDuration,
+      reverseDuration: MetrolistMotion.sidePaneExitDuration,
+      value: _shouldShowExternalSideSheet(widget.ctrl) ? 1.0 : 0.0,
+    );
+    _sideSheetSizeAnim = CurvedAnimation(
+      parent: _sideSheetCtrl,
+      curve: MetrolistMotion.sidePaneEnter,
+      reverseCurve: MetrolistMotion.sidePaneExit,
+    );
+    _sideSheetFadeAnim = CurvedAnimation(
+      parent: _sideSheetCtrl,
+      curve: MetrolistMotion.fastEffectsCurve,
+    );
+    _bottomPlayerCtrl = AnimationController(
+      vsync: this,
+      duration: MetrolistMotion.playerVisibilityDuration,
+      reverseDuration: MetrolistMotion.playerVisibilityDuration,
+      value: widget.ctrl.route == 'now_playing' ? 0.0 : 1.0,
+    );
+    _bottomPlayerAnim = CurvedAnimation(
+      parent: _bottomPlayerCtrl,
+      curve: MetrolistMotion.fastEffectsCurve,
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncShellAnimations(context, widget.ctrl);
+  }
+
+  @override
+  void didUpdateWidget(covariant AppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncShellAnimations(context, widget.ctrl);
+  }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     _searchFocus.dispose();
+    _sideSheetSizeAnim.dispose();
+    _sideSheetFadeAnim.dispose();
+    _sideSheetCtrl.dispose();
+    _bottomPlayerAnim.dispose();
+    _bottomPlayerCtrl.dispose();
     super.dispose();
   }
 
-  int _selectedRailIndex(MetrolistController c) {
+  bool _shouldShowExternalSideSheet(MetrolistController c) {
+    if (c.sideSheet.isEmpty) return false;
+    // In Now Playing, lyrics are presented inside the split/inline player view.
+    if (c.route == 'now_playing' && c.sideSheet == 'lyrics') return false;
+    return true;
+  }
+
+  void _syncShellAnimations(BuildContext context, MetrolistController c) {
+    final reduced = MetrolistMotion.isReducedMotion(context);
+
+    final showSheet = _shouldShowExternalSideSheet(c);
+    if (showSheet) {
+      _lastSheetKind = c.sideSheet;
+    }
+    final sheetTarget = showSheet ? 1.0 : 0.0;
+    if (_sideSheetCtrl.value != sheetTarget || _sideSheetCtrl.isAnimating) {
+      if (reduced) {
+        _sideSheetCtrl.value = sheetTarget;
+      } else if (showSheet) {
+        if (_sideSheetCtrl.status != AnimationStatus.forward &&
+            _sideSheetCtrl.value < 1.0) {
+          _sideSheetCtrl.forward();
+        }
+      } else {
+        if (_sideSheetCtrl.status != AnimationStatus.reverse &&
+            _sideSheetCtrl.value > 0.0) {
+          _sideSheetCtrl.reverse();
+        }
+      }
+    }
+
+    final showBottomPlayer = c.route != 'now_playing';
+    final playerTarget = showBottomPlayer ? 1.0 : 0.0;
+    if (_bottomPlayerCtrl.value != playerTarget ||
+        _bottomPlayerCtrl.isAnimating) {
+      if (reduced) {
+        _bottomPlayerCtrl.value = playerTarget;
+      } else if (showBottomPlayer) {
+        if (_bottomPlayerCtrl.status != AnimationStatus.forward &&
+            _bottomPlayerCtrl.value < 1.0) {
+          _bottomPlayerCtrl.forward();
+        }
+      } else {
+        if (_bottomPlayerCtrl.status != AnimationStatus.reverse &&
+            _bottomPlayerCtrl.value > 0.0) {
+          _bottomPlayerCtrl.reverse();
+        }
+      }
+    }
+  }
+
+  int _selectedNavIndex(MetrolistController c) {
     if (c.route == 'home' || c.route.startsWith('home ')) return 0;
     if (c.isLibraryRoute()) return 1;
     if (c.route == 'history') return 2;
@@ -37,12 +148,37 @@ class _AppShellState extends State<AppShell> {
     return 0;
   }
 
+  void _navigateTopDestination(MetrolistController c, int index) {
+    switch (index) {
+      case 0:
+        c.open('home', c.label('home', 'Home'));
+      case 1:
+        c.openLibraryTab(c.libraryTab);
+      case 2:
+        c.open('history', 'History');
+      case 3:
+        c.open('stats week', 'Statistics');
+    }
+  }
+
+  void _focusSearch(AdaptiveLayoutMetrics layout) {
+    if (layout.hideTopBarSearch && !_compactSearchOpen) {
+      setState(() => _compactSearchOpen = true);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.ctrl;
     final cs = Theme.of(context).colorScheme;
-    final compact = MediaQuery.sizeOf(context).width < 900;
-    final narrowRail = compact || c.railCollapsed;
+    final layout = AdaptiveLayoutMetrics.of(context);
+    final reduced = MetrolistMotion.isReducedMotion(context);
+    final compact = layout.width < 900.0;
+    final useBottomNav = layout.useBottomNavBar;
+    final narrowRail = layout.isMedium || c.railCollapsed;
 
     if (_searchCtrl.text != c.query && !_searchFocus.hasFocus) {
       _searchCtrl.text = c.query;
@@ -51,13 +187,31 @@ class _AppShellState extends State<AppShell> {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-            _searchFocus.requestFocus(),
-        const SingleActivator(LogicalKeyboardKey.keyP, control: true): c.togglePlay,
-        const SingleActivator(LogicalKeyboardKey.arrowLeft, control: true): () =>
+            _focusSearch(layout),
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true):
+            c.togglePlay,
+        const SingleActivator(
+          LogicalKeyboardKey.arrowLeft,
+          control: true,
+        ): () =>
             c.send('previous'),
-        const SingleActivator(LogicalKeyboardKey.arrowRight, control: true): () =>
+        const SingleActivator(
+          LogicalKeyboardKey.arrowRight,
+          control: true,
+        ): () =>
             c.send('next'),
-        const SingleActivator(LogicalKeyboardKey.keyM, control: true): c.toggleMute,
+        const SingleActivator(LogicalKeyboardKey.keyM, control: true):
+            c.toggleMute,
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_compactSearchOpen) {
+            setState(() => _compactSearchOpen = false);
+            _searchFocus.unfocus();
+          } else if (c.route == 'now_playing') {
+            c.goBack();
+          } else if (c.sideSheet.isNotEmpty) {
+            c.closeSheet();
+          }
+        },
       },
       child: Focus(
         autofocus: true,
@@ -65,328 +219,716 @@ class _AppShellState extends State<AppShell> {
           backgroundColor: cs.surfaceContainer,
           body: Column(
             children: [
-              // Metrolist+ v14 Top Bar
-              SizedBox(
-                height: 54,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 14, 4),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        onPressed: c.canBack ? c.goBack : null,
-                        icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                        tooltip: c.label('back', 'Back'),
-                      ),
-                      IconButton(
-                        onPressed: c.canForward ? c.goForward : null,
-                        icon: const Icon(Icons.arrow_forward_rounded, size: 20),
-                        tooltip: 'Forward',
-                      ),
-                      IconButton(
-                        onPressed: c.refresh,
-                        icon: const Icon(Icons.refresh_rounded, size: 20),
-                        tooltip: c.label('retry', 'Refresh'),
-                      ),
-                      Expanded(
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 480),
-                            child: Container(
-                              height: 38,
-                              padding: const EdgeInsets.symmetric(horizontal: 14),
-                              decoration: BoxDecoration(
-                                color: cs.surfaceContainerHigh,
-                                borderRadius: BorderRadius.circular(19),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(Icons.search_rounded, size: 18, color: cs.onSurfaceVariant),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _searchCtrl,
-                                      focusNode: _searchFocus,
-                                      onChanged: c.setQuery,
-                                      onSubmitted: c.submitSearch,
-                                      style: const TextStyle(fontSize: 14),
-                                      decoration: InputDecoration(
-                                        hintText: 'Search music...',
-                                        hintStyle: TextStyle(color: cs.onSurfaceVariant),
-                                        isDense: true,
-                                        border: InputBorder.none,
-                                      ),
-                                    ),
-                                  ),
-                                  if (c.query.isNotEmpty)
-                                    IconButton(
-                                      visualDensity: VisualDensity.compact,
-                                      iconSize: 16,
-                                      onPressed: () {
-                                        _searchCtrl.clear();
-                                        c.setQuery('');
-                                        if (c.route.startsWith('search ')) {
-                                          c.openLibraryTab(c.libraryTab);
-                                        }
-                                      },
-                                      icon: const Icon(Icons.close_rounded),
-                                    )
-                                  else
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: cs.surfaceContainer,
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Text(
-                                        'Ctrl+K',
-                                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      // Circular Account Avatar + Settings Menu
-                      PopupMenuButton<String>(
-                        tooltip: c.account.isNotEmpty ? c.account : 'Account & Settings',
-                        offset: const Offset(0, 42),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                        onSelected: (v) {
-                          if (v == 'settings') {
-                            c.open('settings', 'Settings');
-                          } else if (v == 'validate') {
-                            c.send('validate');
-                          } else if (v == 'logout') {
-                            c.send('logout');
-                          }
-                        },
-                        itemBuilder: (_) => [
-                          PopupMenuItem(
-                            enabled: false,
-                            child: Text(
-                              c.account.isNotEmpty ? c.account : 'Account',
-                              style: TextStyle(fontWeight: FontWeight.w600, color: cs.onSurface),
-                            ),
-                          ),
-                          const PopupMenuDivider(),
-                          const PopupMenuItem(
-                            value: 'settings',
-                            child: ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              leading: Icon(Icons.settings_rounded, size: 20),
-                              title: Text('Settings'),
-                            ),
-                          ),
-                          if (c.signedIn) ...[
-                            const PopupMenuItem(
-                              value: 'validate',
-                              child: ListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                leading: Icon(Icons.refresh_rounded, size: 20),
-                                title: Text('Verify session'),
-                              ),
-                            ),
-                            const PopupMenuItem(
-                              value: 'logout',
-                              child: ListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                leading: Icon(Icons.logout_rounded, size: 20),
-                                title: Text('Sign out'),
-                              ),
-                            ),
-                          ],
-                        ],
-                        child: CircleAvatar(
-                          radius: 17,
-                          backgroundColor: cs.primaryContainer,
-                          foregroundColor: cs.onPrimaryContainer,
-                          child: const Icon(Icons.person_rounded, size: 19),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              // Main body: Nav Rail + Inset Content Sheet + Right Side Sheet
+              _buildTopBar(context, c, cs, layout, reduced),
+              // Main body: optional left wide navigation rail + inset content + animated side sheet
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 4, 14, 0),
+                  padding: EdgeInsets.fromLTRB(
+                    useBottomNav ? 8 : 8,
+                    4,
+                    useBottomNav ? 8 : 12,
+                    0,
+                  ),
                   child: Row(
                     children: [
-                      // Left Navigation Rail / Drawer
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        width: narrowRail ? 76 : 224,
-                        child: Column(
-                          children: [
-                            SizedBox(
-                              height: 44,
-                              child: Row(
-                                mainAxisAlignment: narrowRail
-                                    ? MainAxisAlignment.center
-                                    : MainAxisAlignment.start,
-                                children: [
-                                  IconButton(
-                                    onPressed: compact
-                                        ? () => c.openLibraryTab('playlists')
-                                        : c.toggleRail,
-                                    icon: const Icon(Icons.menu_rounded, size: 22),
-                                    tooltip: 'Toggle sidebar',
-                                  ),
-                                  if (!narrowRail) ...[
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      'Metrolist+',
-                                      style: TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.bold,
-                                        color: cs.primary,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            if (narrowRail)
-                              Expanded(
-                                child: NavigationRail(
-                                  selectedIndex: _selectedRailIndex(c),
-                                  labelType: NavigationRailLabelType.all,
-                                  onDestinationSelected: (i) {
-                                    switch (i) {
-                                      case 0:
-                                        c.open('home', c.label('home', 'Home'));
-                                      case 1:
-                                        c.openLibraryTab(c.libraryTab);
-                                      case 2:
-                                        c.open('history', 'History');
-                                      case 3:
-                                        c.open('stats week', 'Statistics');
-                                    }
-                                  },
-                                  destinations: const [
-                                    NavigationRailDestination(
-                                      icon: Icon(Icons.home_outlined),
-                                      selectedIcon: Icon(Icons.home_rounded),
-                                      label: Text('Home'),
-                                    ),
-                                    NavigationRailDestination(
-                                      icon: Icon(Icons.library_music_outlined),
-                                      selectedIcon: Icon(Icons.library_music_rounded),
-                                      label: Text('Library'),
-                                    ),
-                                    NavigationRailDestination(
-                                      icon: Icon(Icons.history_rounded),
-                                      selectedIcon: Icon(Icons.history_rounded),
-                                      label: Text('History'),
-                                    ),
-                                    NavigationRailDestination(
-                                      icon: Icon(Icons.show_chart_rounded),
-                                      selectedIcon: Icon(Icons.show_chart_rounded),
-                                      label: Text('Statistics'),
-                                    ),
-                                  ],
-                                ),
-                              )
-                            else
-                              Expanded(
-                                child: ListView(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                  children: [
-                                    _drawerTile(
-                                      context,
-                                      icon: Icons.home_rounded,
-                                      title: 'Home',
-                                      active: _selectedRailIndex(c) == 0 && c.route.startsWith('home'),
-                                      onTap: () => c.open('home', c.label('home', 'Home')),
-                                    ),
-                                    _drawerTile(
-                                      context,
-                                      icon: Icons.library_music_rounded,
-                                      title: 'Library',
-                                      active: c.isLibraryRoute(),
-                                      onTap: () => c.openLibraryTab(c.libraryTab),
-                                    ),
-                                    _drawerTile(
-                                      context,
-                                      icon: Icons.history_rounded,
-                                      title: 'History',
-                                      active: c.route == 'history',
-                                      onTap: () => c.open('history', 'History'),
-                                    ),
-                                    _drawerTile(
-                                      context,
-                                      icon: Icons.show_chart_rounded,
-                                      title: 'Statistics',
-                                      active: c.route.startsWith('stats'),
-                                      onTap: () => c.open('stats week', 'Statistics'),
-                                    ),
-                                    const Divider(height: 18),
-                                    for (final pl in c.playlists)
-                                      _drawerTile(
-                                        context,
-                                        art: pl.art,
-                                        title: pl.title,
-                                        trailing: '${pl.count}',
-                                        active: c.route == 'playlist ${pl.index}',
-                                        onTap: () => c.open('playlist ${pl.index}', pl.title),
-                                      ),
-                                    const Divider(height: 18),
-                                    _drawerTile(
-                                      context,
-                                      icon: Icons.settings_rounded,
-                                      title: 'Settings',
-                                      active: c.route == 'settings',
-                                      onTap: () => c.open('settings', 'Settings'),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                          ],
+                      if (!useBottomNav) ...[
+                        _buildNavigationRail(
+                          context,
+                          c,
+                          cs,
+                          layout: layout,
+                          narrowRail: narrowRail,
+                          reduced: reduced,
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      // Main Inset Rounded Content Sheet
-                      Expanded(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: cs.surface,
-                            borderRadius: BorderRadius.circular(24),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-                          child: _buildMainContent(context, c, compact),
-                        ),
-                      ),
-                      // Right-side Queue / Lyrics Side Sheet
-                      if (!compact && c.sideSheet.isNotEmpty) ...[
-                        const SizedBox(width: 10),
-                        _RightSideSheet(ctrl: c),
+                        const SizedBox(width: 8),
                       ],
+                      // Primary workspace + docked or modal overlay side sheet
+                      Expanded(
+                        child: _buildWorkspace(
+                          context,
+                          c,
+                          cs,
+                          compact: compact,
+                          reduced: reduced,
+                        ),
+                      ),
                     ],
                   ),
                 ),
               ),
               if (c.error.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 2,
+                  ),
                   child: Text(
                     c.error,
                     maxLines: 2,
                     style: TextStyle(fontSize: 12, color: cs.error),
                   ),
                 ),
-              BottomPlayer(ctrl: c, compact: compact),
+              // Bottom player with v14 DesktopPlayerVisibility transition
+              AnimatedBuilder(
+                animation: _bottomPlayerCtrl,
+                builder: (context, child) {
+                  if (_bottomPlayerCtrl.isDismissed &&
+                      c.route == 'now_playing') {
+                    return const SizedBox.shrink();
+                  }
+                  return IgnorePointer(
+                    ignoring: c.route == 'now_playing',
+                    child: FadeTransition(
+                      opacity: _bottomPlayerAnim,
+                      child: SizeTransition(
+                        sizeFactor: _bottomPlayerAnim,
+                        axisAlignment: -1.0,
+                        child: child,
+                      ),
+                    ),
+                  );
+                },
+                child: BottomPlayer(ctrl: c, compact: layout.isCompact),
+              ),
+              // Compact bottom navigation bar matching v14 ShortNavigationBarCompact
+              if (useBottomNav)
+                NavigationBar(
+                  height: 64,
+                  backgroundColor: cs.surfaceContainer,
+                  indicatorColor: cs.secondaryContainer,
+                  selectedIndex: _selectedNavIndex(c),
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+                  onDestinationSelected: (i) => _navigateTopDestination(c, i),
+                  destinations: [
+                    NavigationDestination(
+                      icon: const Icon(Icons.home_outlined),
+                      selectedIcon: const Icon(Icons.home_rounded),
+                      label: c.label('home', 'Home'),
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.library_music_outlined),
+                      selectedIcon: const Icon(Icons.library_music_rounded),
+                      label: c.label('library', 'Library'),
+                    ),
+                    const NavigationDestination(
+                      icon: Icon(Icons.history_rounded),
+                      selectedIcon: Icon(Icons.history_rounded),
+                      label: 'History',
+                    ),
+                    const NavigationDestination(
+                      icon: Icon(Icons.show_chart_rounded),
+                      selectedIcon: Icon(Icons.show_chart_rounded),
+                      label: 'Stats',
+                    ),
+                  ],
+                ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildTopBar(
+    BuildContext context,
+    MetrolistController c,
+    ColorScheme cs,
+    AdaptiveLayoutMetrics layout,
+    bool reduced,
+  ) {
+    final hideSearch = layout.hideTopBarSearch;
+    final showInlineSearch = !hideSearch || _compactSearchOpen;
+
+    return SizedBox(
+      height: 54,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 14, 4),
+        child: Row(
+          children: [
+            IconButton(
+              onPressed: c.canBack ? c.goBack : null,
+              icon: const Icon(Icons.arrow_back_rounded, size: 20),
+              tooltip: c.label('back', 'Back'),
+            ),
+            if (!hideSearch || !_compactSearchOpen) ...[
+              IconButton(
+                onPressed: c.canForward ? c.goForward : null,
+                icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+                tooltip: 'Forward',
+              ),
+              IconButton(
+                onPressed: c.refresh,
+                icon: const Icon(Icons.refresh_rounded, size: 20),
+                tooltip: c.label('retry', 'Refresh'),
+              ),
+            ],
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: MetrolistMotion.duration(
+                  context,
+                  MetrolistMotion.fastEffectsIn,
+                ),
+                switchInCurve: MetrolistMotion.fastEffectsCurve,
+                switchOutCurve: MetrolistMotion.fastEffectsCurve,
+                transitionBuilder: (child, anim) {
+                  if (reduced) return child;
+                  return FadeTransition(opacity: anim, child: child);
+                },
+                child: showInlineSearch
+                    ? Center(
+                        key: const ValueKey<String>('search_pill'),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 480),
+                          child: Container(
+                            height: 38,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            decoration: BoxDecoration(
+                              color: cs.surfaceContainerHigh,
+                              borderRadius: BorderRadius.circular(19),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.search_rounded,
+                                  size: 18,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _searchCtrl,
+                                    focusNode: _searchFocus,
+                                    onChanged: c.setQuery,
+                                    onSubmitted: c.submitSearch,
+                                    style: const TextStyle(fontSize: 14),
+                                    decoration: InputDecoration(
+                                      hintText: 'Search music...',
+                                      hintStyle: TextStyle(
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                      isDense: true,
+                                      border: InputBorder.none,
+                                    ),
+                                  ),
+                                ),
+                                if (c.query.isEmpty &&
+                                    c.searchHistory.isNotEmpty)
+                                  PopupMenuButton<int>(
+                                    tooltip: 'Recent searches',
+                                    icon: const Icon(
+                                      Icons.history_rounded,
+                                      size: 18,
+                                    ),
+                                    onSelected: (index) {
+                                      if (index < 0) {
+                                        c.clearSearchHistory();
+                                      } else {
+                                        _searchFocus.unfocus();
+                                        c.submitSearch(c.searchHistory[index]);
+                                      }
+                                    },
+                                    itemBuilder: (_) => [
+                                      for (final (i, query)
+                                          in c.searchHistory.indexed)
+                                        PopupMenuItem(
+                                          value: i,
+                                          child: Text(
+                                            query,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      const PopupMenuDivider(),
+                                      const PopupMenuItem(
+                                        value: -1,
+                                        child: Text('Clear recent searches'),
+                                      ),
+                                    ],
+                                  ),
+                                if (c.query.isNotEmpty || _compactSearchOpen)
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    iconSize: 16,
+                                    onPressed: () {
+                                      if (c.query.isNotEmpty) {
+                                        _searchCtrl.clear();
+                                        c.setQuery('');
+                                        if (c.route.startsWith('search ')) {
+                                          c.openLibraryTab(c.libraryTab);
+                                        }
+                                      } else {
+                                        setState(
+                                          () => _compactSearchOpen = false,
+                                        );
+                                        _searchFocus.unfocus();
+                                      }
+                                    },
+                                    icon: const Icon(Icons.close_rounded),
+                                  )
+                                else if (!hideSearch)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: cs.surfaceContainer,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      'Ctrl+K',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : Padding(
+                        key: const ValueKey<String>('compact_title'),
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Text(
+                          c.heading.isNotEmpty ? c.heading : 'Metrolist+',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: cs.onSurface,
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+            if (hideSearch && !_compactSearchOpen)
+              IconButton(
+                onPressed: () => _focusSearch(layout),
+                icon: const Icon(Icons.search_rounded, size: 20),
+                tooltip: 'Search (Ctrl+K)',
+              ),
+            const SizedBox(width: 4),
+            // Circular Account Avatar + Settings Menu
+            PopupMenuButton<String>(
+              tooltip: c.account.isNotEmpty ? c.account : 'Account & Settings',
+              offset: const Offset(0, 42),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              onSelected: (v) {
+                if (v == 'settings') {
+                  c.open('settings', 'Settings');
+                } else if (v == 'login') {
+                  c.signIn();
+                } else if (v == 'validate') {
+                  c.validateAccount();
+                } else if (v == 'logout') {
+                  c.signOut();
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  enabled: false,
+                  child: Text(
+                    c.account.isNotEmpty ? c.account : 'Account',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                ),
+                const PopupMenuDivider(),
+                const PopupMenuItem(
+                  value: 'settings',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.settings_rounded, size: 20),
+                    title: Text('Settings'),
+                  ),
+                ),
+                if (!c.signedIn && c.supportsInteractiveAuth)
+                  PopupMenuItem(
+                    value: 'login',
+                    enabled: !c.signing,
+                    child: Text(c.label('sign_in', 'Sign in')),
+                  ),
+                if (c.signedIn) ...[
+                  const PopupMenuItem(
+                    value: 'validate',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.refresh_rounded, size: 20),
+                      title: Text('Verify session'),
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'logout',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.logout_rounded, size: 20),
+                      title: Text('Sign out'),
+                    ),
+                  ),
+                ],
+              ],
+              child: CircleAvatar(
+                radius: 17,
+                backgroundColor: cs.primaryContainer,
+                foregroundColor: cs.onPrimaryContainer,
+                child: const Icon(Icons.person_rounded, size: 19),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNavigationRail(
+    BuildContext context,
+    MetrolistController c,
+    ColorScheme cs, {
+    required AdaptiveLayoutMetrics layout,
+    required bool narrowRail,
+    required bool reduced,
+  }) {
+    final targetWidth = narrowRail
+        ? AdaptiveLayoutMetrics.railCollapsedWidth
+        : AdaptiveLayoutMetrics.railExpandedWidth;
+
+    return AnimatedContainer(
+      duration: MetrolistMotion.duration(context, MetrolistMotion.railDuration),
+      curve: MetrolistMotion.curve(context, MetrolistMotion.spatialStandard),
+      width: targetWidth,
+      child: Column(
+        children: [
+          SizedBox(
+            height: 44,
+            child: Row(
+              mainAxisAlignment: narrowRail
+                  ? MainAxisAlignment.center
+                  : MainAxisAlignment.start,
+              children: [
+                IconButton(
+                  onPressed: layout.isMedium
+                      ? () => c.openLibraryTab('playlists')
+                      : c.toggleRail,
+                  icon: AnimatedSwitcher(
+                    duration: MetrolistMotion.duration(
+                      context,
+                      MetrolistMotion.fastEffectsIn,
+                    ),
+                    child: Icon(
+                      narrowRail ? Icons.menu_rounded : Icons.menu_open_rounded,
+                      key: ValueKey<bool>(narrowRail),
+                      size: 22,
+                    ),
+                  ),
+                  tooltip: narrowRail ? 'Expand sidebar' : 'Collapse sidebar',
+                ),
+                if (!narrowRail) ...[
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Metrolist+',
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: cs.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (narrowRail)
+            Expanded(
+              child: NavigationRail(
+                selectedIndex: _selectedNavIndex(c),
+                labelType: NavigationRailLabelType.all,
+                minWidth: AdaptiveLayoutMetrics.railCollapsedWidth,
+                onDestinationSelected: (i) => _navigateTopDestination(c, i),
+                destinations: [
+                  NavigationRailDestination(
+                    icon: const Icon(Icons.home_outlined),
+                    selectedIcon: const Icon(Icons.home_rounded),
+                    label: Text(c.label('home', 'Home')),
+                  ),
+                  NavigationRailDestination(
+                    icon: const Icon(Icons.library_music_outlined),
+                    selectedIcon: const Icon(Icons.library_music_rounded),
+                    label: Text(c.label('library', 'Library')),
+                  ),
+                  const NavigationRailDestination(
+                    icon: Icon(Icons.history_rounded),
+                    selectedIcon: Icon(Icons.history_rounded),
+                    label: Text('History'),
+                  ),
+                  const NavigationRailDestination(
+                    icon: Icon(Icons.show_chart_rounded),
+                    selectedIcon: Icon(Icons.show_chart_rounded),
+                    label: Text('Statistics'),
+                  ),
+                ],
+              ),
+            )
+          else
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                children: [
+                  _drawerTile(
+                    context,
+                    icon: Icons.home_rounded,
+                    title: c.label('home', 'Home'),
+                    active:
+                        _selectedNavIndex(c) == 0 && c.route.startsWith('home'),
+                    onTap: () => c.open('home', c.label('home', 'Home')),
+                  ),
+                  _drawerTile(
+                    context,
+                    icon: Icons.library_music_rounded,
+                    title: c.label('library', 'Library'),
+                    active: c.isLibraryRoute(),
+                    onTap: () => c.openLibraryTab(c.libraryTab),
+                  ),
+                  _drawerTile(
+                    context,
+                    icon: Icons.history_rounded,
+                    title: 'History',
+                    active: c.route == 'history',
+                    onTap: () => c.open('history', 'History'),
+                  ),
+                  _drawerTile(
+                    context,
+                    icon: Icons.show_chart_rounded,
+                    title: 'Statistics',
+                    active: c.route.startsWith('stats'),
+                    onTap: () => c.open('stats week', 'Statistics'),
+                  ),
+                  const Divider(height: 18),
+                  for (final pl in c.playlists)
+                    _drawerTile(
+                      context,
+                      art: pl.art,
+                      title: pl.title,
+                      trailing: '${pl.count}',
+                      active: c.route == 'playlist ${pl.index}',
+                      onTap: () => c.open('playlist ${pl.index}', pl.title),
+                    ),
+                  const Divider(height: 18),
+                  _drawerTile(
+                    context,
+                    icon: Icons.settings_rounded,
+                    title: 'Settings',
+                    active: c.route == 'settings',
+                    onTap: () => c.open('settings', 'Settings'),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWorkspace(
+    BuildContext context,
+    MetrolistController c,
+    ColorScheme cs, {
+    required bool compact,
+    required bool reduced,
+  }) {
+    final showSheet = _shouldShowExternalSideSheet(c);
+    final activeSheetKind = showSheet ? c.sideSheet : _lastSheetKind;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final workspaceW = constraints.maxWidth;
+        final overlaysContent = AdaptiveLayoutMetrics.sideSheetOverlaysContent(
+          workspaceW,
+        );
+        final maxDockedW = AdaptiveLayoutMetrics.maxDockedSidePaneWidth(
+          workspaceW,
+        );
+        final clampedDockedW = _preferredSidePaneWidth.clamp(
+          AdaptiveLayoutMetrics.minimumSidePaneWidth,
+          maxDockedW,
+        );
+        final overlaySheetW = math.min(
+          _preferredSidePaneWidth,
+          math.max(260.0, workspaceW - 16.0),
+        );
+
+        return Stack(
+          children: [
+            Row(
+              children: [
+                // Primary Inset Rounded Content Sheet with v14 NavigationTransition
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: cs.surface,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    padding: EdgeInsets.fromLTRB(
+                      compact ? 14 : 20,
+                      16,
+                      compact ? 14 : 20,
+                      12,
+                    ),
+                    child: AnimatedSwitcher(
+                      duration: MetrolistMotion.duration(
+                        context,
+                        MetrolistMotion.routeTransitionDuration,
+                      ),
+                      switchInCurve: MetrolistMotion.sidePaneEnter,
+                      switchOutCurve: MetrolistMotion.fastEffectsCurve,
+                      transitionBuilder: (child, anim) {
+                        if (reduced) return child;
+                        final scale = Tween<double>(begin: 0.96, end: 1.0)
+                            .animate(
+                              CurvedAnimation(
+                                parent: anim,
+                                curve: MetrolistMotion.sidePaneEnter,
+                              ),
+                            );
+                        return FadeTransition(
+                          opacity: CurvedAnimation(
+                            parent: anim,
+                            curve: MetrolistMotion.fastEffectsCurve,
+                          ),
+                          child: ScaleTransition(scale: scale, child: child),
+                        );
+                      },
+                      child: KeyedSubtree(
+                        key: ValueKey<String>(c.route),
+                        child: _buildMainContent(context, c, compact),
+                      ),
+                    ),
+                  ),
+                ),
+
+                // Docked animated & resizable right side sheet (v14 AppLayouts.kt)
+                if (!overlaysContent)
+                  AnimatedBuilder(
+                    animation: _sideSheetCtrl,
+                    builder: (context, child) {
+                      if (_sideSheetCtrl.isDismissed && !showSheet) {
+                        return const SizedBox.shrink();
+                      }
+                      return IgnorePointer(
+                        ignoring: !showSheet,
+                        child: ClipRect(
+                          child: SizeTransition(
+                            sizeFactor: _sideSheetSizeAnim,
+                            axis: Axis.horizontal,
+                            axisAlignment: -1.0,
+                            child: FadeTransition(
+                              opacity: _sideSheetFadeAnim,
+                              child: child,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _PaneResizeHandle(
+                          onDragDelta: (dx) {
+                            setState(() {
+                              _preferredSidePaneWidth =
+                                  (_preferredSidePaneWidth - dx).clamp(
+                                    AdaptiveLayoutMetrics.minimumSidePaneWidth,
+                                    maxDockedW,
+                                  );
+                            });
+                          },
+                          onReset: () {
+                            setState(() {
+                              _preferredSidePaneWidth =
+                                  AdaptiveLayoutMetrics.defaultSidePaneWidth;
+                            });
+                          },
+                        ),
+                        _RightSideSheet(
+                          ctrl: c,
+                          kind: activeSheetKind,
+                          width: clampedDockedW,
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+
+            // Modal overlay drawer mode on medium / narrow windows (v14 PersistentPlayerDrawer / LyricsDrawer)
+            if (overlaysContent)
+              AnimatedBuilder(
+                animation: _sideSheetCtrl,
+                builder: (context, child) {
+                  if (_sideSheetCtrl.isDismissed && !showSheet) {
+                    return const SizedBox.shrink();
+                  }
+                  return Positioned.fill(
+                    child: IgnorePointer(
+                      ignoring: !showSheet,
+                      child: Stack(
+                        children: [
+                          GestureDetector(
+                            onTap: c.closeSheet,
+                            child: FadeTransition(
+                              opacity: _sideSheetFadeAnim,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: cs.scrim.withValues(alpha: 0.42),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(1.0, 0.0),
+                                end: Offset.zero,
+                              ).animate(_sideSheetSizeAnim),
+                              child: FadeTransition(
+                                opacity: _sideSheetFadeAnim,
+                                child: child,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: _RightSideSheet(
+                    ctrl: c,
+                    kind: activeSheetKind,
+                    width: overlaySheetW,
+                    elevated: true,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -402,40 +944,59 @@ class _AppShellState extends State<AppShell> {
     final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
-      child: Material(
-        color: active ? cs.secondaryContainer : Colors.transparent,
-        borderRadius: BorderRadius.circular(22),
-        child: InkWell(
+      child: AnimatedContainer(
+        duration: MetrolistMotion.duration(
+          context,
+          MetrolistMotion.fastEffectsIn,
+        ),
+        curve: MetrolistMotion.fastEffectsCurve,
+        decoration: BoxDecoration(
+          color: active ? cs.secondaryContainer : Colors.transparent,
           borderRadius: BorderRadius.circular(22),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                if (art != null && art.isNotEmpty)
-                  MetrolistArtwork(url: art, size: 24, radius: 6)
-                else
-                  Icon(
-                    icon ?? Icons.queue_music_rounded,
-                    size: 20,
-                    color: active ? cs.onSecondaryContainer : cs.onSurfaceVariant,
-                  ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                      color: active ? cs.onSecondaryContainer : cs.onSurface,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(22),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(22),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  if (art != null && art.isNotEmpty)
+                    MetrolistArtwork(url: art, size: 24, radius: 6)
+                  else
+                    Icon(
+                      icon ?? Icons.queue_music_rounded,
+                      size: 20,
+                      color: active
+                          ? cs.onSecondaryContainer
+                          : cs.onSurfaceVariant,
+                    ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                        color: active ? cs.onSecondaryContainer : cs.onSurface,
+                      ),
                     ),
                   ),
-                ),
-                if (trailing != null)
-                  Text(trailing, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-              ],
+                  if (trailing != null)
+                    Text(
+                      trailing,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -443,9 +1004,17 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  Widget _buildMainContent(BuildContext context, MetrolistController c, bool compact) {
+  Widget _buildMainContent(
+    BuildContext context,
+    MetrolistController c,
+    bool compact,
+  ) {
     if (c.route == 'settings') return SettingsView(ctrl: c);
-    if (c.route == 'now_playing') return NowPlayingView(ctrl: c, compact: compact);
+    if (c.route == 'now_playing') {
+      return NowPlayingView(ctrl: c, compact: compact);
+    }
+    if (c.route == 'lyrics') return _FullPaneLyricsView(ctrl: c);
+    if (c.route == 'queue') return _FullPaneQueueView(ctrl: c);
     if (c.route == 'history') return HistoryView(ctrl: c);
     if (c.route.startsWith('stats')) return StatsView(ctrl: c);
     if (c.isLibraryRoute()) return LibraryView(ctrl: c, compact: compact);
@@ -454,15 +1023,89 @@ class _AppShellState extends State<AppShell> {
   }
 }
 
-class _RightSideSheet extends StatelessWidget {
-  const _RightSideSheet({required this.ctrl});
-  final MetrolistController ctrl;
+/// Interactive vertical drag handle mirroring v14 PaneResizeHandle (AppLayouts.kt).
+class _PaneResizeHandle extends StatefulWidget {
+  const _PaneResizeHandle({required this.onDragDelta, required this.onReset});
+
+  final ValueChanged<double> onDragDelta;
+  final VoidCallback onReset;
+
+  @override
+  State<_PaneResizeHandle> createState() => _PaneResizeHandleState();
+}
+
+class _PaneResizeHandleState extends State<_PaneResizeHandle> {
+  bool _hovered = false;
+  bool _dragging = false;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final isLyrics = ctrl.sideSheet == 'lyrics';
-    final totalSec = ctrl.queueItems.fold<int>(0, (sum, s) => sum + (s.seconds > 0 ? s.seconds : 0));
+    final active = _hovered || _dragging;
+
+    return Tooltip(
+      message: 'Drag to resize (double-click to reset)',
+      waitDuration: const Duration(milliseconds: 600),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.resizeLeftRight,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onDoubleTap: widget.onReset,
+          onHorizontalDragStart: (_) => setState(() => _dragging = true),
+          onHorizontalDragUpdate: (d) => widget.onDragDelta(d.delta.dx),
+          onHorizontalDragEnd: (_) => setState(() => _dragging = false),
+          onHorizontalDragCancel: () => setState(() => _dragging = false),
+          child: SizedBox(
+            width: AdaptiveLayoutMetrics.resizeHandleWidth,
+            height: double.infinity,
+            child: Center(
+              child: AnimatedContainer(
+                duration: MetrolistMotion.duration(
+                  context,
+                  MetrolistMotion.fastEffectsOut,
+                ),
+                curve: MetrolistMotion.fastEffectsCurve,
+                width: _dragging ? 5 : (active ? 4 : 3),
+                height: _dragging ? 56 : (active ? 44 : 32),
+                decoration: BoxDecoration(
+                  color: active
+                      ? cs.primary.withValues(alpha: _dragging ? 0.9 : 0.65)
+                      : cs.outlineVariant.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RightSideSheet extends StatelessWidget {
+  const _RightSideSheet({
+    required this.ctrl,
+    required this.kind,
+    required this.width,
+    this.elevated = false,
+  });
+
+  final MetrolistController ctrl;
+  final String kind;
+  final double width;
+  final bool elevated;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final reduced = MetrolistMotion.isReducedMotion(context);
+    final isLyrics = kind == 'lyrics';
+    final totalSec = ctrl.queueItems.fold<int>(
+      0,
+      (sum, s) => sum + (s.seconds > 0 ? s.seconds : 0),
+    );
     final h = totalSec ~/ 3600;
     final m = (totalSec % 3600) ~/ 60;
     final sec = totalSec % 60;
@@ -471,10 +1114,19 @@ class _RightSideSheet extends StatelessWidget {
         : '$m:${sec.toString().padLeft(2, '0')}';
 
     return Container(
-      width: 336,
+      width: width,
       decoration: BoxDecoration(
         color: cs.surface,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: elevated
+            ? [
+                BoxShadow(
+                  color: cs.shadow.withValues(alpha: 0.28),
+                  blurRadius: 24,
+                  offset: const Offset(-4, 0),
+                ),
+              ]
+            : null,
       ),
       clipBehavior: Clip.antiAlias,
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
@@ -487,13 +1139,22 @@ class _RightSideSheet extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isLyrics ? ctrl.label('lyrics', 'Lyrics') : ctrl.label('queue', 'Queue'),
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: cs.onSurface),
+                      isLyrics
+                          ? ctrl.label('lyrics', 'Lyrics')
+                          : ctrl.label('queue', 'Queue'),
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: cs.onSurface,
+                      ),
                     ),
                     if (!isLyrics)
                       Text(
                         '${ctrl.queueItems.length} tracks · $durLabel',
-                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                        ),
                       ),
                   ],
                 ),
@@ -502,7 +1163,9 @@ class _RightSideSheet extends StatelessWidget {
                 IconButton.filledTonal(
                   onPressed: () => ctrl.send('queueLock ${!ctrl.queueLocked}'),
                   icon: Icon(
-                    ctrl.queueLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                    ctrl.queueLocked
+                        ? Icons.lock_rounded
+                        : Icons.lock_open_rounded,
                     size: 18,
                   ),
                   tooltip: ctrl.queueLocked ? 'Unlock queue' : 'Lock queue',
@@ -516,55 +1179,56 @@ class _RightSideSheet extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Expanded(
-            child: isLyrics ? _buildLyrics(context, cs) : _buildQueue(context, cs),
+            child: AnimatedSwitcher(
+              duration: MetrolistMotion.duration(
+                context,
+                MetrolistMotion.fastEffectsIn,
+              ),
+              switchInCurve: MetrolistMotion.fastEffectsCurve,
+              transitionBuilder: (child, anim) {
+                if (reduced) return child;
+                return FadeTransition(opacity: anim, child: child);
+              },
+              child: isLyrics
+                  ? KeyedSubtree(
+                      key: const ValueKey<String>('sheet_lyrics'),
+                      child: SyncedLyricsList(
+                        lines: ctrl.sheetLyrics,
+                        activeIndex: ctrl.activeLyricIndex,
+                        waiting: ctrl.sheetLyricsWaiting,
+                        trackKey: '${ctrl.track.id}:${ctrl.track.key}',
+                        loadingLabel: ctrl.label('loading', 'Loading...'),
+                        emptyLabel: ctrl.label(
+                          'lyrics_not_found',
+                          'Lyrics not found',
+                        ),
+                        autoScrollLabel: ctrl.label(
+                          'lyrics_auto_scroll',
+                          'Auto-scroll',
+                        ),
+                        onSeek: (ms) => ctrl.send('seek $ms'),
+                      ),
+                    )
+                  : KeyedSubtree(
+                      key: const ValueKey<String>('sheet_queue'),
+                      child: _QueueListBody(ctrl: ctrl),
+                    ),
+            ),
           ),
         ],
       ),
     );
   }
+}
 
-  Widget _buildLyrics(BuildContext context, ColorScheme cs) {
-    if (ctrl.sheetLyricsWaiting) {
-      return Center(child: Text(ctrl.label('loading', 'Loading...')));
-    }
-    if (ctrl.sheetLyrics.isEmpty) {
-      return Center(
-        child: Text(
-          ctrl.label('lyrics_not_found', 'Lyrics not found'),
-          style: TextStyle(color: cs.onSurfaceVariant),
-        ),
-      );
-    }
-    return ListView.builder(
-      itemCount: ctrl.sheetLyrics.length,
-      itemBuilder: (context, i) {
-        final line = ctrl.sheetLyrics[i];
-        final active = ctrl.activeLyricIndex == line.index;
-        return InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: line.timeMs >= 0 ? () => ctrl.send('seek ${line.timeMs}') : null,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-            decoration: BoxDecoration(
-              color: active ? cs.secondaryContainer.withValues(alpha: 0.5) : Colors.transparent,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Text(
-              line.text,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: active ? 18 : 16,
-                fontWeight: FontWeight.bold,
-                color: active ? cs.primary : cs.onSurfaceVariant.withValues(alpha: 0.72),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
+class _QueueListBody extends StatelessWidget {
+  const _QueueListBody({required this.ctrl});
 
-  Widget _buildQueue(BuildContext context, ColorScheme cs) {
+  final MetrolistController ctrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     if (ctrl.queueItems.isEmpty) {
       return Center(
         child: Text(
@@ -587,57 +1251,192 @@ class _RightSideSheet extends StatelessWidget {
       itemBuilder: (context, i) {
         final t = ctrl.queueItems[i];
         final current = t.id == ctrl.track.id && t.key == ctrl.track.key;
-        return Material(
+        return Padding(
           key: ValueKey(t.key),
-          color: current ? cs.primaryContainer.withValues(alpha: 0.55) : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () => ctrl.send('queuePlay ${t.key}'),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Row(
-                children: [
-                  MetrolistArtwork(url: t.art, size: 40, radius: 8),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          t.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: current ? cs.primary : cs.onSurface,
+          padding: const EdgeInsets.only(bottom: 2),
+          child: AnimatedContainer(
+            duration: MetrolistMotion.duration(
+              context,
+              MetrolistMotion.fastEffectsIn,
+            ),
+            curve: MetrolistMotion.fastEffectsCurve,
+            decoration: BoxDecoration(
+              color: current
+                  ? cs.primaryContainer.withValues(alpha: 0.55)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => ctrl.send('queuePlay ${t.key}'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      MetrolistArtwork(url: t.art, size: 40, radius: 8),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              t.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: current ? cs.primary : cs.onSurface,
+                              ),
+                            ),
+                            Text(
+                              t.seconds > 0
+                                  ? '${t.artist} · ${formatClock(t.seconds * 1000)}'
+                                  : t.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (current)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: Icon(
+                            ctrl.playing
+                                ? Icons.graphic_eq_rounded
+                                : Icons.pause_rounded,
+                            size: 16,
+                            color: cs.primary,
                           ),
                         ),
-                        Text(
-                          t.seconds > 0
-                              ? '${t.artist} · ${formatClock(t.seconds * 1000)}'
-                              : t.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                      if (!ctrl.queueLocked)
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 18,
+                          onPressed: () => ctrl.send('queueRemove ${t.key}'),
+                          icon: const Icon(Icons.close_rounded),
                         ),
-                      ],
-                    ),
+                    ],
                   ),
-                  if (!ctrl.queueLocked)
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 18,
-                      onPressed: () => ctrl.send('queueRemove ${t.key}'),
-                      icon: const Icon(Icons.close_rounded),
-                    ),
-                ],
+                ),
               ),
             ),
           ),
         );
       },
+    );
+  }
+}
+
+/// Full-pane Lyrics route view for compact screens.
+class _FullPaneLyricsView extends StatelessWidget {
+  const _FullPaneLyricsView({required this.ctrl});
+
+  final MetrolistController ctrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final lines = ctrl.lyrics.isNotEmpty ? ctrl.lyrics : ctrl.sheetLyrics;
+    final waiting =
+        ctrl.sheetLyricsWaiting ||
+        (lines.isEmpty && ctrl.status == ctrl.label('loading', 'Loading...'));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            IconButton.filledTonal(
+              onPressed: ctrl.goBack,
+              icon: const Icon(Icons.arrow_back_rounded),
+              tooltip: ctrl.label('back', 'Back'),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                ctrl.label('lyrics', 'Lyrics'),
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: cs.onSurface,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: SyncedLyricsList(
+            lines: lines,
+            activeIndex: ctrl.activeLyricIndex,
+            waiting: waiting,
+            trackKey: '${ctrl.track.id}:${ctrl.track.key}',
+            loadingLabel: ctrl.label('loading', 'Loading...'),
+            emptyLabel: ctrl.label('lyrics_not_found', 'Lyrics not found'),
+            autoScrollLabel: ctrl.label('lyrics_auto_scroll', 'Auto-scroll'),
+            onSeek: (ms) => ctrl.send('seek $ms'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Full-pane Queue route view for compact screens.
+class _FullPaneQueueView extends StatelessWidget {
+  const _FullPaneQueueView({required this.ctrl});
+
+  final MetrolistController ctrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            IconButton.filledTonal(
+              onPressed: ctrl.goBack,
+              icon: const Icon(Icons.arrow_back_rounded),
+              tooltip: ctrl.label('back', 'Back'),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                ctrl.label('queue', 'Queue'),
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: cs.onSurface,
+                ),
+              ),
+            ),
+            IconButton.filledTonal(
+              onPressed: () => ctrl.send('queueLock ${!ctrl.queueLocked}'),
+              icon: Icon(
+                ctrl.queueLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                size: 18,
+              ),
+              tooltip: ctrl.queueLocked ? 'Unlock queue' : 'Lock queue',
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Expanded(child: _QueueListBody(ctrl: ctrl)),
+      ],
     );
   }
 }

@@ -302,6 +302,28 @@ class PageData {
   final List<HistoryEntry> history;
   final StatsData? stats;
 
+  PageData copyWith({
+    String? title,
+    String? subtitle,
+    String? art,
+    List<String>? chips,
+    int? selected,
+    List<Shelf>? shelves,
+    List<HistoryEntry>? history,
+    StatsData? stats,
+  }) {
+    return PageData(
+      title: title ?? this.title,
+      subtitle: subtitle ?? this.subtitle,
+      art: art ?? this.art,
+      chips: chips ?? this.chips,
+      selected: selected ?? this.selected,
+      shelves: shelves ?? this.shelves,
+      history: history ?? this.history,
+      stats: stats ?? this.stats,
+    );
+  }
+
   factory PageData.fromJson(Map<String, dynamic> j) {
     return PageData(
       title: (j['title'] ?? '').toString(),
@@ -337,6 +359,45 @@ String formatListeningTime(int ms) {
   final h = totalMin ~/ 60;
   final m = totalMin % 60;
   return m == 0 ? '${h}h' : '${h}h ${m}m';
+}
+
+String formatStatsDuration(int ms) {
+  if (ms <= 0) return '0m';
+  if (ms >= 3600000) return formatListeningTime(ms);
+  return formatClock(ms);
+}
+
+const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+String formatLocalDate(int ms) {
+  final t = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
+  final wd = _weekdays[t.weekday - 1];
+  final dd = t.day.toString().padLeft(2, '0');
+  final mon = _months[t.month - 1];
+  return '$wd, $dd $mon ${t.year}';
+}
+
+String formatLocalDateTime(int ms) {
+  final t = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
+  final date = formatLocalDate(ms);
+  final hh = t.hour.toString().padLeft(2, '0');
+  final mm = t.minute.toString().padLeft(2, '0');
+  final ss = t.second.toString().padLeft(2, '0');
+  return '$date $hh:$mm:$ss';
 }
 
 bool isTrustedArtUrl(String src) {
