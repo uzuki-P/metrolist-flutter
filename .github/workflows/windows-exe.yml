@@ -35,7 +35,7 @@ jobs:
           git apply --ignore-space-change --directory="$dest/storage" client/backend/download.patch
           cp client/backend/*.kt "$dest/"
           version=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' client/pubspec.yaml)
-          sed -i "s/^appVersion=.*/appVersion=$version/" gradle.properties
+          sed -i "s/^appVersion=.*/appVersion=$version/;s/-Xmx4g/-Xmx8g/" gradle.properties
 
       - name: Set timezone
         run: tzutil /s "SE Asia Standard Time"
@@ -71,6 +71,17 @@ jobs:
           flutter-version: '3.32.8'
           cache: true
       - uses: extractions/setup-just@v3
+      - name: Check Flutter and prepare the installer compiler
+        working-directory: client
+        shell: pwsh
+        run: |
+          flutter analyze
+          if ($LASTEXITCODE) { throw 'Analysis failed' }
+          flutter test
+          if ($LASTEXITCODE) { throw 'Widget tests failed' }
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
       - name: Build and stage EXE
         working-directory: client
         env:

@@ -40,3 +40,10 @@ update-exe: build-exe
 [linux]
 ci-exe:
     bash scripts/ci-exe
+
+# Bundle the pinned engine with the Linux release for a standalone installation.
+bundle-linux: build-linux
+    ./scripts/prepare
+    cd build/backend && {{gradle}} --no-configuration-cache :desktopApp:createDistributable
+    cp -a build/backend/desktopApp/build/compose/binaries/main/app/Metrolist/. build/linux/x64/release/bundle/backend/
+    cp LICENSE PLUS_NOTICES.md README.md build/linux/x64/release/bundle/

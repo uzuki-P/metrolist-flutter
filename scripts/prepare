@@ -14,6 +14,10 @@ if [[ ! -e "$base/.prepared" ]]; then
     echo "$stamp" > "$tmp/.prepared"
     mv -T "$tmp" "$base"
 fi
+if [[ "$(cat "$base/.prepared")" != "$stamp" ]]; then
+    echo 'Backend patch changed. Move build/backend aside and run again.' >&2
+    exit 1
+fi
 cp backend/MyGoPlayer.kt backend/MyGoBrowse.kt "$base/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/"
 download=desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/storage/DownloadManager.kt
 tmp=$(mktemp build/download.XXXXXXXX)
@@ -22,4 +26,6 @@ git -C "$source_repo" show "$revision:$download" >"$tmp"
 patch -s "$tmp" <backend/download.patch
 if ! cmp -s "$tmp" "$base/$download"; then cp "$tmp" "$base/$download"; fi
 version=$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml)
-sed -i "s/^appVersion=.*/appVersion=$version/" "$base/gradle.properties"
+if ! grep -Fxq "appVersion=$version" "$base/gradle.properties"; then
+    sed -i "s/^appVersion=.*/appVersion=$version/" "$base/gradle.properties"
+fi

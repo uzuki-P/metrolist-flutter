@@ -2,3 +2,5 @@
 *.kt text eol=lf
 *.sh text eol=lf
 scripts/prepare text eol=lf
+*.dart text eol=lf
+*.yaml text eol=lf

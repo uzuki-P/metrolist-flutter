@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.1
+# Metrolist Flutter 14.2.2
 
 Native Flutter 3.32.8 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -23,6 +23,7 @@ Native Flutter 3.32.8 Material 3 desktop UI powered by the isolated Metrolist+ v
 
 - `just check`: Run `flutter analyze`.
 - `just build-linux`: Build Linux x64 release bundle.
+- `just bundle-linux`: Build a standalone Linux release with the Kotlin engine under `build/linux/x64/release/bundle`.
 - `just run`: Build and launch the Linux app with the installed Kotlin backend.
 - `just dev`: Build isolated Kotlin backend + Flutter Linux app and run together.
 

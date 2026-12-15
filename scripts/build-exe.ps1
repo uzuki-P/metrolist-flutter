@@ -13,7 +13,12 @@ Expand-Archive "$engine/dist/Metrolist-Desktop-Windows.zip" "$bundle/backend" -F
 foreach ($required in 'backend/Metrolist.exe','metrolist_flutter.exe','flutter_windows.dll','data/app.so') {
     if (!(Test-Path "$bundle/$required")) { throw "Missing $required" }
 }
+python scripts/smoke-ipc.py "$bundle/metrolist_flutter.exe"
+if ($LASTEXITCODE) { throw 'Flutter IPC check failed' }
 $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+if (!(Test-Path $compiler)) {
+    $compiler = (Get-Command ISCC.exe -ErrorAction Stop).Source
+}
 & $compiler "/DAppVersion=$version" scripts/installer.iss
 if ($LASTEXITCODE) { throw 'Installer build failed' }
 New-Item -ItemType Directory -Force _apk | Out-Null
