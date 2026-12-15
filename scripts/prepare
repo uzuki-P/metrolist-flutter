@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source_repo="${METROLIST_SOURCE:-../metrolist-plus-v14}"
+revision=097d9b19962b348c916cba3de6d4ff961cb659dc
+base=build/backend
+stamp=$(sha256sum backend/backend.patch | cut -d' ' -f1)
+if [[ ! -e "$base/.prepared" ]]; then
+    mkdir -p build
+    tmp=$(mktemp -d build/kotlin.XXXXXXXX)
+    git -C "$source_repo" archive "$revision" | tar -x -C "$tmp"
+    proto=$(git -C "$source_repo" rev-parse "$revision:metroproto")
+    git -C "$source_repo/metroproto" archive "$proto" | tar -x -C "$tmp/metroproto"
+    (cd "$tmp" && patch -s -p1 < ../../backend/backend.patch)
+    echo "$stamp" > "$tmp/.prepared"
+    mv -T "$tmp" "$base"
+fi
+cp backend/MyGoPlayer.kt backend/MyGoBrowse.kt "$base/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/"
+download=desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/storage/DownloadManager.kt
+tmp=$(mktemp build/download.XXXXXXXX)
+trap 'rm -f "$tmp"' EXIT
+git -C "$source_repo" show "$revision:$download" >"$tmp"
+patch -s "$tmp" <backend/download.patch
+if ! cmp -s "$tmp" "$base/$download"; then cp "$tmp" "$base/$download"; fi

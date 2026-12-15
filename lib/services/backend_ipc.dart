@@ -1,0 +1,636 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:metrolist_flutter/models/models.dart';
+import 'package:metrolist_flutter/services/prefs_store.dart';
+import 'package:metrolist_flutter/theme/metrolist_theme.dart';
+
+class NavEntry {
+  const NavEntry(this.path, this.title);
+  final String path;
+  final String title;
+}
+
+class MetrolistController extends ChangeNotifier {
+  MetrolistController() {
+    prefs = PrefsStore.load();
+    themeMode = prefs.themeMode;
+    dynamicColor = prefs.dynamicColor;
+    railCollapsed = prefs.railCollapsed;
+    libraryTab = prefs.libraryTab;
+    searchHistory = List<String>.from(prefs.searchHistory);
+  }
+
+  late UserPrefs prefs;
+
+  // Theme
+  String themeMode = 'system';
+  bool dynamicColor = true;
+  ColorScheme lightScheme = ColorScheme.fromSeed(
+    seedColor: MetrolistTheme.defaultSeed,
+    brightness: Brightness.light,
+  );
+  ColorScheme darkScheme = ColorScheme.fromSeed(
+    seedColor: MetrolistTheme.defaultSeed,
+    brightness: Brightness.dark,
+  );
+  String _lastArtUrl = '';
+
+  // Navigation & UI state
+  bool railCollapsed = true;
+  String route = 'home';
+  String heading = 'Home';
+  String libraryTab = 'playlists';
+  bool librarySortDesc = false;
+  String query = '';
+  List<String> searchHistory = [];
+  String sideSheet = ''; // '', 'queue', 'lyrics'
+
+  final List<NavEntry> _backStack = [];
+  final List<NavEntry> _forwardStack = [];
+  bool get canBack => _backStack.isNotEmpty || isPanel(route);
+  bool get canForward => _forwardStack.isNotEmpty;
+  String _lastMainPath = 'home';
+  String _lastMainTitle = 'Home';
+
+  // Backend data
+  Map<String, String> labels = {};
+  int requestId = 0;
+  String status = 'Loading...';
+  PageData? page;
+  List<Song> songs = [];
+  List<Song> downloads = [];
+  Map<String, String> downloadStates = {};
+  Map<String, int> downloadProgress = {};
+  List<PlaylistInfo> playlists = [];
+  List<Song> queueItems = [];
+  List<LyricLine> lyrics = [];
+  List<LyricLine> sheetLyrics = [];
+  bool sheetLyricsWaiting = false;
+  int activeLyricIndex = -1;
+
+  // Playback state
+  Song track = const Song();
+  bool playing = false;
+  bool loading = false;
+  bool liked = false;
+  bool shuffle = false;
+  bool autoplay = false;
+  bool queueLocked = true;
+  String repeat = 'OFF';
+  double volume = 1.0;
+  double _unmutedVolume = 1.0;
+  int positionMs = 0;
+  int durationMs = 0;
+  bool draggingSeek = false;
+  double seekFraction = 0.0;
+  String error = '';
+
+  // Account
+  bool signedIn = false;
+  bool signing = false;
+  String account = '';
+  String authStatus = '';
+
+  bool _connected = false;
+  bool get connected => _connected;
+  StreamSubscription<String>? _stdinSub;
+
+  String label(String key, [String fallback = '']) {
+    final v = labels[key];
+    return (v != null && v.isNotEmpty) ? v : (fallback.isNotEmpty ? fallback : key);
+  }
+
+  bool isPanel(String p) =>
+      p == 'lyrics' || p == 'queue' || p == 'now_playing' || p == 'settings';
+
+  bool isLibraryRoute([String? p]) {
+    final r = p ?? route;
+    return r == 'playlists' ||
+        r == 'library' ||
+        r == 'liked' ||
+        r == 'downloads' ||
+        r == 'library_albums' ||
+        r == 'library_artists';
+  }
+
+  bool isShelfRoute([String? p]) {
+    final r = p ?? route;
+    final mode = r.split(' ').first;
+    return mode == 'home' ||
+        mode == 'browse' ||
+        mode == 'artist' ||
+        mode == 'search' ||
+        mode == 'library_albums' ||
+        mode == 'library_artists';
+  }
+
+  bool isDetailRoute([String? p]) {
+    final r = p ?? route;
+    final mode = r.split(' ').first;
+    return mode == 'playlist' || mode == 'album' || mode == 'remote';
+  }
+
+  List<Song> get visibleSongs {
+    final base = route == 'downloads' ? downloads : songs;
+    final q = query.trim().toLowerCase();
+    var list = (route.startsWith('search ') || q.isEmpty)
+        ? List<Song>.from(base)
+        : base
+            .where((t) => '${t.title} ${t.artist}'.toLowerCase().contains(q))
+            .toList();
+    if ((route == 'library' || route == 'liked' || route == 'downloads') &&
+        librarySortDesc) {
+      list.sort((a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()));
+    }
+    return list;
+  }
+
+  void startIpc() {
+    if (Platform.environment['METROLIST_MYGO'] == null ||
+        Platform.environment['METROLIST_MYGO']!.isEmpty) {
+      status = 'Start via `just dev` or the Metrolist backend launcher.';
+      notifyListeners();
+      return;
+    }
+    _connected = true;
+    var firstLine = true;
+    _stdinSub = stdin
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+      if (line.trim().isEmpty) return;
+      try {
+        final decoded = jsonDecode(line);
+        if (decoded is! Map<String, dynamic>) return;
+        if (firstLine) {
+          firstLine = false;
+          labels = decoded.map((k, v) => MapEntry(k, v.toString()));
+          open('home', label('home', 'Home'));
+          return;
+        }
+        _handleEvent(decoded);
+      } catch (_) {}
+    }, onDone: () {
+      exit(0);
+    });
+  }
+
+  void send(String command) {
+    if (!_connected) return;
+    stdout.writeln(command);
+  }
+
+  void _savePrefs() {
+    prefs
+      ..themeMode = themeMode
+      ..dynamicColor = dynamicColor
+      ..railCollapsed = railCollapsed
+      ..libraryTab = libraryTab
+      ..searchHistory = searchHistory;
+    PrefsStore.save(prefs);
+  }
+
+  void setThemeMode(String mode) {
+    themeMode = mode;
+    _savePrefs();
+    notifyListeners();
+  }
+
+  void setDynamicColor(bool on) {
+    dynamicColor = on;
+    _savePrefs();
+    if (!on) {
+      lightScheme = ColorScheme.fromSeed(
+        seedColor: MetrolistTheme.defaultSeed,
+        brightness: Brightness.light,
+      );
+      darkScheme = ColorScheme.fromSeed(
+        seedColor: MetrolistTheme.defaultSeed,
+        brightness: Brightness.dark,
+      );
+      notifyListeners();
+    } else if (_lastArtUrl.isNotEmpty) {
+      _extractThemeFromArt(_lastArtUrl);
+    }
+  }
+
+  void toggleRail() {
+    railCollapsed = !railCollapsed;
+    _savePrefs();
+    notifyListeners();
+  }
+
+  void toggleLibrarySort() {
+    librarySortDesc = !librarySortDesc;
+    notifyListeners();
+  }
+
+  void setQuery(String q) {
+    query = q;
+    notifyListeners();
+  }
+
+  void submitSearch(String raw) {
+    final q = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (q.isEmpty) return;
+    searchHistory = [
+      q,
+      ...searchHistory.where((e) => e.toLowerCase() != q.toLowerCase()),
+    ].take(12).toList();
+    _savePrefs();
+    open('search -1 $q', q);
+    query = q;
+    notifyListeners();
+  }
+
+  void clearSearchHistory() {
+    searchHistory = [];
+    _savePrefs();
+    notifyListeners();
+  }
+
+  void open(String path, String title, {bool fromHistory = false}) {
+    if (isPanel(path)) {
+      if (route == path) {
+        path = _lastMainPath;
+        title = _lastMainTitle;
+      } else if (!isPanel(route)) {
+        _lastMainPath = route;
+        _lastMainTitle = heading;
+      }
+    }
+    if (!fromHistory && route != path && !isPanel(path) && !isPanel(route)) {
+      _backStack.add(NavEntry(route, heading));
+      if (_backStack.length > 50) _backStack.removeAt(0);
+      _forwardStack.clear();
+    }
+    requestId++;
+    page = null;
+    songs = [];
+    lyrics = [];
+    activeLyricIndex = -1;
+    query = '';
+    heading = title;
+    route = path;
+    if (path == 'playlists' ||
+        path == 'now_playing' ||
+        path == 'downloads' ||
+        path == 'settings') {
+      status = '';
+    } else {
+      status = label('loading', 'Loading...');
+    }
+    notifyListeners();
+    if (path != 'settings') {
+      send('view $requestId $path');
+    }
+  }
+
+  void goBack() {
+    if (isPanel(route)) {
+      open(_lastMainPath, _lastMainTitle, fromHistory: true);
+      return;
+    }
+    if (_backStack.isEmpty) return;
+    _forwardStack.add(NavEntry(route, heading));
+    final prev = _backStack.removeLast();
+    open(prev.path, prev.title, fromHistory: true);
+    if (prev.path.startsWith('search ')) {
+      query = prev.title;
+      notifyListeners();
+    }
+  }
+
+  void goForward() {
+    if (_forwardStack.isEmpty) return;
+    _backStack.add(NavEntry(route, heading));
+    final next = _forwardStack.removeLast();
+    open(next.path, next.title, fromHistory: true);
+    if (next.path.startsWith('search ')) {
+      query = next.title;
+      notifyListeners();
+    }
+  }
+
+  void refresh() => open(route, heading, fromHistory: true);
+
+  void openLibraryTab(String tab) {
+    libraryTab = tab;
+    _savePrefs();
+    switch (tab) {
+      case 'playlists':
+        open('playlists', label('playlists', 'Playlists'));
+      case 'artists':
+        open('library_artists', 'Artists');
+      case 'albums':
+        open('library_albums', 'Albums');
+      case 'downloads':
+        open('downloads', label('downloads', 'Downloads'));
+      case 'liked':
+        open('liked', label('liked_songs', 'Liked'));
+      default:
+        open('library', label('songs', 'Tracks'));
+    }
+  }
+
+  void toggleSheet(String kind, {bool compact = false}) {
+    if (compact) {
+      if (sideSheet.isNotEmpty) {
+        sideSheet = '';
+        send('sheet none');
+      }
+      open(kind, label(kind, kind));
+      return;
+    }
+    if (sideSheet == kind) {
+      sideSheet = '';
+      send('sheet none');
+    } else {
+      sideSheet = kind;
+      send('sheet $kind');
+    }
+    notifyListeners();
+  }
+
+  void closeSheet() {
+    if (sideSheet.isEmpty) return;
+    sideSheet = '';
+    send('sheet none');
+    notifyListeners();
+  }
+
+  void playSong(Song t) {
+    if (route == 'downloads') {
+      if (t.state == 'DOWNLOADED') send('playDownload ${t.id}');
+      return;
+    }
+    send('play $requestId ${t.key}');
+  }
+
+  void playCard(CardItem c) {
+    if (c.id.contains('\n') || c.id.contains('\r')) return;
+    switch (c.kind) {
+      case 'local':
+      case 'song':
+        send('play $requestId ${c.key}');
+      case 'playlist':
+        open('remote ${c.id}', c.title);
+      case 'album':
+      case 'artist':
+      case 'browse':
+        open('${c.kind} ${c.id}', c.title);
+    }
+  }
+
+  void selectChip(int i) {
+    final idx = (page != null && page!.selected == i) ? -1 : i;
+    if (route.startsWith('search ')) {
+      final q = heading;
+      open('search $idx $q', q);
+      query = q;
+      notifyListeners();
+    } else if (idx < 0) {
+      open('home', label('home', 'Home'));
+    } else {
+      open('home $idx', label('home', 'Home'));
+    }
+  }
+
+  void togglePlay() {
+    if (track.id.isEmpty) {
+      final v = visibleSongs;
+      if (v.isNotEmpty) playSong(v.first);
+      return;
+    }
+    send('toggle');
+  }
+
+  void toggleMute() {
+    if (volume == 0) {
+      send('volume $_unmutedVolume');
+    } else {
+      _unmutedVolume = volume;
+      send('volume 0');
+    }
+  }
+
+  void setVolume(double v) {
+    volume = v.clamp(0.0, 1.0);
+    send('volume $volume');
+    notifyListeners();
+  }
+
+  void previewSeekFraction(double f) {
+    seekFraction = f.clamp(0.0, 1.0);
+    notifyListeners();
+  }
+
+  void seekToFraction(double f) {
+    seekFraction = f.clamp(0.0, 1.0);
+    if (durationMs > 0) {
+      send('seek ${(seekFraction * durationMs).round()}');
+    }
+    notifyListeners();
+  }
+
+  void _handleEvent(Map<String, dynamic> e) {
+    if (e['downloads'] is List) {
+      final raw = e['downloads'] as List;
+      final list = <Song>[];
+      final states = <String, String>{};
+      for (var i = 0; i < raw.length; i++) {
+        if (raw[i] is Map<String, dynamic>) {
+          final s = Song.fromJson(raw[i] as Map<String, dynamic>, fallbackKey: i);
+          list.add(s);
+          states[s.id] = s.state;
+        }
+      }
+      downloads = list;
+      downloadStates = states;
+      notifyListeners();
+      return;
+    }
+    if (e['progress'] is Map) {
+      downloadProgress = (e['progress'] as Map).map(
+        (k, v) => MapEntry(k.toString(), (v is num) ? v.toInt() : 0),
+      );
+      notifyListeners();
+      return;
+    }
+    if (e['playlists'] is List) {
+      final raw = e['playlists'] as List;
+      playlists = [
+        for (var i = 0; i < raw.length; i++)
+          if (raw[i] is Map<String, dynamic>)
+            PlaylistInfo.fromJson(raw[i] as Map<String, dynamic>, i),
+      ];
+      notifyListeners();
+      return;
+    }
+    if (e['queue'] is List && e['results'] == null) {
+      queueItems = (e['queue'] as List)
+          .whereType<Map<String, dynamic>>()
+          .map(Song.fromJson)
+          .toList();
+      notifyListeners();
+      return;
+    }
+    if (e['sheetLines'] is List && e['lines'] == null) {
+      final raw = e['sheetLines'] as List;
+      sheetLyrics = [
+        for (var i = 0; i < raw.length; i++)
+          if (raw[i] is Map<String, dynamic>)
+            LyricLine.fromJson(raw[i] as Map<String, dynamic>, i),
+      ];
+      sheetLyricsWaiting = e['waiting'] == true;
+      _updateActiveLyric();
+      notifyListeners();
+      return;
+    }
+    if (e['failed'] == true || e['results'] != null || e['lines'] != null) {
+      if (e['queue'] is List) {
+        queueItems = (e['queue'] as List)
+            .whereType<Map<String, dynamic>>()
+            .map(Song.fromJson)
+            .toList();
+      }
+      if (e['sheetLines'] is List) {
+        final raw = e['sheetLines'] as List;
+        sheetLyrics = [
+          for (var i = 0; i < raw.length; i++)
+            if (raw[i] is Map<String, dynamic>)
+              LyricLine.fromJson(raw[i] as Map<String, dynamic>, i),
+        ];
+        sheetLyricsWaiting = e['waiting'] == true;
+      }
+      final req = (e['request'] is num) ? (e['request'] as num).toInt() : -1;
+      if (req != requestId) return;
+      status = '';
+      if (e['failed'] == true) {
+        status = label('error_unknown', 'Failed to load');
+        notifyListeners();
+        return;
+      }
+      if (e['lines'] is List) {
+        final raw = e['lines'] as List;
+        lyrics = [
+          for (var i = 0; i < raw.length; i++)
+            if (raw[i] is Map<String, dynamic>)
+              LyricLine.fromJson(raw[i] as Map<String, dynamic>, i),
+        ];
+        _updateActiveLyric();
+        if (e['waiting'] == true) {
+          status = label('loading', 'Loading...');
+        } else if (lyrics.isEmpty) {
+          status = label('lyrics_not_found', 'Lyrics not found');
+        }
+        notifyListeners();
+        return;
+      }
+      songs = (e['results'] is List)
+          ? (e['results'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(Song.fromJson)
+              .toList()
+          : [];
+      page = e['page'] is Map<String, dynamic>
+          ? PageData.fromJson(e['page'] as Map<String, dynamic>)
+          : null;
+      if (isShelfRoute() && (page == null || page!.shelves.isEmpty)) {
+        status = label('search_no_results', 'No results');
+      } else if (songs.isEmpty &&
+          !route.startsWith('search ') &&
+          !route.startsWith('home') &&
+          route != 'history' &&
+          !route.startsWith('stats')) {
+        status = label('top_playlist_empty', 'No tracks');
+      }
+      notifyListeners();
+      return;
+    }
+
+    // Playback state snapshot
+    if (e['track'] is Map<String, dynamic>) {
+      track = Song.fromJson(e['track'] as Map<String, dynamic>);
+      if (track.art != _lastArtUrl) {
+        _lastArtUrl = track.art;
+        if (dynamicColor) _extractThemeFromArt(_lastArtUrl);
+      }
+    }
+    playing = e['playing'] == true;
+    loading = e['loading'] == true;
+    error = (e['error'] ?? '').toString();
+    liked = e['liked'] == true;
+    shuffle = e['shuffle'] == true;
+    repeat = (e['repeat'] ?? 'OFF').toString();
+    queueLocked = e['queueLocked'] != false;
+    autoplay = e['autoplay'] == true;
+    final oldAuth = authStatus;
+    signedIn = e['signedIn'] == true;
+    signing = e['signing'] == true;
+    account = (e['account'] ?? '').toString();
+    authStatus = (e['authStatus'] ?? '').toString();
+    if (oldAuth != authStatus &&
+        (authStatus == 'verified' || oldAuth == 'verified') &&
+        route.startsWith('home')) {
+      open('home', label('home', 'Home'));
+    }
+    if (e['volume'] is num) {
+      volume = (e['volume'] as num).toDouble().clamp(0.0, 1.0);
+    }
+    durationMs = (e['duration'] is num) ? (e['duration'] as num).toInt() : 0;
+    positionMs = (e['position'] is num) ? (e['position'] as num).toInt() : 0;
+    if (!draggingSeek) {
+      seekFraction = durationMs > 0
+          ? (positionMs / durationMs).clamp(0.0, 1.0)
+          : 0.0;
+    }
+    _updateActiveLyric();
+    notifyListeners();
+  }
+
+  void _updateActiveLyric() {
+    final src = (sideSheet == 'lyrics' && sheetLyrics.isNotEmpty)
+        ? sheetLyrics
+        : lyrics;
+    if (src.isEmpty) {
+      activeLyricIndex = -1;
+      return;
+    }
+    var idx = -1;
+    for (var i = 0; i < src.length; i++) {
+      if (src[i].timeMs > positionMs) break;
+      if (src[i].timeMs >= 0) idx = i;
+    }
+    activeLyricIndex = idx;
+  }
+
+  Future<void> _extractThemeFromArt(String art) async {
+    if (!isTrustedArtUrl(art)) return;
+    try {
+      final provider = ResizeImage(NetworkImage(art), width: 64, height: 64);
+      final light = await ColorScheme.fromImageProvider(
+        provider: provider,
+        brightness: Brightness.light,
+      );
+      final dark = await ColorScheme.fromImageProvider(
+        provider: provider,
+        brightness: Brightness.dark,
+      );
+      if (art == _lastArtUrl && dynamicColor) {
+        lightScheme = light;
+        darkScheme = dark;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _stdinSub?.cancel();
+    super.dispose();
+  }
+}

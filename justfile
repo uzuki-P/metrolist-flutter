@@ -1,0 +1,27 @@
+flutter := "mise exec flutter@3.32.8 -- flutter"
+java_home := env("JAVA_HOME_25", home_directory() / ".local/share/mise/installs/java/temurin-25")
+gradle := "env -u LD_LIBRARY_PATH JAVA_HOME=" + java_home + " ./gradlew -Dorg.gradle.jvmargs='-Xmx8g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC -Dfile.encoding=UTF-8'"
+
+# List commands.
+default:
+    @just --list
+
+# Static analyze Flutter code.
+check:
+    {{flutter}} analyze
+
+# Build the Linux x64 release bundle.
+build-linux:
+    {{flutter}} build linux --release
+
+# Launch the Linux release app against the installed Kotlin backend (or local build/backend).
+run: build-linux
+    ./build/linux/x64/release/bundle/metrolist_flutter
+
+# Build the isolated Kotlin v14 backend and launch Flutter UI with it.
+dev backup="": build-linux
+    chmod +x scripts/prepare
+    ./scripts/prepare
+    mkdir -p -m 700 profile
+    touch profile/portable.txt
+    cd build/backend && APPIMAGE="$(realpath ../../profile/player)" METROLIST_BACKUP="{{backup}}" METROLIST_MYGO="$(realpath ../../build/linux/x64/release/bundle/metrolist_flutter)" {{gradle}} --no-configuration-cache :desktopApp:run

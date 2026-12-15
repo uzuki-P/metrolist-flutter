@@ -1,0 +1,79 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:metrolist_flutter/services/backend_ipc.dart';
+import 'package:metrolist_flutter/theme/metrolist_theme.dart';
+import 'package:metrolist_flutter/ui/app_shell.dart';
+
+String? _findBackendExecutable() {
+  final exeDir = File(Platform.resolvedExecutable).parent.path;
+  final home = Platform.environment['HOME'] ?? '';
+  final candidates = [
+    if (Platform.isWindows) '$exeDir\\backend\\Metrolist.exe',
+    if (!Platform.isWindows) '$exeDir/backend/bin/Metrolist',
+    if (!Platform.isWindows) '$exeDir/backend/Metrolist',
+    if (!Platform.isWindows && home.isNotEmpty)
+      '$home/.local/metrolist-mygo/backend/bin/Metrolist',
+  ];
+  for (final path in candidates) {
+    if (File(path).existsSync()) return path;
+  }
+  return null;
+}
+
+Future<void> main() async {
+  // When launched directly by the user (not as child of the Kotlin backend),
+  // spawn the Kotlin backend with METROLIST_MYGO pointing back to this binary.
+  final env = Platform.environment;
+  if ((env['METROLIST_MYGO'] ?? '').isEmpty && (env['METROLIST_STANDALONE'] ?? '').isEmpty) {
+    final backend = _findBackendExecutable();
+    if (backend != null) {
+      await Process.start(
+        backend,
+        const [],
+        environment: {
+          ...env,
+          'METROLIST_MYGO': Platform.resolvedExecutable,
+        },
+        mode: ProcessStartMode.detached,
+      );
+      exit(0);
+    }
+  }
+
+  final ctrl = MetrolistController()..startIpc();
+  runApp(MetrolistApp(ctrl: ctrl));
+}
+
+class MetrolistApp extends StatelessWidget {
+  const MetrolistApp({super.key, required this.ctrl});
+  final MetrolistController ctrl;
+
+  ThemeMode _themeMode(String mode) {
+    switch (mode) {
+      case 'light':
+        return ThemeMode.light;
+      case 'dark':
+        return ThemeMode.dark;
+      default:
+        return ThemeMode.system;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: ctrl,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'Metrolist+ · Flutter 14.2.0',
+          debugShowCheckedModeBanner: false,
+          themeMode: _themeMode(ctrl.themeMode),
+          theme: MetrolistTheme.build(ctrl.lightScheme),
+          darkTheme: MetrolistTheme.build(ctrl.darkScheme),
+          home: AppShell(ctrl: ctrl),
+        );
+      },
+    );
+  }
+}

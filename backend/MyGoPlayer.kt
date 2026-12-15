@@ -1,0 +1,748 @@
+package com.metrolist.desktop
+
+import androidx.compose.runtime.snapshots.Snapshot
+import com.metrolist.desktop.auth.readWindowsLoginHelperOutput
+import com.metrolist.desktop.history.HistoryRepository
+import com.metrolist.desktop.state.auth.AuthState
+import com.metrolist.desktop.state.playback.LyricsState
+import com.metrolist.desktop.state.playback.PlayerState
+import com.metrolist.desktop.utils.SystemMediaManager
+import com.metrolist.shared.api.lyrics.LyricsUtils
+import com.metrolist.shared.db.MusicDatabase
+import com.metrolist.shared.db.entities.PlaylistEntity
+import com.metrolist.shared.db.entities.PlaylistSongMap
+import com.metrolist.shared.db.entities.toSongItem
+import com.metrolist.shared.model.AlbumTiny
+import com.metrolist.shared.model.ArtistTiny
+import com.metrolist.shared.generated.resources.*
+import com.metrolist.desktop.storage.DownloadManager
+import com.metrolist.desktop.storage.DownloadState
+import com.metrolist.shared.auth.hasSupportedYouTubeAuthCookie
+import com.metrolist.shared.auth.AuthManager
+import com.metrolist.shared.auth.YouTubeSessionState
+import com.metrolist.shared.settings.PortableSettings
+import java.util.zip.ZipFile
+import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.state.GlobalYouTubeRepository
+import com.metrolist.shared.state.SongLikeState
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import org.jetbrains.compose.resources.getString
+import org.koin.core.context.GlobalContext
+
+private fun SongItem.summary(key: Long = -1) =
+    buildJsonObject {
+        put("id", id)
+        put("key", key)
+        put("cannotDownload", !DownloadManager.isDownloadableSong(this@summary))
+        put("art", thumbnail.orEmpty())
+        put("album", album?.name.orEmpty())
+        put("albumId", album?.id.orEmpty())
+        put("artistId", artists.firstOrNull()?.id.orEmpty())
+        put("seconds", duration ?: 0L)
+        put("title", title)
+        put("artist", artists.joinToString { it.name })
+    }
+
+// The UI supplies only the chosen path. Credentials stay inside the Kotlin process.
+private suspend fun restoreAccount(path: String) {
+    val fields = withContext(Dispatchers.IO) {
+        ZipFile(path).use { zip ->
+            val entry = requireNotNull(zip.getEntry("settings.json"))
+            require(entry.size in 1L..(32L * 1024 * 1024))
+            val data = zip.getInputStream(entry).bufferedReader().use { it.readText() }
+            Json { ignoreUnknownKeys = true }.decodeFromString(PortableSettings.serializer(), data)
+                .entries.associate { it.key to it.value }
+        }
+    }
+    val cookie = fields["innerTubeCookie"].orEmpty()
+    require(hasSupportedYouTubeAuthCookie(cookie))
+    require(AuthManager().validateAndSaveCredentials(cookie, fields["visitorData"].orEmpty(), fields["dataSyncId"].orEmpty(), fields["innerTubeAuthUser"].orEmpty()))
+    YouTubeSessionState.dismissExpiredSessionNotice()
+    AuthState.loadSession()
+}
+
+// The child owns the window. Only display metadata and transport commands cross the pipes.
+internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers.Main) {
+    val labels = buildJsonObject {
+        put("playlists", getString(Res.string.playlists))
+        put("library", getString(Res.string.library))
+        put("shuffle", getString(Res.string.shuffle))
+        put("repeat", getString(Res.string.repeat))
+        put("volume", getString(Res.string.volume))
+        put("home", getString(Res.string.home))
+        put("queue", getString(Res.string.queue))
+        put("lyrics", getString(Res.string.lyrics))
+        put("lyrics_not_found", getString(Res.string.lyrics_not_found))
+        put("sign_in", getString(Res.string.sign_in))
+        put("logout", getString(Res.string.logout))
+        put("auto_load_more", getString(Res.string.auto_load_more))
+        put("add_to_queue", getString(Res.string.add_to_queue))
+        put("remove_from_queue", getString(Res.string.remove_from_queue))
+        put("tray_show_window", getString(Res.string.tray_show_window))
+        put("tray_quit_metrolist", getString(Res.string.tray_quit_metrolist))
+        put("artist_play_all", getString(Res.string.artist_play_all))
+        put("top_playlist_empty", getString(Res.string.top_playlist_empty))
+        put("repeat_mode_all", getString(Res.string.repeat_mode_all))
+        put("repeat_mode_one", getString(Res.string.repeat_mode_one))
+        put("repeat_mode_off", getString(Res.string.repeat_mode_off))
+        put("liked_songs", getString(Res.string.liked_songs))
+        put("clear_search", getString(Res.string.clear_search))
+        put("cancel", getString(Res.string.cancel))
+        put("action_like", getString(Res.string.action_like))
+        put("unlike", getString(Res.string.unlike))
+        put("close", getString(Res.string.close))
+        put("downloads", getString(Res.string.downloads))
+        put("action_download", getString(Res.string.action_download))
+        put("downloaded", getString(Res.string.downloaded))
+        put("remove_download", getString(Res.string.remove_download))
+        put("downloading", getString(Res.string.downloading))
+        put("download_cancel_all", getString(Res.string.download_cancel_all))
+        put("download_cancel_all_confirmation", getString(Res.string.download_cancel_all_confirmation))
+        put("queued", getString(Res.string.queued))
+        put("retry", getString(Res.string.retry))
+        put("back", getString(Res.string.back))
+        put("play_next", getString(Res.string.play_next))
+        put("lock_queue", getString(Res.string.lock_queue))
+        put("unlock_queue", getString(Res.string.unlock_queue))
+        put("move_up", getString(Res.string.move_up))
+        put("move_down", getString(Res.string.move_down))
+        put("channel_switch_sign_in_again", getString(Res.string.channel_switch_sign_in_again))
+        put("youtube_session_expired_message", getString(Res.string.youtube_session_expired_message))
+        put("account", getString(Res.string.account))
+        put("search", getString(Res.string.search_online))
+        put("search_songs", getString(Res.string.search_songs))
+        put("play", getString(Res.string.play))
+        put("pause", getString(Res.string.pause))
+        put("next", getString(Res.string.next))
+        put("previous", getString(Res.string.previous))
+        put("now_playing", getString(Res.string.now_playing))
+        put("loading", getString(Res.string.loading))
+        put("search_no_results", getString(Res.string.search_no_results))
+        put("songs", getString(Res.string.songs))
+        put("error_unknown", getString(Res.string.error_unknown))
+    }
+    val child = ProcessBuilder(executable).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+    val output = Channel<String>(8)
+    output.send(labels.toString())
+    val writer = launch(Dispatchers.IO) {
+        try {
+            child.outputStream.bufferedWriter(Charsets.UTF_8).use { stream ->
+                for (line in output) {
+                    stream.write(line)
+                    stream.newLine()
+                    stream.flush()
+                }
+            }
+        } catch (_: java.io.IOException) {
+            // Quitting from the tray can close the pipe during a progress update.
+            child.destroy()
+        }
+    }
+    // Without a Compose window there is no recomposer to deliver snapshot notifications.
+    val writes = Channel<Unit>(Channel.CONFLATED)
+    val observer = Snapshot.registerGlobalWriteObserver { writes.trySend(Unit) }
+    val notifier = launch { for (write in writes) Snapshot.sendApplyNotifications() }
+    val windows = System.getProperty("os.name").startsWith("Windows")
+    if (windows) {
+        SystemMediaManager.onRaise = { output.trySend("""{"raise":true}""") }
+        SystemMediaManager.onQuit = { child.destroy() }
+        val _ = runCatching { SystemMediaManager.initialize() }
+    }
+    val dao = GlobalContext.get().get<MusicDatabase>().dao()
+    val library = withContext(Dispatchers.IO) { dao.allSongs().first().map { it.toSongItem() } }
+    var playlists = withContext(Dispatchers.IO) { dao.allPlaylists().first() }
+    suspend fun publishPlaylists() {
+        playlists = withContext(Dispatchers.IO) { dao.allPlaylists().first() }
+        val playlistData = withContext(Dispatchers.IO) {
+            buildJsonArray {
+                playlists.forEach { p ->
+                    val count = dao.localPlaylistSongCount(p.id)
+                    add(buildJsonObject {
+                        put("id", p.id)
+                        put("title", p.name)
+                        put("count", count)
+                        put("editable", p.isEditable)
+                        put("art", p.thumbnailUrl ?: dao.playlistPreviewThumbnails(p.id).firstOrNull().orEmpty())
+                    })
+                }
+            }
+        }
+        output.send(buildJsonObject { put("playlists", playlistData) }.toString())
+    }
+    publishPlaylists()
+    val browse = MyGoBrowse(withContext(Dispatchers.IO) {
+        dao.mostPlayedSongs(0L, limit = 12).first().map { it.toSongItem() }
+    })
+    var page: JsonObject? = null
+    var songs = library
+    val known = library.associateBy { it.id }.toMutableMap()
+    var downloads = emptyList<SongItem>()
+    var verifiedAccount = ""
+    var validation: Job? = null
+    var accountStatus = if (System.getenv("METROLIST_RESTORE_SESSION") == "1") "missing" else ""
+    fun validateAccount() {
+        validation?.cancel()
+        verifiedAccount = ""
+        if (!AuthState.isSignedIn) return
+        accountStatus = "checking"
+        validation = launch {
+            try {
+                val info = GlobalYouTubeRepository.instance.getAccountInfo()
+                ensureActive()
+                verifiedAccount = info?.name?.takeUnless { it == "Unknown" }.orEmpty()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                verifiedAccount = ""
+            } finally {
+                if (isActive) accountStatus = when {
+                    !AuthState.isSignedIn -> "expired"
+                    verifiedAccount.isEmpty() -> "unverified"
+                    else -> "verified"
+                }
+            }
+        }
+    }
+    validateAccount()
+    var request = 0
+    var mode = "library"
+    var sideSheet = ""
+    var search: Job? = null
+    var login: Job? = null
+    fun results() = buildJsonObject {
+        put("request", request)
+        page?.let { put("page", it) }
+        put("results", buildJsonArray { songs.forEachIndexed { i, song -> add(song.summary(i.toLong())) } })
+    }.toString()
+    output.send(results())
+    val updates = launch {
+        var previous = ""
+        var lastStates: Any? = null
+        var lastProgress: Any? = null
+        var lastFiles: Any? = null
+        var lastTitles: Any? = null
+        var snapshotRequest = -1
+        var lastQueue: Any? = null
+        var lastLyrics: Any? = null
+        var requestedLyrics: String? = null
+        while (isActive) {
+            if (snapshotRequest != request) {
+                snapshotRequest = request
+                lastQueue = null
+                lastLyrics = null
+            }
+            val states = DownloadManager.downloadStates.value
+            val progress = DownloadManager.downloadProgress.value
+            val files = DownloadManager.downloadedFiles.value
+            val titles = DownloadManager.downloadTitles.value
+            if (states !== lastStates || files !== lastFiles || titles !== lastTitles) {
+                lastStates = states
+                lastFiles = files
+                lastTitles = titles
+                downloads = files.filter { states[it.songId] == DownloadState.DOWNLOADED }
+                    .sortedByDescending { it.downloadDate }.map { file ->
+                        known[file.songId] ?: file.toSongItem().copy(thumbnail = file.thumbnailUrl)
+                    }
+                output.send(buildJsonObject {
+                    put("downloads", buildJsonArray {
+                        states.forEach { (id, state) ->
+                            if (state != DownloadState.DOWNLOADED && state != DownloadState.NOT_DOWNLOADED) {
+                                add(buildJsonObject {
+                                    put("id", id)
+                                    put("title", titles[id] ?: known[id]?.title ?: id)
+                                    put("state", state.name)
+                                })
+                            }
+                        }
+                        downloads.forEachIndexed { i, song ->
+                            add(JsonObject(song.summary(i.toLong()) + ("state" to JsonPrimitive("DOWNLOADED"))))
+                        }
+                    })
+                }.toString())
+            }
+            if (progress !== lastProgress) {
+                lastProgress = progress
+                output.send(buildJsonObject {
+                    put("progress", buildJsonObject { progress.forEach { (id, fraction) -> put(id, (fraction * 100).toInt()) } })
+                }.toString())
+            }
+            val queue = PlayerState.queue.state.value
+            val track = PlayerState.currentTrack
+            val wantQueue = mode == "queue" || sideSheet == "queue"
+            if (wantQueue && lastQueue !== queue.entries) {
+                lastQueue = queue.entries
+                output.send(buildJsonObject {
+                    if (mode == "queue") {
+                        put("request", request)
+                        put("results", buildJsonArray { queue.entries.forEach { add(it.song.summary(it.key)) } })
+                    }
+                    put("queue", buildJsonArray { queue.entries.forEach { add(it.song.summary(it.key)) } })
+                }.toString())
+            } else if (!wantQueue) lastQueue = null
+            val wantLyrics = mode == "lyrics" || sideSheet == "lyrics"
+            if (wantLyrics) {
+                if (track != null && requestedLyrics != track.id) {
+                    requestedLyrics = track.id
+                    if (LyricsState.currentLyricsSongId != track.id) LyricsState.fetchLyrics(track)
+                }
+                val entries = LyricsState.currentLyricsEntries
+                val offset = LyricsUtils.combinedLyricsOffsetMs(LyricsState.currentLyricsOffsetMs, Settings.shared.globalLyricsOffsetMs)
+                val signature = Triple(track?.id, entries, LyricsState.isLyricsLoading)
+                if (lastLyrics != signature) {
+                    lastLyrics = signature
+                    val linesJson = buildJsonArray {
+                        if (track != null && LyricsState.currentLyricsSongId == track.id) {
+                            entries.forEach {
+                                add(buildJsonObject {
+                                    put("time", if (it.time < 0) -1L else (it.time - offset).coerceAtLeast(0))
+                                    put("text", it.text)
+                                })
+                            }
+                        }
+                    }
+                    output.send(buildJsonObject {
+                        if (mode == "lyrics") {
+                            put("request", request)
+                            put("lines", linesJson)
+                        }
+                        put("waiting", LyricsState.isLyricsLoading)
+                        put("sheetLines", linesJson)
+                    }.toString())
+                }
+            } else {
+                lastLyrics = null
+                requestedLyrics = null
+            }
+            val state = buildJsonObject {
+                track?.let { put("track", it.summary(queue.entries.getOrNull(queue.currentIndex)?.key ?: -1)) }
+                put("liked", track != null && SongLikeState.isLiked(track.id))
+                put("playing", PlayerState.isPlaying)
+                put("loading", PlayerState.isPlaybackLoading)
+                put("position", PlayerState.player.currentPosition.value)
+                put("duration", PlayerState.player.duration.value)
+                put("volume", PlayerState.volume)
+                put("shuffle", PlayerState.shuffleEnabled)
+                put("repeat", PlayerState.repeatMode.name)
+                put("queueLocked", Settings.shared.isQueueLocked)
+                put("autoplay", Settings.shared.autoLoadMore)
+                if (YouTubeSessionState.showExpiredSessionNotice.value || (!AuthState.isSignedIn && accountStatus == "verified")) {
+                    accountStatus = "expired"
+                    verifiedAccount = ""
+                }
+                put("account", verifiedAccount)
+                put("authStatus", accountStatus)
+                put("signedIn", AuthState.isSignedIn && accountStatus != "expired")
+                put("signing", login?.isActive == true)
+                if (PlayerState.showPlayerError) put("error", PlayerState.playerErrorMessage)
+            }.toString()
+            if (previous != state) output.send(state)
+            previous = state
+            delay(if (PlayerState.isPlaying) 250L else 400L)
+        }
+    }
+    try {
+        child.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+            while (true) {
+                val line = withContext(Dispatchers.IO) { reader.readLine() } ?: break
+                val arg = line.substringAfter(' ', "").trim()
+                val command = line.substringBefore(' ')
+                when (command) {
+                    "view" -> {
+                        search?.cancel()
+                        request = arg.substringBefore(' ').toInt()
+                        val route = arg.substringAfter(' ')
+                        mode = route.substringBefore(' ')
+                        val value = route.substringAfter(' ', "")
+                        page = null
+                        songs = emptyList()
+                        if (mode in setOf("queue", "lyrics", "playlists", "now_playing", "downloads")) continue
+                        search = launch {
+                            try {
+                                val loaded = when (mode) {
+                                    "liked" -> withContext(Dispatchers.IO) {
+                                        SongLikeState.likedSongsForDisplay.ifEmpty {
+                                            dao.likedSongsByRowIdAsc().first().asReversed().map { it.toSongItem() }
+                                        }
+                                    }
+                                    "history" -> withContext(Dispatchers.IO) {
+                                        val entries = HistoryRepository.getRecentHistory(limit = 200)
+                                        val mapped = entries.map { e ->
+                                            known[e.songId] ?: SongItem(
+                                                id = e.songId,
+                                                title = e.title,
+                                                artists = listOf(ArtistTiny(id = null, name = e.artists)),
+                                                album = e.album?.let { AlbumTiny(id = "", name = it) },
+                                                duration = e.duration?.toLong(),
+                                                thumbnail = e.thumbnailUrl,
+                                            )
+                                        }
+                                        page = buildJsonObject {
+                                            put("history", buildJsonArray {
+                                                entries.forEachIndexed { idx, e ->
+                                                    add(buildJsonObject {
+                                                        put("key", idx.toLong())
+                                                        put("id", e.songId)
+                                                        put("title", e.title)
+                                                        put("artist", e.artists)
+                                                        put("album", e.album.orEmpty())
+                                                        put("art", e.thumbnailUrl.orEmpty())
+                                                        put("playedAt", e.playedAt)
+                                                        put("seconds", e.duration ?: 0L)
+                                                    })
+                                                }
+                                            })
+                                        }
+                                        mapped
+                                    }
+                                    "stats" -> withContext(Dispatchers.IO) {
+                                        val period = value.ifBlank { "week" }
+                                        val now = System.currentTimeMillis()
+                                        val day = 86_400_000L
+                                        val sinceMs = when (period) {
+                                            "week" -> now - 7 * day
+                                            "month" -> now - 30 * day
+                                            "3months" -> now - 90 * day
+                                            "6months" -> now - 180 * day
+                                            "year" -> now - 365 * day
+                                            else -> 0L
+                                        }
+                                        val snap = HistoryRepository.getStatisticsSnapshot(sinceMs, now)
+                                        val byId = snap.songItems.associateBy { it.id }
+                                        val playable = snap.songs.filter { !it.songId.startsWith("lastfm:") }.take(40)
+                                        val mapped = playable.map { g ->
+                                            byId[g.songId] ?: known[g.songId] ?: SongItem(
+                                                id = g.songId,
+                                                title = g.title,
+                                                artists = listOf(ArtistTiny(id = null, name = g.artists)),
+                                                album = g.album?.let { AlbumTiny(id = g.albumId.orEmpty(), name = it) },
+                                                duration = g.duration,
+                                                thumbnail = g.thumbnailUrl,
+                                            )
+                                        }
+                                        page = buildJsonObject {
+                                            put("stats", buildJsonObject {
+                                                put("period", period)
+                                                put("plays", snap.totals.playCount)
+                                                put("timeMs", snap.totals.playTimeMs)
+                                                put("trackCount", snap.songs.size)
+                                                put("albumCount", snap.albums.size)
+                                                put("artistCount", snap.artists.size)
+                                                put("songs", buildJsonArray {
+                                                    playable.forEachIndexed { idx, g ->
+                                                        add(buildJsonObject {
+                                                            put("key", idx.toLong())
+                                                            put("id", g.songId)
+                                                            put("title", g.title)
+                                                            put("artist", g.artists)
+                                                            put("art", g.thumbnailUrl.orEmpty())
+                                                            put("playCount", g.playCount)
+                                                            put("playTimeMs", g.playTimeMs)
+                                                        })
+                                                    }
+                                                })
+                                                put("albums", buildJsonArray {
+                                                    snap.albums.take(25).forEach { a ->
+                                                        add(buildJsonObject {
+                                                            put("id", a.id.orEmpty())
+                                                            put("title", a.name)
+                                                            put("artist", a.artists)
+                                                            put("art", a.thumbnailUrl.orEmpty())
+                                                            put("playCount", a.playCount)
+                                                        })
+                                                    }
+                                                })
+                                                put("artists", buildJsonArray {
+                                                    snap.artists.take(25).forEach { a ->
+                                                        val fallbackArt = snap.songs.firstOrNull { it.artists.contains(a.name) }?.thumbnailUrl.orEmpty()
+                                                        add(buildJsonObject {
+                                                            put("id", a.id.orEmpty())
+                                                            put("title", a.name)
+                                                            put("art", a.thumbnailUrl?.takeIf { it.isNotBlank() } ?: fallbackArt)
+                                                            put("playCount", a.playCount)
+                                                        })
+                                                    }
+                                                })
+                                            })
+                                        }
+                                        mapped
+                                    }
+                                    "library_albums" -> {
+                                        val groups = library.filter { !it.album?.name.isNullOrBlank() }
+                                            .groupBy { it.album?.id?.takeIf { id -> id.isNotBlank() } ?: it.album!!.name }
+                                        page = buildJsonObject {
+                                            put("shelves", buildJsonArray {
+                                                add(buildJsonObject {
+                                                    put("style", "CAROUSEL")
+                                                    put("title", "")
+                                                    put("items", buildJsonArray {
+                                                        groups.values.forEach { list ->
+                                                            val first = list.first()
+                                                            val alb = first.album!!
+                                                            add(buildJsonObject {
+                                                                put("kind", if (!alb.id.isNullOrBlank()) "album" else "local")
+                                                                put("id", alb.id?.takeIf { it.isNotBlank() } ?: first.id)
+                                                                put("title", alb.name)
+                                                                put("artist", "${first.artists.joinToString { it.name }} · ${list.size} songs")
+                                                                put("art", first.thumbnail.orEmpty())
+                                                                put("key", library.indexOf(first).toLong())
+                                                            })
+                                                        }
+                                                    })
+                                                })
+                                            })
+                                        }
+                                        library
+                                    }
+                                    "library_artists" -> {
+                                        val groups = library.flatMap { s -> s.artists.map { a -> a to s } }
+                                            .filter { it.first.name.isNotBlank() }
+                                            .groupBy { it.first.id?.takeIf { id -> id.isNotBlank() } ?: it.first.name }
+                                        page = buildJsonObject {
+                                            put("shelves", buildJsonArray {
+                                                add(buildJsonObject {
+                                                    put("style", "CAROUSEL")
+                                                    put("title", "")
+                                                    put("items", buildJsonArray {
+                                                        groups.values.forEach { pairs ->
+                                                            val artist = pairs.first().first
+                                                            val firstSong = pairs.first().second
+                                                            add(buildJsonObject {
+                                                                put("kind", if (!artist.id.isNullOrBlank()) "artist" else "local")
+                                                                put("id", artist.id ?: firstSong.id)
+                                                                put("title", artist.name)
+                                                                put("artist", "${pairs.size} songs")
+                                                                put("art", firstSong.thumbnail.orEmpty())
+                                                                put("key", library.indexOf(firstSong).toLong())
+                                                            })
+                                                        }
+                                                    })
+                                                })
+                                            })
+                                        }
+                                        library
+                                    }
+                                    "home", "search", "album", "artist", "remote", "browse" -> {
+                                        val (tracks, data) = browse.load(mode, value)
+                                        ensureActive()
+                                        page = data
+                                        tracks
+                                    }
+                                    "playlist" -> withContext(Dispatchers.IO) {
+                                        dao.playlistSongs(playlists[value.toInt()].id).first()
+                                            .filter { it.songs.isNotEmpty() }.map { it.toSongItem() }
+                                    }
+                                    else -> library
+                                }
+                                ensureActive()
+                                if (mode == "playlist") {
+                                    val p = playlists[value.toInt()]
+                                    page = buildJsonObject {
+                                        put("title", p.name)
+                                        put("subtitle", "${loaded.size} ${getString(Res.string.songs)}")
+                                        put("art", p.thumbnailUrl ?: loaded.firstOrNull()?.thumbnail.orEmpty())
+                                    }
+                                }
+                                ensureActive()
+                                songs = loaded
+                                output.send(results())
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                ensureActive()
+                                output.send(buildJsonObject { put("failed", true); put("request", request) }.toString())
+                            }
+                        }
+                    }
+                    "login", "logout", "restore" -> if ((windows || command == "restore") && login?.isActive != true) {
+                        login = launch {
+                            try {
+                                if (command == "restore") {
+                                    restoreAccount(arg)
+                                    validateAccount()
+                                } else if (command == "logout") {
+                                    validation?.cancel()
+                                    verifiedAccount = ""
+                                    accountStatus = ""
+                                    AuthState.signOut()?.let { throw it }
+                                    YouTubeSessionState.dismissExpiredSessionNotice()
+                                } else {
+                                    val root = File(System.getProperty("compose.application.resources.dir") ?: "app/resources")
+                                    val helper = File(root, "windows/metro-wv2-helper.exe").takeIf { it.isFile }
+                                        ?: File(root, "metro-wv2-helper.exe")
+                                    val result = readWindowsLoginHelperOutput(ProcessBuilder(helper.absolutePath))
+                                    if (result.isBlank()) return@launch
+                                    val json = Json.parseToJsonElement(result).jsonObject
+                                    fun field(name: String) = json[name]?.jsonPrimitive?.content.orEmpty()
+                                    require(field("cookie").isNotBlank())
+                                    require(AuthManager().validateAndSaveCredentials(field("cookie"), field("visitorData"), field("dataSyncId"), field("authUser")))
+                                    YouTubeSessionState.dismissExpiredSessionNotice()
+                                    AuthState.loadSession()
+                                    validateAccount()
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                output.send("""{"authFailed":true}""")
+                            }
+                        }
+                    }
+                    "validate" -> validateAccount()
+                    "downloadAll" -> if (arg.toIntOrNull() == request) {
+                        val batch = songs.filter { DownloadManager.isDownloadableSong(it) }.distinctBy { it.id }
+                        batch.forEach { known[it.id] = it }
+                        DownloadManager.downloadAll(batch)
+                    }
+                    "download" -> {
+                        val key = arg.substringAfter(' ').toLongOrNull() ?: continue
+                        if (arg.substringBefore(' ').toIntOrNull() != request) continue
+                        val target = when {
+                            key == -1L -> PlayerState.currentTrack
+                            mode == "queue" -> PlayerState.queue.state.value.entries.find { it.key == key }?.song
+                            else -> songs.getOrNull(key.toInt())
+                        } ?: continue
+                        known[target.id] = target
+                        DownloadManager.download(target)
+                    }
+                    "deleteDownload" -> DownloadManager.deleteDownload(arg)
+                    "retryDownload" -> DownloadManager.retryFailedDownload(arg)
+                    "stopDownloads" -> DownloadManager.stopActiveDownloads()
+                    "playDownload" -> {
+                        val index = downloads.indexOfFirst { it.id == arg }
+                        if (index >= 0) PlayerState.playTrack(downloads[index], downloads, startIndex = index, startPlayingOverride = true)
+                    }
+                    "createPlaylist" -> if (arg.isNotBlank()) {
+                        launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    dao.insert(PlaylistEntity(name = arg.trim(), isEditable = true))
+                                }
+                                publishPlaylists()
+                            }
+                        }
+                    }
+                    "renamePlaylist" -> {
+                        val idx = arg.substringBefore(' ').toIntOrNull()
+                        val newName = arg.substringAfter(' ', "").trim()
+                        if (idx != null && newName.isNotBlank() && idx in playlists.indices) {
+                            launch {
+                                runCatching {
+                                    val p = playlists[idx]
+                                    withContext(Dispatchers.IO) { dao.update(p.copy(name = newName)) }
+                                    publishPlaylists()
+                                }
+                            }
+                        }
+                    }
+                    "deletePlaylist" -> {
+                        val idx = arg.toIntOrNull()
+                        if (idx != null && idx in playlists.indices) {
+                            launch {
+                                runCatching {
+                                    val p = playlists[idx]
+                                    withContext(Dispatchers.IO) { dao.deletePlaylistById(p.id) }
+                                    publishPlaylists()
+                                }
+                            }
+                        }
+                    }
+                    "addToPlaylist" -> {
+                        val idx = arg.substringBefore(' ').toIntOrNull()
+                        val songId = arg.substringAfter(' ', "").trim()
+                        if (idx != null && songId.isNotBlank() && idx in playlists.indices) {
+                            launch {
+                                runCatching {
+                                    val p = playlists[idx]
+                                    withContext(Dispatchers.IO) {
+                                        val pos = dao.localPlaylistSongCount(p.id)
+                                        dao.insert(PlaylistSongMap(songId = songId, playlistId = p.id, position = pos))
+                                        dao.updatePlaylistLastUpdated(p.id)
+                                    }
+                                    publishPlaylists()
+                                }
+                            }
+                        }
+                    }
+                    "removeFromPlaylist" -> {
+                        val idx = arg.substringBefore(' ').toIntOrNull()
+                        val songId = arg.substringAfter(' ', "").trim()
+                        if (idx != null && songId.isNotBlank() && idx in playlists.indices) {
+                            launch {
+                                runCatching {
+                                    val p = playlists[idx]
+                                    withContext(Dispatchers.IO) {
+                                        dao.playlistSongMaps(songId).firstOrNull { it.playlistId == p.id }?.let { dao.delete(it) }
+                                        dao.updatePlaylistLastUpdated(p.id)
+                                    }
+                                    publishPlaylists()
+                                }
+                            }
+                        }
+                    }
+                    "sheet" -> {
+                        sideSheet = if (arg == "queue" || arg == "lyrics") arg else ""
+                    }
+                    "queuePlay" -> arg.toLongOrNull()?.let { PlayerState.playQueueOccurrence(it, true) }
+                    "queueRemove" -> arg.toLongOrNull()?.let { PlayerState.removeQueueOccurrence(it) }
+                    "queueLock" -> Settings.shared.isQueueLocked = arg == "true"
+                    "move" -> {
+                        val from = arg.substringBefore(' ').toLongOrNull() ?: continue
+                        val to = arg.substringAfter(' ').toLongOrNull() ?: continue
+                        PlayerState.moveQueueItem(from, to)
+                    }
+                    "shuffleAll" -> if (arg.toIntOrNull() == request && songs.isNotEmpty()) PlayerState.shuffleQueue(songs)
+                    "play", "add", "playNext", "remove" -> {
+                        if (arg.substringBefore(' ').toIntOrNull() != request) continue
+                        val key = arg.substringAfter(' ').toLongOrNull() ?: continue
+                        if (mode == "queue") {
+                            if (command == "remove") PlayerState.removeQueueOccurrence(key)
+                            if (command == "play") PlayerState.playQueueOccurrence(key, true)
+                        } else songs.getOrNull(key.toInt())?.let {
+                            if (command == "add") PlayerState.addToQueue(it)
+                            if (command == "playNext") PlayerState.playNext(it)
+                            if (command == "play") {
+                                PlayerState.showPlayerError = false
+                                PlayerState.playTrack(it, songs, startIndex = key.toInt(), startPlayingOverride = true)
+                            }
+                        }
+                    }
+                    "like" -> PlayerState.currentTrack?.let {
+                        PlayerState.toggleLike(it)
+                        if (mode == "liked") {
+                            songs = SongLikeState.likedSongsForDisplay
+                            output.send(results())
+                        }
+                    }
+                    "shuffle" -> PlayerState.toggleShuffle()
+                    "repeat" -> PlayerState.cycleRepeatMode()
+                    "autoplay" -> Settings.shared.autoLoadMore = !Settings.shared.autoLoadMore
+                    "volume" -> arg.toFloatOrNull()?.let { PlayerState.setVolumeLevel(it) }
+                    "toggle" -> PlayerState.togglePlay()
+                    "next" -> PlayerState.skipNext()
+                    "previous" -> PlayerState.skipPrevious()
+                    "seek" -> arg.toLongOrNull()?.let { PlayerState.seekToPosition(it) }
+                }
+            }
+        }
+    } finally {
+        observer.dispose()
+        notifier.cancel()
+        search?.cancel()
+        login?.cancel()
+        validation?.cancel()
+        updates.cancel()
+        writer.cancel()
+        child.destroy()
+    }
+}

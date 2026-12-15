@@ -1,0 +1,107 @@
+--- a/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/di/AppModule.kt
++++ b/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/di/AppModule.kt
+@@ -29,7 +29,7 @@
+         }
+         single<DatabaseDao> { get<MusicDatabase>().dao() }
+         single<OfflineSongAvailability> { desktopSongOfflineAvailability(get()) }
+-        single { DesktopPageBoundTokenRuntime() }
++        single { DesktopPageBoundTokenRuntime { false } }
+         single<TokenProvider> {
+             DesktopTokenProvider(get<DesktopPageBoundTokenRuntime>()) {
+                 val queue = PlayerState.queue.snapshots.value
+--- a/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/Main.kt
++++ b/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/Main.kt
+@@ -977,7 +977,7 @@
+             recoveryReportId = reportId
+             UiState.showCrashLogs = true
+         }
+-        configureDesktopJvmErrorFile()
++        if (System.getenv("METROLIST_MYGO").isNullOrBlank()) configureDesktopJvmErrorFile()
+         NativeMemoryTrimmer.limitArenasByReexec()
+         runDesktopApp(args)
+     } catch (error: Throwable) {
+@@ -1106,8 +1106,16 @@
+     }
+     if (!DesktopSingleInstance.acquire(args)) return
+     installGracefulShutdownSignals()
+-    DesktopBackupRestoreManager
+-        .applyPendingRestore(Settings.shared)
++    val backup = System.getenv("METROLIST_BACKUP")?.takeIf { it.isNotBlank() }
++    if (backup != null) {
++        check(PortableMode.directory != null && !System.getenv("METROLIST_MYGO").isNullOrBlank())
++        check(!File(XdgUtils.getXdgDataHome(), "metrolist/metrolist.db").exists()) {
++            "Choose a fresh MyGo profile for backup import."
++        }
++        DesktopBackupRestoreManager.stageRestore(File(backup)).getOrThrow()
++    }
++    val restored = DesktopBackupRestoreManager.applyPendingRestore(Settings.shared)
++    check(backup == null || restored) { "Backup import failed" }
+     val settings = Settings.shared
+     desktopRenderApiOverride(
+         choice = settings.desktopRenderBackend,
+@@ -1182,6 +1190,8 @@
+     val _ = UiState
+     var backendReady by mutableStateOf(false)
+ 
++    val myGo = System.getenv("METROLIST_MYGO")?.takeIf { it.isNotBlank() && recoveryReportId == null }
++
+     suspend fun initializeBackend() {
+         startup.initialize {
+             if (!startupRuntimeAvailable()) {
+@@ -1261,7 +1271,7 @@
+                     SongLikeState.likedSongIds.value
+                     LyricsState.currentLyricsEntries
+                 }
+-                launch {
++                if (myGo == null) launch {
+                     HomeState.uiState
+                 }
+                 launch {
+@@ -1364,6 +1374,7 @@
+             applicationScope.launch(Dispatchers.Default) { DesktopDeviceConnect.manager.restoreIfEnabled(Unit) }
+         }
+ 
++        if (myGo != null) return
+         backendReady = true
+         startup.appFrame.await()
+         DesktopAutomaticBackupScheduler.start(applicationScope)
+@@ -1387,6 +1398,19 @@
+         NativeMemoryTrimmer.initialize()
+     }
+ 
++    if (myGo != null) {
++        runBlocking {
++            try {
++                withContext(Dispatchers.Main) { initializeBackend() }
++                runMyGoPlayer(myGo)
++            } finally {
++                uiDisposed.complete(Unit)
++                shutdownApp { exitProcess(0) }
++            }
++        }
++        return
++    }
++
+     if (WaylandScale.isWayland() && !Settings.shared.waylandDefaultFrameApplied) {
+         Settings.shared.enableSystemWindowFrame = true
+         Settings.shared.waylandDefaultFrameApplied = true
+--- a/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/backup/DesktopBackupRestoreManager.kt
++++ b/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/backup/DesktopBackupRestoreManager.kt
+@@ -184,7 +184,16 @@
+             check(!stagedWal.exists() || File(restoreDir, BACKUP_DATABASE_ENTRY).exists()) { "Backup WAL has no database" }
+             val portableSettings = File(restoreDir, BACKUP_SETTINGS_ENTRY).takeIf(File::exists)
+             portableSettings?.let {
+-                json.decodeFromString(PortableSettings.serializer(), it.readText()).also(Settings.shared::validatePortableSettings)
++                val sourceSettings = json.decodeFromString(PortableSettings.serializer(), it.readText())
++                val sessionKeys = setOf(
++                    "innerTubeCookie", "visitorData", "dataSyncId", "innerTubeAuthUser",
++                    "accountName", "accountChannelHandle", "accountThumbnail",
++                )
++                val keys = mutableSetOf("appLanguage", "contentCountry", "contentLanguage")
++                if (System.getenv("METROLIST_RESTORE_SESSION") == "1") keys.addAll(sessionKeys)
++                val portable = sourceSettings.copy(entries = sourceSettings.entries.filter { entry -> entry.key in keys })
++                Settings.shared.validatePortableSettings(portable)
++                it.writeText(json.encodeToString(PortableSettings.serializer(), portable))
+             }
+             if (foundLegacySettings && portableSettings == null) {
+                 val portable = readLegacySettings(File(restoreDir, LEGACY_SETTINGS_ENTRY))

@@ -1,0 +1,51 @@
+--- a/DownloadManager.kt
++++ b/DownloadManager.kt
+@@ -499,7 +499,7 @@
+                     }.execute { it.status to it.headers }
+             if (headStatus.value != 206) {
+                 if (headStatus.value == 403 || headStatus.value == 410) {
+-                    throw IOException("HTTP ${headStatus.value}: Stream URL expired")
++                    throw ExpiredDownloadUrl(headStatus.value)
+                 }
+                 return@coroutineScope null
+             }
+@@ -595,7 +595,7 @@
+                     }.execute { response ->
+                         if (!response.status.isSuccess()) {
+                             if (response.status.value == 403 || response.status.value == 410) {
+-                                throw IOException("HTTP ${response.status.value}: Stream URL expired")
++                                throw ExpiredDownloadUrl(response.status.value)
+                             }
+                             if (!isImage &&
+                                 response.status == HttpStatusCode.ServiceUnavailable &&
+@@ -741,6 +741,8 @@
+             AudioQuality.AUTO
+         }
+ 
++    private class ExpiredDownloadUrl(val status: Int) : IOException("HTTP $status: Stream URL expired")
++
+     private suspend fun resolvePlaybackResource(
+         song: SongItem,
+         refresh: Boolean,
+@@ -908,6 +910,7 @@
+ 
+                         while (attempt < maxRetries && downloadedAudioPath == null) {
+                             attempt++
++                            downloadedResource = null
+                             try {
+                                 val resource =
+                                     resolvePlaybackResource(song, refresh = attempt > 1)
+@@ -945,6 +948,13 @@
+                             } catch (e: CancellationException) {
+                                 throw e
+                             } catch (e: Exception) {
++                                if (e is ExpiredDownloadUrl) {
++                                    downloadedResource?.let { failed ->
++                                        GlobalYouTubeRepository.streamResolver?.reportPlaybackFailure(
++                                            song.id, failed.clientName, e.status, failed.profileId, song.toContentHints(),
++                                        )
++                                    }
++                                }
+                                 if (attempt >= maxRetries) {
+                                     throw e
+                                 }
