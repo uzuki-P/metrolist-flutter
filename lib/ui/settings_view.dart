@@ -420,9 +420,9 @@ class _SettingsViewState extends State<SettingsView> {
         const _SettingsGroupedRow(
           isFirst: true,
           isLast: true,
-          title: 'Metrolist Flutter 14.2.2',
+          title: 'Metrolist Flutter 14.2.3',
           subtitle:
-              'Flutter 3.32.8 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
+              'Flutter 3.38.10 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
         ),
         const SizedBox(height: 18),
         _groupHeader(cs, 'Keyboard Shortcuts'),

@@ -1,6 +1,6 @@
-# Metrolist Flutter 14.2.2
+# Metrolist Flutter 14.2.3
 
-Native Flutter 3.32.8 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
+Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
 ## Project layout
 
@@ -29,7 +29,7 @@ Native Flutter 3.32.8 Material 3 desktop UI powered by the isolated Metrolist+ v
 
 ## Building from source
 
-Use Flutter 3.32.8, JDK 25 and Just. On Linux, clone the engine beside this repository before running `just dev`. Set `JAVA_HOME_25` if your Temurin installation is outside mise.
+Use Flutter 3.38.10, JDK 25 and Just. On Linux, clone the engine beside this repository before running `just dev`. Set `JAVA_HOME_25` if your Temurin installation is outside mise.
 
 ```sh
 git clone https://github.com/uzuki-P/Metrolist.git ../metrolist-plus-v14

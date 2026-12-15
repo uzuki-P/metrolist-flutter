@@ -51,7 +51,12 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     );
     _sideSheetFadeAnim = CurvedAnimation(
       parent: _sideSheetCtrl,
-      curve: MetrolistMotion.fastEffectsCurve,
+      curve: const Interval(0, 200 / 300, curve: Curves.easeOutCubic),
+      reverseCurve: const Interval(
+        1 - 150 / 220,
+        1,
+        curve: Curves.easeOutCubic,
+      ),
     );
     _bottomPlayerCtrl = AnimationController(
       vsync: this,
@@ -99,6 +104,19 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   void _syncShellAnimations(BuildContext context, MetrolistController c) {
     final reduced = MetrolistMotion.isReducedMotion(context);
 
+    final layout = AdaptiveLayoutMetrics.of(context);
+    final rail = layout.isMedium || c.railCollapsed
+        ? AdaptiveLayoutMetrics.railCollapsedWidth
+        : AdaptiveLayoutMetrics.railExpandedWidth;
+    final overlay = AdaptiveLayoutMetrics.sideSheetOverlaysContent(
+      layout.width - (layout.useBottomNavBar ? 16 : rail + 28),
+    );
+    _sideSheetCtrl.duration = overlay
+        ? MetrolistMotion.overlayDrawerDuration
+        : MetrolistMotion.sidePaneEnterDuration;
+    _sideSheetCtrl.reverseDuration = overlay
+        ? MetrolistMotion.overlayDrawerDuration
+        : MetrolistMotion.sidePaneExitDuration;
     final showSheet = _shouldShowExternalSideSheet(c);
     if (showSheet) {
       _lastSheetKind = c.sideSheet;
@@ -223,12 +241,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
               // Main body: optional left wide navigation rail + inset content + animated side sheet
               Expanded(
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    useBottomNav ? 8 : 8,
-                    4,
-                    useBottomNav ? 8 : 12,
-                    0,
-                  ),
+                  padding: EdgeInsets.fromLTRB(8, 4, useBottomNav ? 8 : 12, 0),
                   child: Row(
                     children: [
                       if (!useBottomNav) ...[
@@ -792,8 +805,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                         context,
                         MetrolistMotion.routeTransitionDuration,
                       ),
-                      switchInCurve: MetrolistMotion.sidePaneEnter,
-                      switchOutCurve: MetrolistMotion.fastEffectsCurve,
+
                       transitionBuilder: (child, anim) {
                         if (reduced) return child;
                         final scale = Tween<double>(begin: 0.96, end: 1.0)
@@ -901,10 +913,15 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                           Align(
                             alignment: Alignment.centerRight,
                             child: SlideTransition(
-                              position: Tween<Offset>(
-                                begin: const Offset(1.0, 0.0),
-                                end: Offset.zero,
-                              ).animate(_sideSheetSizeAnim),
+                              position:
+                                  Tween<Offset>(
+                                    begin: const Offset(1.0, 0.0),
+                                    end: Offset.zero,
+                                  ).animate(
+                                    _sideSheetCtrl.drive(
+                                      CurveTween(curve: Curves.easeOutCubic),
+                                    ),
+                                  ),
                               child: FadeTransition(
                                 opacity: _sideSheetFadeAnim,
                                 child: child,

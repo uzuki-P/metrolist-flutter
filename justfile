@@ -1,4 +1,4 @@
-flutter := "mise exec flutter@3.32.8 -- flutter"
+flutter := "mise exec flutter@3.38.10 -- flutter"
 java_home := env("JAVA_HOME_25", home_directory() / ".local/share/mise/installs/java/temurin-25")
 gradle := "env -u LD_LIBRARY_PATH JAVA_HOME=" + java_home + " ./gradlew -Dorg.gradle.jvmargs='-Xmx8g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC -Dfile.encoding=UTF-8'"
 
