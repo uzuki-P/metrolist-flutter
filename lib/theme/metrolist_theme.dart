@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 class MetrolistTheme {
-  static const Color defaultSeed = Color(0xFF6750A4);
+  static const Color defaultSeed = Color(0xFF425F89);
 
   static ThemeData build(ColorScheme scheme) {
     final isDark = scheme.brightness == Brightness.dark;

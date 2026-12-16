@@ -1,3 +1,4 @@
+import 'package:file_selector/file_selector.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:flutter/material.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
@@ -12,19 +13,20 @@ class SettingsView extends StatefulWidget {
 
 class _SettingsViewState extends State<SettingsView> {
   String _section = 'appearance';
+  String _query = '';
 
   static const _sections = [
     (
       'appearance',
       Icons.palette_outlined,
       'Appearance',
-      'Theme mode and dynamic color',
+      'Theme and artwork colors',
     ),
     (
       'playback',
       Icons.play_arrow_rounded,
       'Player and audio',
-      'Autoplay, queue lock, shuffle, repeat',
+      'Autoplay, shuffle, repeat and queue',
     ),
     (
       'account',
@@ -83,37 +85,22 @@ class _SettingsViewState extends State<SettingsView> {
   }
 
   Future<void> _showRestoreDialog(BuildContext context) async {
-    final tc = TextEditingController();
     try {
-      final path = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Restore account from backup'),
-          content: TextField(
-            controller: tc,
-            autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'Path to Metrolist backup .zip',
-            ),
-            onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(widget.ctrl.label('cancel', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(tc.text.trim()),
-              child: const Text('Restore'),
-            ),
-          ],
-        ),
+      final backup = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'Metrolist backup', extensions: ['zip', 'backup']),
+        ],
+        confirmButtonText: 'Restore',
       );
-      if (path != null && path.isNotEmpty) {
-        widget.ctrl.restoreAccount(path);
+      if (backup != null && mounted && !widget.ctrl.signing) {
+        widget.ctrl.restoreAccount(backup.path);
       }
-    } finally {
-      tc.dispose();
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the file picker.')),
+        );
+      }
     }
   }
 
@@ -123,113 +110,159 @@ class _SettingsViewState extends State<SettingsView> {
     final cs = Theme.of(context).colorScheme;
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
 
-    Widget transitionBuilder(Widget child, Animation<double> animation) {
-      if (reducedMotion) return child;
-      final fade = CurvedAnimation(
-        parent: animation,
-        curve: MetrolistMotion.fastFadeCurve,
-        reverseCurve: MetrolistMotion.fastFadeCurve,
-      );
-      final scale = Tween<double>(begin: 0.96, end: 1.0).animate(
-        CurvedAnimation(
-          parent: animation,
-          curve: MetrolistMotion.fastSpatialCurve,
-        ),
-      );
-      return FadeTransition(
-        opacity: fade,
-        child: ScaleTransition(scale: scale, child: child),
-      );
-    }
-
+    final matches = _sections
+        .where((item) => '${item.$3} ${item.$4}'.toLowerCase().contains(_query))
+        .toList();
+    final selected = matches.any((item) => item.$1 == _section)
+        ? _section
+        : matches.firstOrNull?.$1;
+    final close = IconButton(
+      tooltip: 'Close settings',
+      icon: const Icon(Icons.close_rounded),
+      onPressed: () =>
+          c.route == 'settings' ? c.goBack() : Navigator.pop(context),
+    );
     return LayoutBuilder(
       builder: (context, constraints) {
-        final narrow = constraints.maxWidth < 800;
+        final narrow = constraints.maxWidth < 740;
+        final search = TextField(
+          onChanged: (value) =>
+              setState(() => _query = value.trim().toLowerCase()),
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search_rounded),
+            hintText: 'Search settings',
+            filled: true,
+            fillColor: cs.surfaceContainerHighest,
+            border: const OutlineInputBorder(
+              borderSide: BorderSide.none,
+              borderRadius: BorderRadius.all(Radius.circular(32)),
+            ),
+          ),
+        );
         return Flex(
           direction: narrow ? Axis.vertical : Axis.horizontal,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (narrow)
+            if (narrow) ...[
+              Row(
+                children: [
+                  Expanded(child: search),
+                  close,
+                ],
+              ),
               SizedBox(
-                height: 54,
+                height: 56,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   children: [
-                    for (final item in _sections)
+                    for (final item in matches)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ChoiceChip(
                           label: Text(item.$3),
-                          selected: _section == item.$1,
+                          selected: selected == item.$1,
                           onSelected: (_) => setState(() => _section = item.$1),
                         ),
                       ),
                   ],
                 ),
-              )
-            else
+              ),
+            ] else ...[
               SizedBox(
-                width: 248,
-                child: ListView(
+                width: (constraints.maxWidth * .32).clamp(256, 320),
+                child: Column(
                   children: [
-                    for (var i = 0; i < _sections.length; i++) ...[
-                      _SettingsNavRow(
-                        icon: _sections[i].$2,
-                        title: _sections[i].$3,
-                        subtitle: _sections[i].$4,
-                        selected: _section == _sections[i].$1,
-                        isFirst: i == 0,
-                        isLast: i == _sections.length - 1,
-                        onTap: () => setState(() => _section = _sections[i].$1),
+                    search,
+                    const SizedBox(height: 16),
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          for (final item in matches) ...[
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                16,
+                                16,
+                                12,
+                                10,
+                              ),
+                              child: Text(
+                                const {
+                                  'appearance': 'Interface',
+                                  'playback': 'Playback',
+                                  'account': 'Storage & data',
+                                  'about': 'Application',
+                                }[item.$1]!,
+                                style: TextStyle(
+                                  color: cs.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            _SettingsNavRow(
+                              icon: item.$2,
+                              title: item.$3,
+                              subtitle: item.$4,
+                              selected: selected == item.$1,
+                              isFirst: true,
+                              isLast: true,
+                              onTap: () => setState(() => _section = item.$1),
+                            ),
+                          ],
+                        ],
                       ),
-                      if (i < _sections.length - 1) const SizedBox(height: 3),
-                    ],
+                    ),
                   ],
                 ),
               ),
-            if (!narrow) const SizedBox(width: 20),
+              const SizedBox(width: 20),
+            ],
             Expanded(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  AnimatedSwitcher(
-                    duration: reducedMotion
-                        ? Duration.zero
-                        : MetrolistMotion.fastSpatialDuration,
-                    reverseDuration: reducedMotion
-                        ? Duration.zero
-                        : MetrolistMotion.fastEffectsDuration,
-                    transitionBuilder: transitionBuilder,
-                    layoutBuilder: (currentChild, previousChildren) => Stack(
-                      alignment: Alignment.centerLeft,
-                      children: [
-                        ...previousChildren,
-                        if (currentChild != null) currentChild,
-                      ],
-                    ),
-                    child: Text(
-                      _sectionTitle(_section),
-                      key: ValueKey('title_$_section'),
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: cs.onSurface,
+                  if (!narrow)
+                    SizedBox(
+                      height: 64,
+                      child: Row(
+                        children: [
+                          const SizedBox(width: 30),
+                          Expanded(
+                            child: Text(
+                              selected == null
+                                  ? 'Settings'
+                                  : _sectionTitle(selected),
+                              style: Theme.of(context).textTheme.headlineSmall
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          close,
+                          const SizedBox(width: 8),
+                        ],
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
                   Expanded(
-                    child: AnimatedSwitcher(
-                      duration: reducedMotion
-                          ? Duration.zero
-                          : MetrolistMotion.fastSpatialDuration,
-                      reverseDuration: reducedMotion
-                          ? Duration.zero
-                          : MetrolistMotion.fastEffectsDuration,
-                      transitionBuilder: transitionBuilder,
-                      child: KeyedSubtree(
-                        key: ValueKey('body_$_section'),
-                        child: _buildSectionBody(context, c, cs),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(28),
+                      ),
+                      child: AnimatedSwitcher(
+                        duration: reducedMotion
+                            ? Duration.zero
+                            : MetrolistMotion.defaultEffectsDuration,
+                        reverseDuration: reducedMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 100),
+                        switchInCurve: MetrolistMotion.emphasizedDecelerate,
+                        transitionBuilder: _transition,
+                        child: RepaintBoundary(
+                          key: ValueKey(selected),
+                          child: selected == null
+                              ? const Center(
+                                  child: Text('No matching settings'),
+                                )
+                              : _buildSectionBody(context, c, cs, selected),
+                        ),
                       ),
                     ),
                   ),
@@ -242,12 +275,25 @@ class _SettingsViewState extends State<SettingsView> {
     );
   }
 
+  static Widget _transition(Widget child, Animation<double> animation) =>
+      FadeTransition(
+        opacity: animation,
+        child: SlideTransition(
+          position: Tween(
+            begin: const Offset(0, .025),
+            end: Offset.zero,
+          ).animate(animation),
+          child: child,
+        ),
+      );
+
   Widget _buildSectionBody(
     BuildContext context,
     MetrolistController c,
     ColorScheme cs,
+    String selected,
   ) {
-    if (_section == 'appearance') {
+    if (selected == 'appearance') {
       return ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
@@ -256,8 +302,11 @@ class _SettingsViewState extends State<SettingsView> {
             isFirst: true,
             isLast: false,
             title: 'Theme mode',
-            subtitle: 'Follow system appearance or lock light / dark',
+
             trailing: DropdownButton<String>(
+              underline: const SizedBox.shrink(),
+              icon: const Icon(Icons.expand_more),
+              style: TextStyle(color: cs.primary, fontWeight: FontWeight.w600),
               value: c.themeMode,
               items: [
                 for (final mode in ['system', 'light', 'dark'])
@@ -276,8 +325,7 @@ class _SettingsViewState extends State<SettingsView> {
             isFirst: false,
             isLast: true,
             title: 'Colors from song artwork',
-            subtitle:
-                'Tint the app chrome using Material You from the current track',
+            subtitle: 'Use colors from the current artwork when available',
             onTap: () => c.setDynamicColor(!c.dynamicColor),
             trailing: _expressiveSwitch(
               value: c.dynamicColor,
@@ -288,7 +336,7 @@ class _SettingsViewState extends State<SettingsView> {
       );
     }
 
-    if (_section == 'playback') {
+    if (selected == 'playback') {
       return ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
@@ -350,7 +398,7 @@ class _SettingsViewState extends State<SettingsView> {
       );
     }
 
-    if (_section == 'account') {
+    if (selected == 'account') {
       return ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
@@ -393,8 +441,8 @@ class _SettingsViewState extends State<SettingsView> {
             isLast: true,
             title: 'Restore from backup',
             subtitle: c.supportsInteractiveAuth
-                ? 'Import YouTube Music credentials from a Metrolist .zip backup'
-                : 'Import a Metrolist .zip backup to sign in on Linux',
+                ? 'Import your YouTube Music session from a Metrolist backup'
+                : 'Import a Metrolist backup to sign in',
             onTap: c.signing ? null : () => _showRestoreDialog(context),
             trailing: FilledButton.tonalIcon(
               onPressed: c.signing ? null : () => _showRestoreDialog(context),
@@ -420,7 +468,7 @@ class _SettingsViewState extends State<SettingsView> {
         const _SettingsGroupedRow(
           isFirst: true,
           isLast: true,
-          title: 'Metrolist Flutter 14.2.5',
+          title: 'Metrolist Flutter 14.2.7',
           subtitle:
               'Flutter 3.38.10 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
         ),
@@ -440,7 +488,7 @@ class _SettingsViewState extends State<SettingsView> {
               child: Text(
                 shortcuts[i].$2,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
                   color: cs.onSurfaceVariant,
                 ),
@@ -522,12 +570,12 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
       bottom: Radius.circular(bottom),
     );
     final bg = widget.selected
-        ? cs.secondaryContainer
+        ? cs.primaryContainer
         : (_pressed ? cs.surfaceContainerHighest : cs.surfaceContainer);
     final iconColor = widget.selected
-        ? cs.onSecondaryContainer
+        ? cs.onPrimaryContainer
         : cs.onSurfaceVariant;
-    final titleColor = widget.selected ? cs.onSecondaryContainer : cs.onSurface;
+    final titleColor = widget.selected ? cs.onPrimaryContainer : cs.onSurface;
 
     return AnimatedContainer(
       duration: reducedMotion
@@ -544,10 +592,10 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
           },
           onTap: widget.onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
             child: Row(
               children: [
-                Icon(widget.icon, size: 20, color: iconColor),
+                Icon(widget.icon, size: 24, color: iconColor),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -556,7 +604,7 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
                       Text(
                         widget.title,
                         style: TextStyle(
-                          fontSize: 14,
+                          fontSize: 16,
                           fontWeight: FontWeight.w600,
                           color: titleColor,
                         ),
@@ -566,7 +614,7 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 13,
                           color: cs.onSurfaceVariant,
                         ),
                       ),
@@ -621,7 +669,9 @@ class _SettingsGroupedRowState extends State<_SettingsGroupedRow> {
       top: Radius.circular(top),
       bottom: Radius.circular(bottom),
     );
-    final bg = activePress ? cs.surfaceContainerHighest : cs.surfaceContainer;
+    final bg = activePress
+        ? cs.surfaceContainerHighest
+        : cs.surfaceContainerHigh;
 
     final content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
@@ -634,7 +684,7 @@ class _SettingsGroupedRowState extends State<_SettingsGroupedRow> {
                 Text(
                   widget.title,
                   style: TextStyle(
-                    fontSize: 15,
+                    fontSize: 16,
                     fontWeight: FontWeight.w500,
                     color: cs.onSurface,
                   ),
@@ -644,7 +694,7 @@ class _SettingsGroupedRowState extends State<_SettingsGroupedRow> {
                   Text(
                     widget.subtitle!,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 13,
                       color: widget.subtitleColor ?? cs.onSurfaceVariant,
                     ),
                   ),

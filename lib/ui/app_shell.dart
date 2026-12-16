@@ -533,7 +533,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
               ),
               onSelected: (v) {
                 if (v == 'settings') {
-                  c.open('settings', 'Settings');
+                  _showSettings(context, c);
                 } else if (v == 'login') {
                   c.signIn();
                 } else if (v == 'validate') {
@@ -744,7 +744,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                     icon: Icons.settings_rounded,
                     title: 'Settings',
                     active: c.route == 'settings',
-                    onTap: () => c.open('settings', 'Settings'),
+                    onTap: () => _showSettings(context, c),
                   ),
                 ],
               ),
@@ -824,8 +824,16 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                         );
                       },
                       child: KeyedSubtree(
-                        key: ValueKey<String>(c.route),
-                        child: _buildMainContent(context, c, compact),
+                        key: ValueKey<String>(
+                          c.route.startsWith("home ")
+                              ? "home"
+                              : c.route.startsWith("stats ")
+                              ? "stats"
+                              : c.route,
+                        ),
+                        child: RepaintBoundary(
+                          child: _buildMainContent(context, c, compact),
+                        ),
                       ),
                     ),
                   ),
@@ -1015,6 +1023,42 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showSettings(BuildContext context, MetrolistController c) {
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close settings',
+      transitionDuration: MetrolistMotion.duration(
+        context,
+        MetrolistMotion.fastSpatialDuration,
+      ),
+      transitionBuilder: (_, animation, secondary, child) {
+        final curved = animation.drive(
+          CurveTween(curve: MetrolistMotion.emphasizedDecelerate),
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: .96, end: 1).animate(curved),
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (context, _, secondary) => Dialog(
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        constraints: const BoxConstraints(maxWidth: 1200, maxHeight: 840),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: ListenableBuilder(
+            listenable: c,
+            builder: (_, _) => SettingsView(ctrl: c),
           ),
         ),
       ),

@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.5
+# Metrolist Flutter 14.2.7
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -37,8 +37,14 @@ git -C ../metrolist-plus-v14 submodule update --init metroproto
 just dev
 ```
 
-The [Windows workflow](.github/workflows/windows-exe.yml) checks out the pinned engine, applies the adapter, builds the login helper and audio dependencies, then runs `just build-exe` with Inno Setup 6. The per-user x64 installer includes the Flutter runner and JVM. On Linux, `just ci-exe` uses the maintainer's ci-fetch service to retrieve a pushed build.
+The [Windows workflow](.github/workflows/windows-exe.yml) checks out the pinned engine, applies the adapter, builds the login helper and audio dependencies, then runs `just build-exe` with NSIS 3. The per-user x64 installer includes the Flutter runner and JVM. On Linux, `just ci-exe` uses the maintainer's ci-fetch service to retrieve a pushed build.
 
 ## License and source
 
 This unofficial client is distributed under [GNU GPL version 3](LICENSE), following [Metrolist](https://github.com/MetrolistGroup/Metrolist). See [Metrolist+ notices](PLUS_NOTICES.md) for upstream attribution. The Flutter interface, IPC adapter and packaging are maintained in [metrolist-flutter](https://github.com/uzuki-P/metrolist-flutter). The engine and artwork derive from [Metrolist+ v14 at 097d9b1](https://github.com/uzuki-P/Metrolist/tree/097d9b19962b348c916cba3de6d4ff961cb659dc). The patches adapt startup, backup import and download handling for the separate Flutter process.
+
+For a local Windows VM build, run the flutter-kvm helper, then run
+`scripts/package-kvm build/kvm/release/backend` with a compatible Windows engine directory.
+The helper's standalone package contains only the UI. Distribute the hyphenated
+`metrolist-flutter-*.exe` printed by the packaging script. It uses the same
+Welcome, folder selection, progress and launch pages as MyGo.

@@ -86,7 +86,10 @@ class MetrolistController extends ChangeNotifier {
   int positionMs = 0;
   int durationMs = 0;
   bool draggingSeek = false;
-  double seekFraction = 0.0;
+  final progress = ValueNotifier<double>(0);
+  double get seekFraction => progress.value;
+  set seekFraction(double value) => progress.value = value;
+  String? _lastPlaybackState;
   String error = '';
 
   // Account
@@ -99,12 +102,12 @@ class MetrolistController extends ChangeNotifier {
   bool get supportsInteractiveAuth => Platform.isWindows;
 
   bool get hasActiveDownloads => downloads.any(
-        (d) =>
-            d.state.isNotEmpty &&
-            d.state != 'DOWNLOADED' &&
-            d.state != 'FAILED' &&
-            d.state != 'NOT_DOWNLOADED',
-      );
+    (d) =>
+        d.state.isNotEmpty &&
+        d.state != 'DOWNLOADED' &&
+        d.state != 'FAILED' &&
+        d.state != 'NOT_DOWNLOADED',
+  );
 
   String get activeStatsPeriod {
     if (route.startsWith('stats ')) {
@@ -132,7 +135,9 @@ class MetrolistController extends ChangeNotifier {
 
   String label(String key, [String fallback = '']) {
     final v = labels[key];
-    return (v != null && v.isNotEmpty) ? v : (fallback.isNotEmpty ? fallback : key);
+    return (v != null && v.isNotEmpty)
+        ? v
+        : (fallback.isNotEmpty ? fallback : key);
   }
 
   bool isPanel(String p) =>
@@ -171,11 +176,13 @@ class MetrolistController extends ChangeNotifier {
     var list = (route.startsWith('search ') || q.isEmpty)
         ? List<Song>.from(base)
         : base
-            .where((t) => '${t.title} ${t.artist}'.toLowerCase().contains(q))
-            .toList();
+              .where((t) => '${t.title} ${t.artist}'.toLowerCase().contains(q))
+              .toList();
     if ((route == 'library' || route == 'liked' || route == 'downloads') &&
         librarySortDesc) {
-      list.sort((a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()));
+      list.sort(
+        (a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()),
+      );
     }
     return list;
   }
@@ -192,22 +199,25 @@ class MetrolistController extends ChangeNotifier {
     _stdinSub = stdin
         .transform(utf8.decoder)
         .transform(const LineSplitter())
-        .listen((line) {
-      if (line.trim().isEmpty) return;
-      try {
-        final decoded = jsonDecode(line);
-        if (decoded is! Map<String, dynamic>) return;
-        if (firstLine) {
-          firstLine = false;
-          labels = decoded.map((k, v) => MapEntry(k, v.toString()));
-          open('home', label('home', 'Home'));
-          return;
-        }
-        _handleEvent(decoded);
-      } catch (_) {}
-    }, onDone: () {
-      exit(0);
-    });
+        .listen(
+          (line) {
+            if (line.trim().isEmpty) return;
+            try {
+              final decoded = jsonDecode(line);
+              if (decoded is! Map<String, dynamic>) return;
+              if (firstLine) {
+                firstLine = false;
+                labels = decoded.map((k, v) => MapEntry(k, v.toString()));
+                open('home', label('home', 'Home'));
+                return;
+              }
+              _handleEvent(decoded);
+            } catch (_) {}
+          },
+          onDone: () {
+            exit(0);
+          },
+        );
   }
 
   void send(String command) {
@@ -304,7 +314,8 @@ class MetrolistController extends ChangeNotifier {
     }
     final sameStatsFamily =
         route.startsWith('stats') && path.startsWith('stats');
-    final sameHomeFamily = (route == 'home' || route.startsWith('home ')) &&
+    final sameHomeFamily =
+        (route == 'home' || route.startsWith('home ')) &&
         (path == 'home' || path.startsWith('home '));
     final keepPage = (sameStatsFamily || sameHomeFamily) && page != null;
 
@@ -325,7 +336,8 @@ class MetrolistController extends ChangeNotifier {
     query = '';
     heading = title;
     route = path;
-    final instantRoute = path == 'playlists' ||
+    final instantRoute =
+        path == 'playlists' ||
         path == 'now_playing' ||
         path == 'downloads' ||
         path == 'settings';
@@ -541,7 +553,6 @@ class MetrolistController extends ChangeNotifier {
 
   void previewSeekFraction(double f) {
     seekFraction = f.clamp(0.0, 1.0);
-    notifyListeners();
   }
 
   void seekToFraction(double f) {
@@ -568,7 +579,10 @@ class MetrolistController extends ChangeNotifier {
       final states = <String, String>{};
       for (var i = 0; i < raw.length; i++) {
         if (raw[i] is Map<String, dynamic>) {
-          final s = Song.fromJson(raw[i] as Map<String, dynamic>, fallbackKey: i);
+          final s = Song.fromJson(
+            raw[i] as Map<String, dynamic>,
+            fallbackKey: i,
+          );
           list.add(s);
           states[s.id] = s.state;
         }
@@ -665,9 +679,9 @@ class MetrolistController extends ChangeNotifier {
       }
       songs = (e['results'] is List)
           ? (e['results'] as List)
-              .whereType<Map<String, dynamic>>()
-              .map(Song.fromJson)
-              .toList()
+                .whereType<Map<String, dynamic>>()
+                .map(Song.fromJson)
+                .toList()
           : [];
       page = e['page'] is Map<String, dynamic>
           ? PageData.fromJson(e['page'] as Map<String, dynamic>)
@@ -690,6 +704,16 @@ class MetrolistController extends ChangeNotifier {
         !e.containsKey('authStatus')) {
       return;
     }
+    // The engine sends a complete snapshot every 250 ms during playback.
+    // Keep clock ticks local to the seek bars unless a lyric changes.
+    final state = jsonEncode({...e}..remove('position'));
+    if (state == _lastPlaybackState) {
+      final previousLine = activeLyricIndex;
+      _updatePosition(e);
+      if (activeLyricIndex != previousLine) notifyListeners();
+      return;
+    }
+    _lastPlaybackState = state;
     if (e['track'] is Map<String, dynamic>) {
       track = Song.fromJson(e['track'] as Map<String, dynamic>);
       if (track.art != _lastArtUrl) {
@@ -733,6 +757,11 @@ class MetrolistController extends ChangeNotifier {
       volume = (e['volume'] as num).toDouble().clamp(0.0, 1.0);
     }
     durationMs = (e['duration'] is num) ? (e['duration'] as num).toInt() : 0;
+    _updatePosition(e);
+    notifyListeners();
+  }
+
+  void _updatePosition(Map<String, dynamic> e) {
     positionMs = (e['position'] is num) ? (e['position'] as num).toInt() : 0;
     if (!draggingSeek) {
       seekFraction = durationMs > 0
@@ -740,7 +769,6 @@ class MetrolistController extends ChangeNotifier {
           : 0.0;
     }
     _updateActiveLyric();
-    notifyListeners();
   }
 
   void _updateActiveLyric() {
@@ -781,6 +809,7 @@ class MetrolistController extends ChangeNotifier {
 
   @override
   void dispose() {
+    progress.dispose();
     _stdinSub?.cancel();
     super.dispose();
   }

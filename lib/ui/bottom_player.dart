@@ -36,47 +36,63 @@ class BottomPlayer extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               // Progress row with wavy expressive seek bar
-              Row(
-                children: [
-                  SizedBox(
-                    width: isCompact ? 36 : 42,
-                    child: Text(
-                      formatClock((ctrl.durationMs * ctrl.seekFraction).round()),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: cs.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+              RepaintBoundary(
+                child: ListenableBuilder(
+                  listenable: ctrl.progress,
+                  builder: (context, _) => Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          SizedBox(
+                            width: isCompact ? 36 : 42,
+                            child: Text(
+                              formatClock(
+                                (ctrl.durationMs * ctrl.seekFraction).round(),
+                              ),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: cs.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ExpressiveSeekBar(
+                              value: ctrl.seekFraction,
+                              isPlaying: ctrl.playing,
+                              wavy: hasTrack,
+                              onChangeStart: () => ctrl.draggingSeek = true,
+                              onChanged: ctrl.previewSeekFraction,
+                              onChangeEnd: (v) {
+                                ctrl.draggingSeek = false;
+                                ctrl.seekToFraction(v);
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: isCompact ? 36 : 42,
+                            child: Text(
+                              formatClock(ctrl.durationMs),
+                              textAlign: TextAlign.end,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: cs.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ExpressiveSeekBar(
-                      value: ctrl.seekFraction,
-                      isPlaying: ctrl.playing,
-                      wavy: hasTrack,
-                      onChangeStart: () => ctrl.draggingSeek = true,
-                      onChanged: ctrl.previewSeekFraction,
-                      onChangeEnd: (v) {
-                        ctrl.draggingSeek = false;
-                        ctrl.seekToFraction(v);
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: isCompact ? 36 : 42,
-                    child: Text(
-                      formatClock(ctrl.durationMs),
-                      textAlign: TextAlign.end,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: cs.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 6),
               if (isCompact)
@@ -335,7 +351,10 @@ class _TrackInfoClusterState extends State<_TrackInfoCluster> {
           onExit: (_) => setState(() => _artHovered = false),
           child: GestureDetector(
             onTap: widget.hasTrack
-                ? () => c.open('now_playing', c.label('now_playing', 'Now playing'))
+                ? () => c.open(
+                    'now_playing',
+                    c.label('now_playing', 'Now playing'),
+                  )
                 : null,
             child: Tooltip(
               message: widget.hasTrack
@@ -385,7 +404,10 @@ class _TrackInfoClusterState extends State<_TrackInfoCluster> {
           child: InkWell(
             borderRadius: BorderRadius.circular(10),
             onTap: widget.hasTrack
-                ? () => c.open('now_playing', c.label('now_playing', 'Now playing'))
+                ? () => c.open(
+                    'now_playing',
+                    c.label('now_playing', 'Now playing'),
+                  )
                 : null,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
@@ -661,7 +683,9 @@ class _CompactMoreMenuButton extends StatelessWidget {
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         ),
-        padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 6)),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(vertical: 6),
+        ),
       ),
       menuChildren: [
         MenuItemButton(
@@ -722,7 +746,9 @@ class _CompactMoreMenuButton extends StatelessWidget {
           ),
           onPressed: ctrl.toggleMute,
           child: Text(
-            ctrl.volume == 0 ? 'Unmute' : 'Mute (${(ctrl.volume * 100).round()}%)',
+            ctrl.volume == 0
+                ? 'Unmute'
+                : 'Mute (${(ctrl.volume * 100).round()}%)',
           ),
         ),
       ],
@@ -794,7 +820,9 @@ class _OverflowClusterMenu extends StatelessWidget {
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         ),
-        padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 6)),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(vertical: 6),
+        ),
       ),
       menuChildren: [
         if (hasTrack)

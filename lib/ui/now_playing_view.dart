@@ -26,8 +26,9 @@ class _NowPlayingViewState extends State<NowPlayingView>
 
   bool get _lyricsOpen => widget.ctrl.sideSheet == 'lyrics';
 
-  List<LyricLine> get _activeLyrics =>
-      widget.ctrl.sheetLyrics.isNotEmpty ? widget.ctrl.sheetLyrics : widget.ctrl.lyrics;
+  List<LyricLine> get _activeLyrics => widget.ctrl.sheetLyrics.isNotEmpty
+      ? widget.ctrl.sheetLyrics
+      : widget.ctrl.lyrics;
 
   @override
   void initState() {
@@ -83,9 +84,7 @@ class _NowPlayingViewState extends State<NowPlayingView>
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): c.goBack,
-      },
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): c.goBack},
       child: AnimatedContainer(
         duration: MetrolistMotion.duration(
           context,
@@ -169,9 +168,17 @@ class _NowPlayingViewState extends State<NowPlayingView>
     const controlsEstH = 276.0;
     const controlsGap = 20.0;
 
-    final closedArt = math.min(paneW, math.min(safeH - 16.0, 440.0)).clamp(150.0, 440.0);
+    final closedArt = math
+        .min(paneW, math.min(safeH - 16.0, 440.0))
+        .clamp(150.0, 440.0);
     final openArt = math
-        .min(paneW, math.min((safeH - controlsEstH - controlsGap - 12.0).clamp(110.0, 290.0), 280.0))
+        .min(
+          paneW,
+          math.min(
+            (safeH - controlsEstH - controlsGap - 12.0).clamp(110.0, 290.0),
+            280.0,
+          ),
+        )
         .clamp(110.0, 280.0);
 
     final leftCenterX = horizontalPad + paneW / 2.0;
@@ -224,8 +231,14 @@ class _NowPlayingViewState extends State<NowPlayingView>
                         waiting: c.sheetLyricsWaiting,
                         trackKey: '${c.track.id}:${c.track.key}',
                         loadingLabel: c.label('loading', 'Loading...'),
-                        emptyLabel: c.label('lyrics_not_found', 'Lyrics not found'),
-                        autoScrollLabel: c.label('lyrics_auto_scroll', 'Auto-scroll'),
+                        emptyLabel: c.label(
+                          'lyrics_not_found',
+                          'Lyrics not found',
+                        ),
+                        autoScrollLabel: c.label(
+                          'lyrics_auto_scroll',
+                          'Auto-scroll',
+                        ),
                         onSeek: (ms) => c.send('seek $ms'),
                         textScale: 1.22,
                         textAlign: TextAlign.start,
@@ -280,9 +293,14 @@ class _NowPlayingViewState extends State<NowPlayingView>
   Widget _buildStackedLayout(BuildContext context, double maxW, double availH) {
     final c = widget.ctrl;
     final reduced = MetrolistMotion.isReducedMotion(context);
-    final scale = AdaptiveLayoutMetrics.fullscreenPlayerScale(maxW, availH + 56.0);
+    final scale = AdaptiveLayoutMetrics.fullscreenPlayerScale(
+      maxW,
+      availH + 56.0,
+    );
     final maxControlsW = math.min(maxW - 16.0, math.max(300.0, 560.0 * scale));
-    final baseArt = math.min(maxControlsW, math.min(availH * 0.44, 360.0)).clamp(150.0, 360.0);
+    final baseArt = math
+        .min(maxControlsW, math.min(availH * 0.44, 360.0))
+        .clamp(150.0, 360.0);
     final targetArt = _lyricsOpen
         ? (baseArt * 0.68).clamp(120.0, 220.0)
         : baseArt;
@@ -342,7 +360,10 @@ class _NowPlayingViewState extends State<NowPlayingView>
                           MetrolistMotion.fastEffectsIn,
                         ),
                         child: Container(
-                          height: math.min(360.0, math.max(210.0, availH * 0.45)),
+                          height: math.min(
+                            360.0,
+                            math.max(210.0, availH * 0.45),
+                          ),
                           margin: const EdgeInsets.only(top: 6),
                           decoration: BoxDecoration(
                             color: Theme.of(context)
@@ -358,8 +379,14 @@ class _NowPlayingViewState extends State<NowPlayingView>
                             waiting: c.sheetLyricsWaiting,
                             trackKey: '${c.track.id}:${c.track.key}',
                             loadingLabel: c.label('loading', 'Loading...'),
-                            emptyLabel: c.label('lyrics_not_found', 'Lyrics not found'),
-                            autoScrollLabel: c.label('lyrics_auto_scroll', 'Auto-scroll'),
+                            emptyLabel: c.label(
+                              'lyrics_not_found',
+                              'Lyrics not found',
+                            ),
+                            autoScrollLabel: c.label(
+                              'lyrics_auto_scroll',
+                              'Auto-scroll',
+                            ),
                             onSeek: (ms) => c.send('seek $ms'),
                             compact: true,
                             textScale: reduced ? 1.0 : 1.05,
@@ -465,7 +492,8 @@ class _NowPlayingControls extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final reduced = MetrolistMotion.isReducedMotion(context);
     final isQueue = ctrl.route == 'queue' || ctrl.sideSheet == 'queue';
-    final trackIdentity = '${ctrl.track.id}:${ctrl.track.title}:${ctrl.track.artist}';
+    final trackIdentity =
+        '${ctrl.track.id}:${ctrl.track.title}:${ctrl.track.artist}';
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -547,37 +575,49 @@ class _NowPlayingControls extends StatelessWidget {
         ),
         const SizedBox(height: 14),
         // Expressive wavy seek bar
-        ExpressiveSeekBar(
-          value: ctrl.seekFraction,
-          isPlaying: ctrl.playing,
-          wavy: ctrl.track.id.isNotEmpty,
-          onChangeStart: () => ctrl.draggingSeek = true,
-          onChanged: ctrl.previewSeekFraction,
-          onChangeEnd: (v) {
-            ctrl.draggingSeek = false;
-            ctrl.seekToFraction(v);
-          },
-        ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              formatClock((ctrl.durationMs * ctrl.seekFraction).round()),
-              style: TextStyle(
-                fontSize: 12,
-                color: cs.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+        RepaintBoundary(
+          child: ListenableBuilder(
+            listenable: ctrl.progress,
+            builder: (context, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ExpressiveSeekBar(
+                  value: ctrl.seekFraction,
+                  isPlaying: ctrl.playing,
+                  wavy: ctrl.track.id.isNotEmpty,
+                  onChangeStart: () => ctrl.draggingSeek = true,
+                  onChanged: ctrl.previewSeekFraction,
+                  onChangeEnd: (v) {
+                    ctrl.draggingSeek = false;
+                    ctrl.seekToFraction(v);
+                  },
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      formatClock(
+                        (ctrl.durationMs * ctrl.seekFraction).round(),
+                      ),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    Text(
+                      formatClock(ctrl.durationMs),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-            Text(
-              formatClock(ctrl.durationMs),
-              style: TextStyle(
-                fontSize: 12,
-                color: cs.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
+          ),
         ),
         const SizedBox(height: 16),
         // Expressive transport row matching v14 PlayerTransportControls
@@ -652,10 +692,7 @@ class _NowPlayingControls extends StatelessWidget {
               onTap: () => ctrl.send('repeat'),
             ),
             const SizedBox(width: 3),
-            _NowPlayingVolumeButton(
-              ctrl: ctrl,
-              icon: _volumeIcon(ctrl.volume),
-            ),
+            _NowPlayingVolumeButton(ctrl: ctrl, icon: _volumeIcon(ctrl.volume)),
           ],
         ),
       ],
