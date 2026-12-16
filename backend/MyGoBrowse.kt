@@ -298,12 +298,14 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
             } ?: throw IllegalStateException("Album not found")
 
         val playable = page.songs.filterNot { it.isUnavailable }
-        return headerOnlyPage(
+        val details = albumDetails(page)
+        val result = headerOnlyPage(
             songs = playable,
             title = page.album.title.ifBlank { hint?.title.orEmpty() },
             subtitle = albumSubtitle(page.album),
             art = page.album.thumbnail?.takeIf { it.isNotBlank() } ?: hint?.art.orEmpty(),
         )
+        return result.first to JsonObject(result.second + ("details" to details))
     }
 
     private suspend fun loadArtist(value: String): Pair<List<SongItem>, JsonObject> {
@@ -324,12 +326,14 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
                 header?.subscribers?.takeIf { it.isNotBlank() },
             ).distinct().joinToString(" • ").ifBlank { header?.description.orEmpty() }
 
-        return buildPage(
+        val data = buildPage(
             title = header?.title?.ifBlank { null } ?: hint?.title.orEmpty(),
             subtitle = subtitle,
             art = (header?.thumbnail ?: header?.banner)?.takeIf { it.isNotBlank() } ?: hint?.art.orEmpty(),
             shelves = shelves,
         )
+        if (header == null) return data
+        return data.first to JsonObject(data.second + ("details" to artistDetails(header)))
     }
 
     private suspend fun loadRemotePlaylist(value: String): Pair<List<SongItem>, JsonObject> {

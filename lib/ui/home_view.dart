@@ -8,6 +8,8 @@ import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:metrolist_flutter/ui/playlist_controls.dart';
 import 'package:metrolist_flutter/ui/playlist_editor.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
+import 'package:metrolist_flutter/services/library_prefs.dart';
+import 'package:metrolist_flutter/ui/phase4_header.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
 
 part 'shelf_actions.dart';
@@ -17,34 +19,6 @@ class HomeBrowseView extends StatelessWidget {
 
   final MetrolistController ctrl;
   final bool compact;
-
-  List<Shelf> _effectiveShelves(PageData p) {
-    final isLibShelf =
-        ctrl.route == 'library_albums' || ctrl.route == 'library_artists';
-    if (!isLibShelf) return p.shelves;
-    final q = ctrl.query.trim().toLowerCase();
-    return [
-      for (final sh in p.shelves)
-        Shelf(
-          style: sh.style,
-          title: sh.title,
-          items:
-              (sh.items
-                  .where(
-                    (c) =>
-                        q.isEmpty ||
-                        '${c.title} ${c.artist}'.toLowerCase().contains(q),
-                  )
-                  .toList()
-                ..sort((a, b) {
-                  final cmp = a.title.toLowerCase().compareTo(
-                    b.title.toLowerCase(),
-                  );
-                  return ctrl.librarySortDesc ? -cmp : cmp;
-                })),
-        ),
-    ];
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -71,7 +45,7 @@ class HomeBrowseView extends StatelessWidget {
       );
     }
 
-    final shelves = _effectiveShelves(p);
+    final shelves = p.shelves;
     final shelvesKey =
         '${ctrl.route}|${p.selected}|${shelves.map((s) => '${s.title}:${s.items.length}').join(',')}';
 
@@ -102,6 +76,7 @@ class HomeBrowseView extends StatelessWidget {
                   : null,
             ),
           ),
+          Phase4Header(ctrl: ctrl),
           const SizedBox(height: 16),
         ],
         if (p.chips.isNotEmpty) ...[
@@ -1099,6 +1074,15 @@ class _DetailTracksViewState extends State<DetailTracksView> {
     super.dispose();
   }
 
+  void _saveSort(String? key, PlaylistSort sort, bool descending) =>
+      setState(() {
+        _sort = sort;
+        _descending = descending;
+        if (key != null) {
+          LibraryPrefs.instance.save(key, sort.name, descending);
+        }
+      });
+
   List<Song> _ordered(List<Song> base) {
     final key = (_sort, _descending);
     if (!identical(base, _sortBase) || key != _sortKey) {
@@ -1136,13 +1120,31 @@ class _DetailTracksViewState extends State<DetailTracksView> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
+    final sortKey = detailSortKey(ctrl);
     if (_route != ctrl.route) {
       _route = ctrl.route;
-      _sort = PlaylistSort.original;
-      _descending = false;
       _selecting = false;
       _selected.clear();
       _anchor = null;
+    }
+    final libraryTab = libraryTabOfRoute(ctrl.route);
+    if (libraryTab != null) {
+      final (sort, descending) = LibraryPrefs.instance.tabSort(libraryTab);
+      _sort = switch (sort) {
+        LibrarySort.name => PlaylistSort.title,
+        LibrarySort.artist => PlaylistSort.artist,
+        LibrarySort.album => PlaylistSort.album,
+        LibrarySort.duration => PlaylistSort.duration,
+        _ => PlaylistSort.original,
+      };
+      _descending = descending;
+    } else {
+      final saved = sortKey == null
+          ? null
+          : LibraryPrefs.instance.saved(sortKey);
+      _sort =
+          PlaylistSort.values.asNameMap()[saved?.sort] ?? PlaylistSort.original;
+      _descending = saved?.descending ?? false;
     }
     final isDownloads = ctrl.route == 'downloads';
     final isLocalPlaylist = ctrl.route.startsWith('playlist ');
@@ -1151,9 +1153,16 @@ class _DetailTracksViewState extends State<DetailTracksView> {
         : null;
 
     final detailPage = ctrl.page;
-    final detail = ctrl.isDetailRoute() && detailPage != null;
-    final sortable = isLocalPlaylist || ctrl.route.startsWith('remote ');
-    final tracks = sortable ? _ordered(ctrl.visibleSongs) : ctrl.visibleSongs;
+    final automatic = automaticPlaylistRoutes.contains(ctrl.route);
+    final detail = (ctrl.isDetailRoute() || automatic) && detailPage != null;
+    final sortable = ctrl.isDetailRoute() || automatic;
+    var tracks = sortable || libraryTab != null
+        ? _ordered(ctrl.visibleSongs)
+        : ctrl.visibleSongs;
+    // The original order only flips where the direction can be toggled.
+    if (_sort == PlaylistSort.original && _descending) {
+      tracks = tracks.reversed.toList();
+    }
     // A reload replaces every Song, which drops the old selection.
     if (_selected.isNotEmpty) {
       final loaded = Set<Song>.identity()..addAll(ctrl.songs);
@@ -1347,7 +1356,7 @@ class _DetailTracksViewState extends State<DetailTracksView> {
     Widget list(bool narrow) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (detail && (isLocalPlaylist || ctrl.route.startsWith('remote ')))
+        if (detail && sortable)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: TextField(
@@ -1399,9 +1408,9 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                     sort: _sort,
                     descending: _descending,
                     sortable: sortable,
-                    onSort: (value) => setState(() => _sort = value),
-                    onDirection: () =>
-                        setState(() => _descending = !_descending),
+                    reversible: ctrl.route == 'top100',
+                    onSort: (value) => _saveSort(sortKey, value, _descending),
+                    onDirection: () => _saveSort(sortKey, _sort, !_descending),
                     onSelect: tracks.isEmpty
                         ? null
                         : () {
@@ -1763,6 +1772,7 @@ class _PlaylistHeader extends StatelessWidget {
             ),
           const SizedBox(height: 12),
           actions,
+          Phase4Header(ctrl: ctrl),
           if (page.description.isNotEmpty) ...[
             const SizedBox(height: 12),
             PlaylistDescription(

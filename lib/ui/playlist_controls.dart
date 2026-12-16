@@ -2,6 +2,26 @@ import 'package:flutter/material.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 
+/// Built-in playlists that open like a saved playlist, by route.
+const automaticPlaylistRoutes = {'top100', 'cached', 'uploaded'};
+
+/// Key that keeps a detail page's sort across restarts, or null when unknown.
+String? detailSortKey(MetrolistController ctrl) {
+  final route = ctrl.route;
+  if (route.startsWith('album ') ||
+      route.startsWith('remote ') ||
+      automaticPlaylistRoutes.contains(route)) {
+    return route;
+  }
+  if (!route.startsWith('playlist ')) return null;
+  // Indices move when playlists are added or renamed, so save by ID.
+  final id = ctrl.playlists
+      .where((p) => route == 'playlist ${p.index}')
+      .firstOrNull
+      ?.id;
+  return id == null || id.isEmpty ? null : 'playlist:$id';
+}
+
 /// Only the orders that the song data sent over IPC can back.
 enum PlaylistSort {
   original('Playlist order'),
@@ -142,10 +162,13 @@ class PlaylistSortBar extends StatelessWidget {
     required this.onSort,
     required this.onDirection,
     required this.onSelect,
+    this.reversible = false,
   });
 
   final PlaylistSort sort;
-  final bool descending, sortable;
+
+  /// Whether the original order can be flipped, as in the Top 100.
+  final bool descending, sortable, reversible;
   final ValueChanged<PlaylistSort> onSort;
   final VoidCallback onDirection;
   final VoidCallback? onSelect;
@@ -187,7 +210,9 @@ class PlaylistSortBar extends StatelessWidget {
           ),
           IconButton(
             tooltip: descending ? 'Descending' : 'Ascending',
-            onPressed: sort == PlaylistSort.original ? null : onDirection,
+            onPressed: sort == PlaylistSort.original && !reversible
+                ? null
+                : onDirection,
             icon: Icon(
               descending
                   ? Icons.arrow_downward_rounded

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -9,6 +10,7 @@ import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
 
 part 'media_menu.dart';
+part 'song_actions.dart';
 
 class MetrolistArtwork extends StatelessWidget {
   const MetrolistArtwork({
@@ -44,17 +46,31 @@ class MetrolistArtwork extends StatelessWidget {
     );
 
     Widget buildImage() {
-      if (!isTrustedArtUrl(url)) return placeholder;
+      final launcher = Platform.environment['APPIMAGE'];
+      final coverRoot = launcher == null
+          ? null
+          : File(launcher).parent.uri.resolve('covers/');
+      final file = File(url);
+      final local =
+          coverRoot != null &&
+          url.endsWith('.png') &&
+          file.parent.uri == coverRoot &&
+          RegExp(r'^[a-f0-9-]{36}[.]png$').hasMatch(file.uri.pathSegments.last);
+      if (!local && !isTrustedArtUrl(url)) return placeholder;
       return ClipRRect(
         key: ValueKey<String>(url),
         borderRadius: br,
-        child: Image.network(
-          url,
+        child: Image(
+          image: ResizeImage.resizeIfNeeded(
+            (size * 2).round().clamp(128, 800),
+            null,
+            local ? FileImage(file) : NetworkImage(url) as ImageProvider,
+          ),
           width: size,
           height: size,
           fit: BoxFit.cover,
           gaplessPlayback: !animateChange,
-          cacheWidth: (size * 2).round().clamp(128, 800),
+
           errorBuilder: (_, __, ___) => placeholder,
           frameBuilder: (_, child, frame, wasSynchronouslyLoaded) {
             if (wasSynchronouslyLoaded || reduced) {

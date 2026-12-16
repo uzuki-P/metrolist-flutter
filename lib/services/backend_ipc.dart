@@ -49,7 +49,7 @@ class MetrolistController extends ChangeNotifier {
   String query = '';
   String playlistQuery = '';
   String get filterQuery =>
-      route.startsWith('playlist ') || route.startsWith('remote ')
+      isDetailRoute() || const {'cached', 'uploaded', 'top100'}.contains(route)
       ? playlistQuery
       : query;
 
@@ -164,6 +164,7 @@ class MetrolistController extends ChangeNotifier {
         r == 'library' ||
         r == 'liked' ||
         r == 'downloads' ||
+        r == 'library_all' ||
         r == 'library_albums' ||
         r == 'library_artists';
   }
@@ -175,6 +176,7 @@ class MetrolistController extends ChangeNotifier {
         mode == 'browse' ||
         mode == 'artist' ||
         mode == 'search' ||
+        mode == 'library_all' ||
         mode == 'library_albums' ||
         mode == 'library_artists';
   }
@@ -294,6 +296,7 @@ class MetrolistController extends ChangeNotifier {
 
   bool get hasDesktopSettings => labels['desktopSettings'] == 'true';
   bool topPlayer = false, bottomNav = false, floatingSearch = false;
+  bool showTop = true, showCached = true, showUploaded = true;
   bool multiline = false, showLiked = true, showDownloads = true;
   bool focusStartupSearch = false, neutralLyrics = false, captionTop = false;
   TextAlign captionAlign = TextAlign.center;
@@ -419,6 +422,9 @@ class MetrolistController extends ChangeNotifier {
     bottomNav = settings['bottomNav'] == true;
     floatingSearch = settings['floatingSearch'] == true;
     multiline = settings['multiline'] == true;
+    showTop = settings['showTop'] != false;
+    showCached = settings['showCached'] != false;
+    showUploaded = settings['showUploaded'] != false;
     showLiked = settings['showLiked'] != false;
     showDownloads = settings['showDownloads'] != false;
     neutralLyrics = settings['neutralLyrics'] == true;
@@ -628,20 +634,80 @@ class MetrolistController extends ChangeNotifier {
     send('playlistInsert $requestId ${playlist.id} $payload');
   }
 
-  void editPlaylist(String name, String description) {
+  void editPlaylist(String name, String description, {String? cover}) {
     final playlist = editablePlaylist;
     if (playlist == null || name.trim().isEmpty) return;
     final payload = jsonEncode({
       'name': name.trim(),
       'description': description.trim(),
+      if (cover != null) 'cover': cover,
     });
     send('playlistEdit $requestId ${playlist.id} $payload');
   }
 
+  final _mediaRequests = <int, Completer<Map<String, dynamic>>>{};
+  int _mediaId = 0;
+
+  Future<Map<String, dynamic>> _media(
+    String id,
+    String action, [
+    Map<String, dynamic>? payload,
+  ]) async {
+    if (!_connected || _disposed || id.isEmpty || id.contains(RegExp(r'\s'))) {
+      return const {};
+    }
+    final serial = ++_mediaId;
+    final pending = _mediaRequests[serial] = Completer<Map<String, dynamic>>();
+    try {
+      send('media $serial $id $action ${jsonEncode(payload ?? const {})}');
+      return await pending.future.timeout(
+        const Duration(seconds: 25),
+        onTimeout: () => const {},
+      );
+    } finally {
+      _mediaRequests.remove(serial);
+    }
+  }
+
+  Future<Map<String, dynamic>> songState(Song song) => _media(song.id, 'state');
+
+  Future<bool> changeSong(
+    Song song,
+    String action, [
+    Map<String, dynamic>? payload,
+  ]) async {
+    final original = requestId;
+    final reply = await _media(song.id, action, payload);
+    if (reply['success'] != true) return false;
+    if (!_disposed &&
+        original == requestId &&
+        (route.startsWith('home') ||
+            isLibraryRoute() ||
+            action == 'edit' ||
+            action == 'resetMetadata' ||
+            action.endsWith('Artist'))) {
+      refresh();
+    }
+    return true;
+  }
+
+  Future<bool> saveCollection(String id, bool desired) async {
+    final original = requestId;
+    final reply = await _media(id, desired ? 'save' : 'unsave');
+    if (reply['success'] != true) return false;
+    if (!_disposed && requestId == original && page?.details['id'] == id) {
+      page = page!.copyWith(details: {...page!.details, 'saved': desired});
+      notifyListeners();
+    }
+    return true;
+  }
+
+  List<CardItem> searchRecommendations = const [];
   int _suggestionId = 0;
   Completer<List<String>>? _suggestions;
 
   Future<List<String>> suggestSearch(String query) {
+    searchRecommendations = const [];
     final previous = _suggestions;
     if (previous != null && !previous.isCompleted) previous.complete(const []);
     final q = query.trim();
@@ -766,6 +832,8 @@ class MetrolistController extends ChangeNotifier {
     libraryTab = tab;
     _savePrefs();
     switch (tab) {
+      case 'all':
+        open('library_all', 'All');
       case 'playlists':
         open('playlists', label('playlists', 'Playlists'));
       case 'artists':
@@ -948,6 +1016,10 @@ class MetrolistController extends ChangeNotifier {
   void handleEvent(Map<String, dynamic> event) => _handleEvent(event);
 
   void _handleEvent(Map<String, dynamic> e) {
+    if (e.containsKey('mediaId')) {
+      _mediaRequests.remove(e['mediaId'])?.complete(e);
+      return;
+    }
     if (e.containsKey('candidateId')) {
       final pending = _candidates;
       if (e['candidateId'] == _candidateId &&
@@ -970,6 +1042,13 @@ class MetrolistController extends ChangeNotifier {
       if (pending != null &&
           !pending.isCompleted &&
           e['suggestionId'] == _suggestionId) {
+        final cards = e['recommendations'];
+        searchRecommendations = cards is List
+            ? cards
+                  .whereType<Map<String, dynamic>>()
+                  .map(CardItem.fromJson)
+                  .toList()
+            : const [];
         final items = e['suggestions'];
         pending.complete(
           items is List ? items.whereType<String>().toList() : const [],
@@ -1319,6 +1398,10 @@ class MetrolistController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final pending in _mediaRequests.values) {
+      pending.complete(const {});
+    }
+    _mediaRequests.clear();
     if (supportsTray) _tray.setMethodCallHandler(null);
     final pending = _suggestions;
     if (pending != null && !pending.isCompleted) pending.complete(const []);

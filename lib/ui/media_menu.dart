@@ -341,6 +341,8 @@ Future<void> _showMediaMenuEntries(
   List<_MenuEntry> headerActions = const [],
   required List<_MenuEntry> primary,
   required List<List<_MenuEntry>> groups,
+  Future<Map<String, dynamic>>? state,
+  List<List<_MenuEntry>> Function(Map<String, dynamic>? state)? stateGroups,
 }) async {
   final nav = Navigator.of(context);
   final overlay = nav.overlay!.context.findRenderObject()! as RenderBox;
@@ -360,20 +362,29 @@ Future<void> _showMediaMenuEntries(
     effectivePrimary = primary.take(3).toList(growable: false);
     promotedGroup = <_MenuEntry>[...headerActions, ...primary.skip(3)];
   }
-  final effectiveGroups = <List<_MenuEntry>>[
-    if (promotedGroup.isNotEmpty) promotedGroup,
-    for (final g in groups)
-      if (g.isNotEmpty) g,
-  ];
-
-  final content = _MediaMenuSurface(
+  Widget surface(List<List<_MenuEntry>> groups) => _MediaMenuSurface(
     colorScheme: cs,
     title: title,
     subtitle: subtitle,
     art: art,
     primary: effectivePrimary,
-    groups: effectiveGroups,
+    groups: [
+      if (promotedGroup.isNotEmpty) promotedGroup,
+      for (final g in groups)
+        if (g.isNotEmpty) g,
+    ],
   );
+
+  // The menu paints at once; state-dependent rows fill in when [state] lands.
+  final initialSurface = surface(groups);
+  final content = stateGroups == null
+      ? initialSurface
+      : FutureBuilder<Map<String, dynamic>>(
+          future: state,
+          builder: (_, snapshot) => snapshot.data?.isNotEmpty == true
+              ? surface(stateGroups(snapshot.data))
+              : initialSurface,
+        );
   final run = await nav.push(_MediaPopup(anchor, content, reduced));
   if (context.mounted) run?.call();
 }
@@ -728,6 +739,134 @@ Future<void> showSongContextMenu(
   void action(String name) => ctrl.send('songAction $request ${song.id} $name');
   final songUrl = 'https://music.youtube.com/watch?v=${song.id}';
 
+  final download = <_MenuEntry>[
+    if (state == 'DOWNLOADED')
+      _MenuEntry(
+        icon: Icons.offline_pin_outlined,
+        title: 'Remove download',
+        onRun: () => ctrl.deleteDownload(song.id),
+      )
+    else if (state == 'DOWNLOADING' || state == 'QUEUED')
+      _MenuEntry(
+        icon: Icons.downloading_rounded,
+        title: state == 'QUEUED' && dlProgress == 0
+            ? 'Queued for download'
+            : 'Downloading $dlProgress%',
+        enabled: false,
+      )
+    else if (state == 'FAILED')
+      _MenuEntry(
+        icon: Icons.refresh_rounded,
+        title: 'Retry download',
+        description: 'Download failed, try again',
+        onRun: () => ctrl.retryDownload(song.id),
+      )
+    else if (!song.cannotDownload && song.key >= 0 && state.isEmpty)
+      _MenuEntry(
+        icon: Icons.download_outlined,
+        title: 'Download',
+        description: 'Make available for offline playback',
+        onRun: () => ctrl.downloadSong(song),
+      ),
+  ];
+
+  // Queried once per opening, never while building lists.
+  final songState = song.id.isEmpty ? null : ctrl.songState(song);
+  List<List<_MenuEntry>> groups(Map<String, dynamic>? data) => [
+    if (available)
+      [
+        _MenuEntry(
+          icon: Icons.playlist_play_rounded,
+          title: 'Play next',
+          description: 'Add to the top of your queue',
+          onRun: () => action('next'),
+        ),
+        _MenuEntry(
+          icon: Icons.queue_music_rounded,
+          title: 'Add to queue',
+          description: 'Add to the bottom of your queue',
+          onRun: () => action('queue'),
+        ),
+      ],
+    if (editable != null)
+      [
+        if (songPos > 0)
+          _MenuEntry(
+            icon: Icons.arrow_upward_rounded,
+            title: 'Move up',
+            onRun: () => ctrl.movePlaylistSong(songPos, songPos - 1),
+          ),
+        if (songPos >= 0 && songPos < ctrl.songs.length - 1)
+          _MenuEntry(
+            icon: Icons.arrow_downward_rounded,
+            title: 'Move down',
+            onRun: () => ctrl.movePlaylistSong(songPos, songPos + 2),
+          ),
+        _MenuEntry(
+          icon: Icons.delete_outline_rounded,
+          title: 'Remove from playlist',
+          onRun: () => ctrl.send(
+            'playlistBatch $request remove ${editable.id} ${song.key}',
+          ),
+        ),
+      ],
+    if (song.id.isEmpty)
+      download
+    else
+      _songStateActions(context, ctrl, song, data, download: download),
+    [
+      if (song.artistId.isNotEmpty)
+        _MenuEntry(
+          icon: Icons.person_outline_rounded,
+          title: 'View artist',
+          description: song.artist.isNotEmpty ? song.artist : null,
+          onRun: () => ctrl.open('artist ${song.artistId}', song.artist),
+        ),
+      if (song.albumId.isNotEmpty)
+        _MenuEntry(
+          icon: Icons.album_outlined,
+          title: 'View album',
+          description: song.album.isNotEmpty ? song.album : null,
+          onRun: () => ctrl.open('album ${song.albumId}', song.album),
+        ),
+    ],
+    [
+      _MenuEntry(
+        icon: Icons.info_outline_rounded,
+        title: 'Details',
+        onRun: () => showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(song.title),
+            content: SelectableText(
+              [
+                if (song.artist.isNotEmpty) 'Artist: ${song.artist}',
+                if (song.album.isNotEmpty) 'Album: ${song.album}',
+                if (song.seconds > 0)
+                  'Duration: ${formatClock(song.seconds * 1000)}',
+                if (song.id.isNotEmpty) 'ID: ${song.id}',
+              ].join('\n'),
+            ),
+            actions: [
+              if (song.id.isNotEmpty)
+                TextButton(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: songUrl));
+                    Navigator.pop(ctx);
+                  },
+                  child: const Text('Copy link'),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  ];
+
   await _showMediaMenuEntries(
     context,
     globalPos,
@@ -772,126 +911,9 @@ Future<void> showSongContextMenu(
           onRun: () => Clipboard.setData(ClipboardData(text: songUrl)),
         ),
     ],
-    groups: [
-      if (available)
-        [
-          _MenuEntry(
-            icon: Icons.playlist_play_rounded,
-            title: 'Play next',
-            description: 'Add to the top of your queue',
-            onRun: () => action('next'),
-          ),
-          _MenuEntry(
-            icon: Icons.queue_music_rounded,
-            title: 'Add to queue',
-            description: 'Add to the bottom of your queue',
-            onRun: () => action('queue'),
-          ),
-        ],
-      if (editable != null)
-        [
-          if (songPos > 0)
-            _MenuEntry(
-              icon: Icons.arrow_upward_rounded,
-              title: 'Move up',
-              onRun: () => ctrl.movePlaylistSong(songPos, songPos - 1),
-            ),
-          if (songPos >= 0 && songPos < ctrl.songs.length - 1)
-            _MenuEntry(
-              icon: Icons.arrow_downward_rounded,
-              title: 'Move down',
-              onRun: () => ctrl.movePlaylistSong(songPos, songPos + 2),
-            ),
-          _MenuEntry(
-            icon: Icons.delete_outline_rounded,
-            title: 'Remove from playlist',
-            onRun: () => ctrl.send(
-              'playlistBatch $request remove ${editable.id} ${song.key}',
-            ),
-          ),
-        ],
-      [
-        if (state == 'DOWNLOADED')
-          _MenuEntry(
-            icon: Icons.offline_pin_outlined,
-            title: 'Remove download',
-            onRun: () => ctrl.deleteDownload(song.id),
-          )
-        else if (state == 'DOWNLOADING' || state == 'QUEUED')
-          _MenuEntry(
-            icon: Icons.downloading_rounded,
-            title: state == 'QUEUED' && dlProgress == 0
-                ? 'Queued for download'
-                : 'Downloading $dlProgress%',
-            enabled: false,
-          )
-        else if (state == 'FAILED')
-          _MenuEntry(
-            icon: Icons.refresh_rounded,
-            title: 'Retry download',
-            description: 'Download failed, try again',
-            onRun: () => ctrl.retryDownload(song.id),
-          )
-        else if (!song.cannotDownload && song.key >= 0 && state.isEmpty)
-          _MenuEntry(
-            icon: Icons.download_outlined,
-            title: 'Download',
-            description: 'Make available for offline playback',
-            onRun: () => ctrl.downloadSong(song),
-          ),
-      ],
-      [
-        if (song.artistId.isNotEmpty)
-          _MenuEntry(
-            icon: Icons.person_outline_rounded,
-            title: 'View artist',
-            description: song.artist.isNotEmpty ? song.artist : null,
-            onRun: () => ctrl.open('artist ${song.artistId}', song.artist),
-          ),
-        if (song.albumId.isNotEmpty)
-          _MenuEntry(
-            icon: Icons.album_outlined,
-            title: 'View album',
-            description: song.album.isNotEmpty ? song.album : null,
-            onRun: () => ctrl.open('album ${song.albumId}', song.album),
-          ),
-      ],
-      [
-        _MenuEntry(
-          icon: Icons.info_outline_rounded,
-          title: 'Details',
-          onRun: () => showDialog<void>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              title: Text(song.title),
-              content: SelectableText(
-                [
-                  if (song.artist.isNotEmpty) 'Artist: ${song.artist}',
-                  if (song.album.isNotEmpty) 'Album: ${song.album}',
-                  if (song.seconds > 0)
-                    'Duration: ${formatClock(song.seconds * 1000)}',
-                  if (song.id.isNotEmpty) 'ID: ${song.id}',
-                ].join('\n'),
-              ),
-              actions: [
-                if (song.id.isNotEmpty)
-                  TextButton(
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: songUrl));
-                      Navigator.pop(ctx);
-                    },
-                    child: const Text('Copy link'),
-                  ),
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Close'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    ],
+    groups: groups(null),
+    state: songState,
+    stateGroups: songState == null ? null : groups,
   );
 }
 

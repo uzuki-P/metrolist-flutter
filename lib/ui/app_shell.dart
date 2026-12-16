@@ -146,7 +146,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     final focus = FocusManager.instance.primaryFocus;
     if (_suggestions.isOpen &&
         _searchFocus.hasFocus &&
-        _suggestions.items.isNotEmpty) {
+        _suggestions.hasContent) {
       _suggestions.close();
     } else if (_compactSearchOpen) {
       _closeCompactSearch();

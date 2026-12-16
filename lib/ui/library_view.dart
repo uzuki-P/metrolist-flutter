@@ -3,10 +3,13 @@ import 'package:metrolist_flutter/ui/collection_menu.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
+import 'package:metrolist_flutter/services/library_prefs.dart';
 import 'package:metrolist_flutter/ui/home_view.dart';
+import 'package:metrolist_flutter/ui/playlist_controls.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
 
 const _libraryTabs = [
+  ('all', 'All'),
   ('playlists', 'Playlists'),
   ('artists', 'Artists'),
   ('albums', 'Albums'),
@@ -59,14 +62,46 @@ class LibraryView extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: LibraryPrefs.instance,
+    builder: (context, _) => _build(context),
+  );
+
+  Widget _build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
+    final tab = libraryTabOfRoute(ctrl.route) ?? ctrl.libraryTab;
+    final (sort, descending) = LibraryPrefs.instance.tabSort(tab);
+    final sorts = switch (tab) {
+      'all' || 'albums' => const [
+        LibrarySort.added,
+        LibrarySort.name,
+        LibrarySort.artist,
+      ],
+      'playlists' || 'artists' => const [
+        LibrarySort.added,
+        LibrarySort.name,
+        LibrarySort.songCount,
+      ],
+      _ => const [
+        LibrarySort.added,
+        LibrarySort.name,
+        LibrarySort.artist,
+        LibrarySort.album,
+        LibrarySort.duration,
+      ],
+    };
+    final grid = ctrl.prefs.playlistGrid;
     final isPlaylists = ctrl.route == 'playlists';
     final isDownloads = ctrl.route == 'downloads';
     final isTracksList =
         ctrl.route == 'library' || ctrl.route == 'liked' || isDownloads;
-    final firstPlayable = ctrl.firstPlayableVisibleSong;
+    final tracks = isTracksList
+        ? _sortedTracks(sort, descending)
+        : const <Song>[];
+    final firstPlayable = isDownloads
+        ? tracks.where((s) => s.state == 'DOWNLOADED').firstOrNull
+        : tracks.firstOrNull;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -93,21 +128,22 @@ class LibraryView extends StatelessWidget {
         Row(
           children: [
             _SplitSortControl(
-              label: isPlaylists ? 'Name' : 'Title',
-              descending: ctrl.librarySortDesc,
-              onToggleDirection: ctrl.toggleLibrarySort,
+              sort: sort,
+              sorts: sorts,
+              descending: descending,
+              onSort: (value) =>
+                  LibraryPrefs.instance.setTabSort(tab, value, descending),
+              onToggleDirection: () =>
+                  LibraryPrefs.instance.setTabSort(tab, sort, !descending),
             ),
             const Spacer(),
-            if (isPlaylists)
-              IconButton(
-                tooltip: ctrl.prefs.playlistGrid ? 'List view' : 'Grid view',
-                icon: Icon(
-                  ctrl.prefs.playlistGrid
-                      ? Icons.view_list_rounded
-                      : Icons.grid_view_rounded,
-                ),
-                onPressed: ctrl.togglePlaylistGrid,
+            IconButton(
+              tooltip: grid ? 'List view' : 'Grid view',
+              icon: Icon(
+                grid ? Icons.view_list_rounded : Icons.grid_view_rounded,
               ),
+              onPressed: ctrl.togglePlaylistGrid,
+            ),
             if (isPlaylists)
               FilledButton.tonalIcon(
                 onPressed: () => _showPlaylistDialog(
@@ -173,11 +209,15 @@ class LibraryView extends StatelessWidget {
             },
             child: KeyedSubtree(
               key: ValueKey(ctrl.route),
-              child: isPlaylists
-                  ? _buildPlaylistsList(context, cs)
-                  : (ctrl.isShelfRoute()
-                        ? HomeBrowseView(ctrl: ctrl, compact: compact)
-                        : DetailTracksView(ctrl: ctrl, compact: compact)),
+              child: isTracksList
+                  ? (grid
+                        ? _buildCollection(context, cs, tab, tracks)
+                        : DetailTracksView(ctrl: ctrl, compact: compact))
+                  : (ctrl.route == 'library_all' ||
+                            isPlaylists ||
+                            ctrl.page != null
+                        ? _buildCollection(context, cs, tab, tracks)
+                        : HomeBrowseView(ctrl: ctrl, compact: compact)),
             ),
           ),
         ),
@@ -185,90 +225,239 @@ class LibraryView extends StatelessWidget {
     );
   }
 
-  Widget _buildPlaylistsList(BuildContext context, ColorScheme cs) {
-    final q = ctrl.query.trim().toLowerCase();
-    final items =
-        List<PlaylistInfo>.from(ctrl.playlists)
-            .where((p) => q.isEmpty || p.title.toLowerCase().contains(q))
-            .toList()
-          ..sort((a, b) {
-            final cmp = a.title.toLowerCase().compareTo(b.title.toLowerCase());
-            return ctrl.librarySortDesc ? -cmp : cmp;
-          });
+  List<Song> _sortedTracks(LibrarySort sort, bool descending) {
+    final songs = ctrl.visibleSongs;
+    final order = switch (sort) {
+      LibrarySort.name => PlaylistSort.title,
+      LibrarySort.artist => PlaylistSort.artist,
+      LibrarySort.album => PlaylistSort.album,
+      LibrarySort.duration => PlaylistSort.duration,
+      _ => PlaylistSort.original,
+    };
+    if (order != PlaylistSort.original) {
+      return sortPlaylistSongs(songs, order, descending);
+    }
+    return descending ? songs.reversed.toList() : songs;
+  }
 
+  Widget _buildCollection(
+    BuildContext context,
+    ColorScheme cs,
+    String tab,
+    List<Song> tracks,
+  ) {
+    final (sort, descending) = LibraryPrefs.instance.tabSort(tab);
+    final q = ctrl.query.trim().toLowerCase();
+    bool matches(String text) => q.isEmpty || text.toLowerCase().contains(q);
     final grid = ctrl.prefs.playlistGrid;
-    final entries = <(String, String, Widget, VoidCallback, PlaylistInfo?)>[];
+    final entries = <_Entry>[];
+
     void special(
-      String label,
+      String title,
       String subtitle,
-      String tab,
+      String kind,
       IconData icon,
       Color bg,
       Color fg,
+      VoidCallback open,
     ) {
-      entries.add((
-        label,
-        subtitle,
-        ColoredBox(
-          color: bg,
-          child: Center(
-            child: Icon(icon, color: fg, size: grid ? 52 : 26),
+      if (!matches(title)) return;
+      entries.add(
+        _Entry(
+          title,
+          subtitle,
+          ColoredBox(
+            color: bg,
+            child: Center(
+              child: Icon(icon, color: fg, size: grid ? 52 : 26),
+            ),
           ),
-        ),
-        () => ctrl.openLibraryTab(tab),
-        null,
-      ));
-    }
-
-    if (q.isEmpty && ctrl.showLiked) {
-      special(
-        'Liked songs',
-        'Favorites',
-        'liked',
-        Icons.favorite_rounded,
-        cs.primaryContainer,
-        cs.onPrimaryContainer,
-      );
-    }
-    if (q.isEmpty && ctrl.showDownloads) {
-      special(
-        'Downloads',
-        'Offline songs',
-        'downloads',
-        Icons.download_rounded,
-        cs.tertiaryContainer,
-        cs.onTertiaryContainer,
-      );
-    }
-    for (final pl in items) {
-      entries.add((
-        pl.title,
-        '${pl.count} ${pl.count == 1 ? 'song' : 'songs'}',
-        MetrolistArtwork(url: pl.art, size: grid ? 196 : 52, radius: 12),
-        () => ctrl.open('playlist ${pl.index}', pl.title),
-        pl,
-      ));
-    }
-    Widget tile(BuildContext context, int i) {
-      final (title, subtitle, art, open, pl) = entries[i];
-      void menu(Offset pos) {
-        if (pl != null) {
-          showPlaylistMenu(context, pos, ctrl, pl);
-        } else {
-          final kind = title == 'Downloads' ? 'downloads' : 'liked';
-          showCollectionMenu(
+          open,
+          (context, pos) => showCollectionMenu(
             context,
             pos,
             ctrl,
             CardItem(kind: kind, id: kind, title: title, artist: subtitle),
             open: open,
+          ),
+        ),
+      );
+    }
+
+    if (tab == 'all' || tab == 'playlists') {
+      if (ctrl.showLiked) {
+        special(
+          'Liked songs',
+          'Favorites',
+          'liked',
+          Icons.favorite_rounded,
+          cs.primaryContainer,
+          cs.onPrimaryContainer,
+          () => ctrl.openLibraryTab('liked'),
+        );
+      }
+      if (ctrl.showDownloads) {
+        special(
+          'Downloads',
+          'Offline songs',
+          'downloads',
+          Icons.download_rounded,
+          cs.tertiaryContainer,
+          cs.onTertiaryContainer,
+          () => ctrl.openLibraryTab('downloads'),
+        );
+      }
+      void automatic(
+        String route,
+        String title,
+        String subtitle,
+        IconData icon,
+      ) => special(
+        title,
+        subtitle,
+        route,
+        icon,
+        cs.secondaryContainer,
+        cs.onSecondaryContainer,
+        () => ctrl.open(route, title),
+      );
+      if (ctrl.showTop) {
+        automatic(
+          'top100',
+          ctrl.label('my_top_100', 'My Top 100'),
+          'Most played songs',
+          Icons.trending_up_rounded,
+        );
+      }
+      if (ctrl.showCached) {
+        automatic(
+          'cached',
+          ctrl.label('cached_playlist', 'Cached'),
+          'Cached songs',
+          Icons.cached_rounded,
+        );
+      }
+      if (ctrl.showUploaded) {
+        automatic(
+          'uploaded',
+          ctrl.label('uploaded_playlist_name', 'Uploaded'),
+          'Uploaded songs',
+          Icons.cloud_upload_outlined,
+        );
+      }
+    }
+    // Automatic playlists stay on top. The rest follows the chosen order.
+    final pinned = entries.length;
+
+    if (tab == 'all' || tab == 'playlists') {
+      for (final pl in ctrl.playlists) {
+        if (!matches(pl.title)) continue;
+        entries.add(
+          _Entry(
+            pl.title,
+            '${pl.count} ${pl.count == 1 ? 'song' : 'songs'}',
+            MetrolistArtwork(url: pl.art, size: grid ? 196 : 52, radius: 12),
+            () => ctrl.open('playlist ${pl.index}', pl.title),
+            (context, pos) => showPlaylistMenu(context, pos, ctrl, pl),
+            count: pl.count,
+          ),
+        );
+      }
+    }
+    if (const {'all', 'artists', 'albums'}.contains(tab)) {
+      for (final shelf in ctrl.page?.shelves ?? const <Shelf>[]) {
+        for (final card in shelf.items) {
+          if (!matches('${card.title} ${card.artist}')) continue;
+          entries.add(
+            _Entry(
+              card.title,
+              card.artist,
+              MetrolistArtwork(
+                url: card.art,
+                size: grid ? 196 : 52,
+                radius: 12,
+                circle: card.kind == 'artist',
+              ),
+              () => ctrl.playCard(card),
+              (context, pos) {
+                final song = card.key >= 0 && card.key < ctrl.songs.length
+                    ? ctrl.songs[card.key]
+                    : null;
+                if (const {'local', 'song'}.contains(card.kind)) {
+                  if (song?.id == card.id) {
+                    showSongContextMenu(context, pos, ctrl, song!);
+                  }
+                } else {
+                  showCollectionMenu(context, pos, ctrl, card);
+                }
+              },
+              artist: card.artist,
+              count: int.tryParse(card.artist.split(' ').first) ?? 0,
+              circle: card.kind == 'artist',
+            ),
           );
         }
       }
+    }
+    for (final song in tracks) {
+      final playable = ctrl.route != 'downloads' || song.state == 'DOWNLOADED';
+      entries.add(
+        _Entry(
+          song.title,
+          playable ? song.artist : song.state,
+          MetrolistArtwork(url: song.art, size: grid ? 196 : 52, radius: 12),
+          playable
+              ? () => ctrl.playSong(song)
+              : () {
+                  if (song.state == 'FAILED') ctrl.retryDownload(song.id);
+                },
+          (context, pos) => showSongContextMenu(context, pos, ctrl, song),
+        ),
+      );
+    }
+
+    // Tracks arrive already sorted.
+    if (libraryTabOfRoute(ctrl.route)
+        case 'all' || 'playlists' || 'artists' || 'albums') {
+      var rest = entries.sublist(pinned);
+      if (sort != LibrarySort.added) {
+        int compare(_Entry a, _Entry b) {
+          final result = switch (sort) {
+            LibrarySort.artist => a.artist.toLowerCase().compareTo(
+              b.artist.toLowerCase(),
+            ),
+            LibrarySort.songCount => a.count.compareTo(b.count),
+            _ => 0,
+          };
+          return result != 0
+              ? result
+              : a.title.toLowerCase().compareTo(b.title.toLowerCase());
+        }
+
+        rest.sort(compare);
+      }
+      if (descending) rest = rest.reversed.toList();
+      entries.replaceRange(pinned, entries.length, rest);
+    }
+    if (entries.isEmpty) {
+      return Center(
+        child: Text(
+          ctrl.status.isNotEmpty ? ctrl.status : 'Nothing here yet',
+          style: TextStyle(color: cs.onSurfaceVariant),
+        ),
+      );
+    }
+
+    Widget tile(BuildContext context, int i) {
+      final entry = entries[i];
+      final _Entry(:title, :subtitle, :art, :open) = entry;
+      void menu(Offset pos) => entry.menu(context, pos);
 
       final overflow = MenuOverflow(open: menu);
       final cover = ClipRRect(
-        borderRadius: BorderRadius.circular(grid ? 20 : 12),
+        borderRadius: BorderRadius.circular(
+          entry.circle ? 999 : (grid ? 20 : 12),
+        ),
         child: art,
       );
       final child = grid
@@ -355,6 +544,26 @@ class LibraryView extends StatelessWidget {
   }
 }
 
+class _Entry {
+  const _Entry(
+    this.title,
+    this.subtitle,
+    this.art,
+    this.open,
+    this.menu, {
+    this.artist = '',
+    this.count = 0,
+    this.circle = false,
+  });
+
+  final String title, subtitle, artist;
+  final Widget art;
+  final VoidCallback open;
+  final void Function(BuildContext, Offset) menu;
+  final int count;
+  final bool circle;
+}
+
 class _LibraryFilterChip extends StatefulWidget {
   const _LibraryFilterChip({
     required this.label,
@@ -430,12 +639,16 @@ class _LibraryFilterChipState extends State<_LibraryFilterChip> {
 
 class _SplitSortControl extends StatefulWidget {
   const _SplitSortControl({
-    required this.label,
+    required this.sort,
+    required this.sorts,
     required this.descending,
+    required this.onSort,
     required this.onToggleDirection,
   });
 
-  final String label;
+  final LibrarySort sort;
+  final List<LibrarySort> sorts;
+  final ValueChanged<LibrarySort> onSort;
   final bool descending;
   final VoidCallback onToggleDirection;
 
@@ -458,23 +671,32 @@ class _SplitSortControlState extends State<_SplitSortControl> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          height: 34,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: cs.secondaryContainer,
-            borderRadius: const BorderRadius.horizontal(
-              left: Radius.circular(17),
-              right: Radius.circular(6),
+        PopupMenuButton<LibrarySort>(
+          tooltip: 'Sort by',
+          initialValue: widget.sort,
+          onSelected: widget.onSort,
+          itemBuilder: (_) => [
+            for (final value in widget.sorts)
+              PopupMenuItem(value: value, child: Text(value.label)),
+          ],
+          child: Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: cs.secondaryContainer,
+              borderRadius: const BorderRadius.horizontal(
+                left: Radius.circular(17),
+                right: Radius.circular(6),
+              ),
             ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: cs.onSecondaryContainer,
+            alignment: Alignment.center,
+            child: Text(
+              widget.sort.label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: cs.onSecondaryContainer,
+              ),
             ),
           ),
         ),

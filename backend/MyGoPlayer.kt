@@ -11,6 +11,7 @@ import com.metrolist.desktop.state.playback.PlayerState
 import com.metrolist.desktop.utils.SystemMediaManager
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.db.MusicDatabase
+import com.metrolist.shared.db.refreshUploadedSongs
 import com.metrolist.shared.db.entities.PlaylistEntity
 import com.metrolist.shared.playlist.moveSongInStoredPlaylist
 import com.metrolist.shared.playlist.addSongToStoredPlaylist
@@ -47,11 +48,14 @@ import org.jetbrains.compose.resources.getString
 import org.koin.core.context.GlobalContext
 
 private fun SongItem.summary(key: Long = -1) =
+    com.metrolist.shared.state.SongMetadataState.apply(this).renderSummary(key)
+
+private fun SongItem.renderSummary(key: Long) =
     buildJsonObject {
         put("id", id)
         put("key", key)
         put("liked", SongLikeState.isLiked(id))
-        put("cannotDownload", !DownloadManager.isDownloadableSong(this@summary))
+        put("cannotDownload", !DownloadManager.isDownloadableSong(this@renderSummary))
         put("art", thumbnail.orEmpty())
         put("album", album?.name.orEmpty())
         put("albumId", album?.id.orEmpty())
@@ -210,7 +214,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         put("title", p.name)
                         put("count", count)
                         put("editable", p.isEditable)
-                        put("art", p.thumbnailUrl ?: dao.playlistPreviewThumbnails(p.id).firstOrNull().orEmpty())
+                        put("art", p.customThumbnailUrl ?: p.thumbnailUrl ?: dao.playlistPreviewThumbnails(p.id).firstOrNull().orEmpty())
                     })
                 }
             }
@@ -417,23 +421,54 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     }
                     "preference" -> settingsWindow.update(arg)
                     "preferencesReady" -> settingsReady = true
+                    "media" -> {
+                        val parts = arg.split(' ', limit = 4)
+                        if (parts.size < 3) continue
+                        val serial = parts[0].toIntOrNull() ?: continue
+                        val id = parts[1]
+                        val action = parts[2]
+                        val originalPage = page
+                        val originalMode = mode
+                        val song = songs.firstOrNull { it.id == id } ?: downloads.firstOrNull { it.id == id }
+                            ?: PlayerState.currentTrack?.takeIf { it.id == id } ?: known[id]
+                        launch {
+                            val reply = try {
+                                when (action) {
+                                    "save", "unsave" -> {
+                                        require(originalPage?.get("details")?.jsonObject?.get("id")?.jsonPrimitive?.content == id)
+                                        val ok = withContext(Dispatchers.IO) {
+                                            saveCollection(database, originalMode, requireNotNull(originalPage), action == "save")
+                                        }
+                                        buildJsonObject { put("success", ok) }
+                                    }
+                                    "state" -> flutterSongState(requireNotNull(song))
+                                    else -> {
+                                        val ok = flutterSongAction(requireNotNull(song), action, parts.getOrNull(3).orEmpty())
+                                        buildJsonObject { put("success", ok) }
+                                    }
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) { buildJsonObject { put("success", false) } }
+                            output.send(JsonObject(reply + ("mediaId" to JsonPrimitive(serial))).toString())
+                        }
+                    }
+                    "suggestionPlay" -> known[arg]?.let {
+                        PlayerState.showPlayerError = false
+                        PlayerState.playTrack(it, listOf(it), startIndex = 0, startPlayingOverride = true)
+                    }
                     "suggest" -> {
                         val id = arg.substringBefore(' ').toIntOrNull() ?: continue
                         val query = arg.substringAfter(' ', "").trim()
                         suggestions?.cancel()
                         suggestions = launch {
-                            val matches = try {
-                                withContext(Dispatchers.IO) {
-                                    GlobalYouTubeRepository.instance.getSearchSuggestions(query)?.queries.orEmpty()
-                                }
+                            val data = try {
+                                flutterSuggestions(query) { known[it.id] = it }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
-                            } catch (_: Exception) { emptyList() }
+                            } catch (_: Exception) { buildJsonObject {} }
                             ensureActive()
-                            output.send(buildJsonObject {
-                                put("suggestionId", id)
-                                put("suggestions", buildJsonArray { matches.distinct().take(10).forEach { add(it) } })
-                            }.toString())
+                            output.send(JsonObject(data + ("suggestionId" to JsonPrimitive(id))).toString())
                         }
                     }
                     "searchMore" -> {
@@ -463,6 +498,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                             try {
                                 val tracks = when (kind) {
                                     "shelf" -> id.split(',').map { songs[it.toInt()] }
+                                    "mix" -> withContext(Dispatchers.IO) { GlobalYouTubeRepository.instance.startArtistRadio(id) }
                                     "album", "remote", "artist" -> browse.load(kind, id).first
                                     "liked" -> SongLikeState.likedSongsForDisplay
                                     "downloads" -> downloads
@@ -613,60 +649,33 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                         }
                                         mapped
                                     }
-                                    "library_albums" -> {
-                                        val groups = library.filter { !it.album?.name.isNullOrBlank() }
-                                            .groupBy { it.album?.id?.takeIf { id -> id.isNotBlank() } ?: it.album!!.name }
-                                        page = buildJsonObject {
-                                            put("shelves", buildJsonArray {
-                                                add(buildJsonObject {
-                                                    put("style", "CAROUSEL")
-                                                    put("title", "")
-                                                    put("items", buildJsonArray {
-                                                        groups.values.forEach { list ->
-                                                            val first = list.first()
-                                                            val alb = first.album!!
-                                                            add(buildJsonObject {
-                                                                put("kind", if (!alb.id.isNullOrBlank()) "album" else "local")
-                                                                put("id", alb.id?.takeIf { it.isNotBlank() } ?: first.id)
-                                                                put("title", alb.name)
-                                                                put("artist", "${first.artists.joinToString { it.name }} · ${list.size} songs")
-                                                                put("art", first.thumbnail.orEmpty())
-                                                                put("key", library.indexOf(first).toLong())
-                                                            })
-                                                        }
-                                                    })
-                                                })
-                                            })
+                                    "top100" -> withContext(Dispatchers.IO) {
+                                        HistoryRepository.getMostPlayed(100).map { stat ->
+                                            known[stat.songId] ?: SongItem(
+                                                id = stat.songId,
+                                                title = stat.title,
+                                                artists = stat.artists.split(", ").map { ArtistTiny(id = null, name = it) },
+                                                thumbnail = stat.thumbnailUrl,
+                                                album = null,
+                                            )
                                         }
-                                        library
                                     }
-                                    "library_artists" -> {
-                                        val groups = library.flatMap { s -> s.artists.map { a -> a to s } }
-                                            .filter { it.first.name.isNotBlank() }
-                                            .groupBy { it.first.id?.takeIf { id -> id.isNotBlank() } ?: it.first.name }
-                                        page = buildJsonObject {
-                                            put("shelves", buildJsonArray {
-                                                add(buildJsonObject {
-                                                    put("style", "CAROUSEL")
-                                                    put("title", "")
-                                                    put("items", buildJsonArray {
-                                                        groups.values.forEach { pairs ->
-                                                            val artist = pairs.first().first
-                                                            val firstSong = pairs.first().second
-                                                            add(buildJsonObject {
-                                                                put("kind", if (!artist.id.isNullOrBlank()) "artist" else "local")
-                                                                put("id", artist.id ?: firstSong.id)
-                                                                put("title", artist.name)
-                                                                put("artist", "${pairs.size} songs")
-                                                                put("art", firstSong.thumbnail.orEmpty())
-                                                                put("key", library.indexOf(firstSong).toLong())
-                                                            })
-                                                        }
-                                                    })
-                                                })
-                                            })
-                                        }
-                                        library
+                                    "cached" -> com.metrolist.desktop.storage.SongCacheManager.getCachedSongs()
+                                        .map { known[it.songId] ?: it.toSongItem() }
+                                    "uploaded" -> withContext(Dispatchers.IO) {
+                                        val stored = dao.uploadedSongsByNameAsc().first().map { it.toSongItem() }
+                                        if (!AuthState.isSignedIn) stored else try {
+                                            database.refreshUploadedSongs(GlobalYouTubeRepository.instance)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) { stored }
+                                    }
+                                    "library" -> withContext(Dispatchers.IO) {
+                                        dao.songsByRowIdAsc().first().map { it.toSongItem() }
+                                    }
+                                    "library_all", "library_albums", "library_artists" -> {
+                                        page = libraryCollections(database, mode)
+                                        emptyList()
                                     }
                                     "home", "search", "album", "artist", "remote", "browse" -> {
                                         val (tracks, data) = browse.load(mode, value)
@@ -681,13 +690,24 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                     else -> library
                                 }
                                 ensureActive()
+                                if (mode in setOf("top100", "cached", "uploaded")) {
+                                    page = buildJsonObject {
+                                        put("title", when (mode) {
+                                            "top100" -> "My Top 100"
+                                            "cached" -> "Cached"
+                                            else -> "Uploaded"
+                                        })
+                                        put("subtitle", "${loaded.size} songs")
+                                        put("art", loaded.firstOrNull()?.thumbnail.orEmpty())
+                                    }
+                                }
                                 if (mode == "playlist") {
                                     val p = playlists[value.toInt()]
                                     page = buildJsonObject {
                                         put("title", p.name)
                                         put("description", p.description.orEmpty())
                                         put("subtitle", "${loaded.size} ${getString(Res.string.songs)}")
-                                        put("art", p.thumbnailUrl ?: loaded.firstOrNull()?.thumbnail.orEmpty())
+                                        put("art", p.customThumbnailUrl ?: p.thumbnailUrl ?: loaded.firstOrNull()?.thumbnail.orEmpty())
                                     }
                                 }
                                 ensureActive()
@@ -839,10 +859,17 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                     addSongToStoredPlaylist(database, repository, playlist.id, inserted).isSuccess
                                 } else {
                                     val name = data["name"]?.jsonPrimitive?.content?.trim().orEmpty()
-                                    name.isNotEmpty() && com.metrolist.shared.playlist.updateStoredPlaylist(
-                                        database, repository, playlist.id, playlist.name, playlist.description,
-                                        name, data["description"]?.jsonPrimitive?.content.orEmpty()
-                                    ).isSuccess
+                                    val description = data["description"]?.jsonPrimitive?.content.orEmpty()
+                                    val cover = data["cover"]?.jsonPrimitive?.content
+                                    val unchanged = name == playlist.name && description == playlist.description.orEmpty()
+                                    val edited = unchanged || (name.isNotEmpty() && com.metrolist.shared.playlist.updateStoredPlaylist(
+                                        database, repository, playlist.id, playlist.name, playlist.description, name, description
+                                    ).isSuccess)
+                                    edited && (cover == null || try {
+                                        changePlaylistCover(database, playlist.id, cover)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) { false })
                                 }
                             }
                             publishPlaylists()
@@ -934,7 +961,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         val parts = arg.split(' ', limit = 4)
                         if (parts.size < 3 || parts[0].toIntOrNull() != request) continue
                         val source = if (mode == "downloads") downloads else songs
-                        val song = source.firstOrNull { it.id == parts[1] } ?: continue
+                        val song = source.firstOrNull { it.id == parts[1] } ?: known[parts[1]] ?: continue
                         when (parts[2]) {
                             "like" -> {
                                 PlayerState.toggleLike(song)

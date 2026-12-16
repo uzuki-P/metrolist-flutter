@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
+import 'package:metrolist_flutter/ui/collection_menu.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
+import 'package:metrolist_flutter/ui/widgets.dart';
 
 /// Debounced suggestion state shared by the inline and floating search fields.
 class SearchSuggestions extends ChangeNotifier {
@@ -17,8 +20,23 @@ class SearchSuggestions extends ChangeNotifier {
   int _generation = 0;
   String _query = '';
   List<String> _remote = const [];
+  List<CardItem> recommendations = const [];
   bool isOpen = false;
+
+  /// Index over [items] followed by [recommendations].
   int selected = -1;
+
+  /// Set by the host to leave the search field before a recommendation acts.
+  VoidCallback? dismiss;
+
+  bool get hasContent => items.isNotEmpty || recommendations.isNotEmpty;
+
+  CardItem? get selectedCard {
+    final i = selected - items.length;
+    return isOpen && i >= 0 && i < recommendations.length
+        ? recommendations[i]
+        : null;
+  }
 
   /// Matching history first (5 when empty, else 3), then live results, 8 rows.
   List<({String text, bool history})> get items {
@@ -58,6 +76,7 @@ class SearchSuggestions extends ChangeNotifier {
     selected = -1;
     _query = text.trim();
     _remote = const [];
+    recommendations = const [];
     _timer?.cancel();
     final generation = ++_generation;
     if (_query.isNotEmpty) {
@@ -72,6 +91,7 @@ class SearchSuggestions extends ChangeNotifier {
         // A newer query, a dismissal or disposal makes this response stale.
         if (generation != _generation) return;
         _remote = result;
+        recommendations = ctrl.searchRecommendations.take(6).toList();
         selected = -1;
         notifyListeners();
       });
@@ -89,10 +109,49 @@ class SearchSuggestions extends ChangeNotifier {
   }
 
   void move(int delta) {
-    final next = (selected + delta).clamp(-1, items.length - 1);
+    final last = items.length + recommendations.length - 1;
+    final next = (selected + delta).clamp(-1, last);
     if (next == selected) return;
     selected = next;
     notifyListeners();
+  }
+
+  void _leave() {
+    close();
+    dismiss?.call();
+  }
+
+  /// Plays a song, or opens an album, artist or playlist.
+  void activate(CardItem card) {
+    _leave();
+    if (card.kind == 'song') {
+      // Suggested songs are not in the page list, so they are played by ID.
+      ctrl.send('suggestionPlay ${card.id}');
+    } else {
+      ctrl.playCard(card);
+    }
+  }
+
+  void openMenu(BuildContext context, Offset position, CardItem card) {
+    // The panel unmounts on dismissal, so anchor the menu to the navigator.
+    final host = Navigator.of(context).context;
+    _leave();
+    if (card.kind == 'song') {
+      showSongContextMenu(
+        host,
+        position,
+        ctrl,
+        Song(
+          id: card.id,
+          title: card.title,
+          artist: card.artist,
+          art: card.art,
+        ),
+        onPlay: () => ctrl.send('suggestionPlay ${card.id}'),
+      );
+    } else {
+      showCollectionMenu(host, position, ctrl, card);
+    }
   }
 
   void remove(String query) {
@@ -109,7 +168,7 @@ class SearchSuggestions extends ChangeNotifier {
   }
 }
 
-/// Arrow and Escape handling for a focused search [TextField].
+/// Arrow, Enter, menu key and Escape handling for a focused search [TextField].
 class SearchKeys extends StatelessWidget {
   const SearchKeys({
     super.key,
@@ -125,13 +184,28 @@ class SearchKeys extends StatelessWidget {
   final Widget child;
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is KeyUpEvent ||
-        !suggestions.isOpen ||
-        suggestions.items.isEmpty) {
+    if (event is KeyUpEvent || !suggestions.isOpen || !suggestions.hasContent) {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.arrowDown) {
+    final card = suggestions.selectedCard;
+    final enter =
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter;
+    final menu =
+        key == LogicalKeyboardKey.contextMenu ||
+        (key == LogicalKeyboardKey.f10 &&
+            HardwareKeyboard.instance.isShiftPressed);
+    if (card != null && enter) {
+      suggestions.activate(card);
+    } else if (card != null && menu) {
+      final box = node.context!.findRenderObject()! as RenderBox;
+      suggestions.openMenu(
+        node.context!,
+        box.localToGlobal(box.size.bottomLeft(Offset.zero)),
+        card,
+      );
+    } else if (key == LogicalKeyboardKey.arrowDown) {
       suggestions.move(1);
     } else if (key == LogicalKeyboardKey.arrowUp) {
       suggestions.move(-1);
@@ -188,13 +262,14 @@ class _SearchSuggestionsAnchorState extends State<SearchSuggestionsAnchor> {
   @override
   Widget build(BuildContext context) {
     final s = widget.suggestions;
+    s.dismiss = widget.focusNode.unfocus;
     return LayoutBuilder(
       builder: (context, constraints) => OverlayPortal(
         controller: _portal,
         overlayChildBuilder: (context) => ListenableBuilder(
           listenable: Listenable.merge([s, s.ctrl, widget.focusNode]),
           builder: (context, _) {
-            if (!widget.focusNode.hasFocus || !s.isOpen || s.items.isEmpty) {
+            if (!widget.focusNode.hasFocus || !s.isOpen || !s.hasContent) {
               return const SizedBox.shrink();
             }
             return Positioned(
@@ -259,8 +334,9 @@ class SearchSuggestionsList extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final items = suggestions.items;
+    final cards = suggestions.recommendations;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 300),
+      constraints: BoxConstraints(maxHeight: cards.isEmpty ? 300 : 480),
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(6),
         child: Column(
@@ -315,7 +391,103 @@ class SearchSuggestionsList extends StatelessWidget {
                   ),
                 ),
               ),
+            if (cards.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    suggestions.ctrl.label('recommended', 'Recommended'),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelLarge?.copyWith(color: cs.primary),
+                  ),
+                ),
+              ),
+            for (final (i, card) in cards.indexed)
+              _SuggestionRow(
+                key: ValueKey('recommendation ${card.kind} ${card.id}'),
+                selected: items.length + i == suggestions.selected,
+                color: cs.primaryContainer,
+                child: _RecommendationRow(
+                  suggestions: suggestions,
+                  card: card,
+                  selected: items.length + i == suggestions.selected,
+                ),
+              ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RecommendationRow extends StatelessWidget {
+  const _RecommendationRow({
+    required this.suggestions,
+    required this.card,
+    required this.selected,
+  });
+
+  final SearchSuggestions suggestions;
+  final CardItem card;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final color = selected ? cs.onPrimaryContainer : cs.onSurface;
+    final kind = card.kind.isEmpty
+        ? ''
+        : '${card.kind[0].toUpperCase()}${card.kind.substring(1)}';
+    void menu(Offset position) => suggestions.openMenu(context, position, card);
+    return MediaMenuTarget(
+      open: menu,
+      child: InkWell(
+        canRequestFocus: false,
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => suggestions.activate(card),
+        child: SizedBox(
+          height: 52,
+          child: Row(
+            children: [
+              const SizedBox(width: 8),
+              MetrolistArtwork(
+                url: card.art,
+                size: 40,
+                radius: 6,
+                circle: card.kind == 'artist',
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      card.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14, color: color),
+                    ),
+                    Text(
+                      [
+                        kind,
+                        card.artist,
+                      ].where((e) => e.isNotEmpty).join(' • '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: selected ? color : cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              MenuOverflow(open: menu),
+            ],
+          ),
         ),
       ),
     );
@@ -384,7 +556,9 @@ class _FloatingSearch extends StatefulWidget {
 
 class _FloatingSearchState extends State<_FloatingSearch> {
   late final _text = TextEditingController(text: widget.ctrl.query);
-  late final _suggestions = SearchSuggestions(widget.ctrl)..open(_text.text);
+  late final _suggestions = SearchSuggestions(widget.ctrl)
+    ..dismiss = _finish
+    ..open(_text.text);
   bool _done = false;
 
   void _finish([String? value]) {

@@ -325,6 +325,8 @@ void main() {
       expect(find.text('Move down'), findsOneWidget);
       expect(find.text('Downloading 42%'), findsOneWidget);
       // Tapping the disabled progress row must not dismiss or send a command.
+      await tester.ensureVisible(find.text('Downloading 42%'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Downloading 42%'));
       await tester.pumpAndSettle();
       expect(find.text('Downloading 42%'), findsOneWidget);

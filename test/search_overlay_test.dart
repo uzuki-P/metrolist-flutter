@@ -5,11 +5,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:metrolist_flutter/main.dart';
+import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 
 class _Controller extends MetrolistController {
   final requests = <String, Completer<List<String>>>{};
   final submitted = <String>[];
+  final sent = <String>[];
+  final opened = <String>[];
+
+  @override
+  void send(String command) => sent.add(command);
+
+  @override
+  void playCard(CardItem c) => opened.add('${c.kind} ${c.id}');
 
   @override
   Future<List<String>> suggestSearch(String query) =>
@@ -49,7 +58,78 @@ Future<void> _type(WidgetTester tester, String text) async {
   await tester.pump(const Duration(milliseconds: 350));
 }
 
+const _recommendations = [
+  CardItem(id: 'song1', title: 'Loser', artist: 'Beck', kind: 'song'),
+  CardItem(id: 'album1', title: 'Odelay', artist: 'Beck', kind: 'album'),
+  CardItem(id: 'artist1', title: 'Beck', kind: 'artist'),
+];
+
+Future<void> _recommend(WidgetTester tester, _Controller ctrl) async {
+  await _ctrlF(tester);
+  await _type(tester, 'beck');
+  ctrl.searchRecommendations = _recommendations;
+  ctrl.requests['beck']!.complete(['beck hits']);
+  await tester.pumpAndSettle();
+}
+
+/// Moves past the single text suggestion to recommendation [index].
+Future<void> _select(WidgetTester tester, int index) async {
+  for (var i = 0; i < index + 2; i++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+  }
+  await tester.pump();
+}
+
 void main() {
+  testWidgets('Recommendations show, and Enter plays a song by ID', (
+    tester,
+  ) async {
+    final ctrl = await _pump(tester);
+    await _recommend(tester, ctrl);
+    expect(find.text('Odelay'), findsOneWidget);
+    expect(find.text('Album • Beck'), findsOneWidget);
+    await _select(tester, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(ctrl.sent, contains('suggestionPlay song1'));
+    expect(ctrl.submitted, isEmpty);
+    expect(find.text('Odelay'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Albums and artists open their routes', (tester) async {
+    final ctrl = await _pump(tester);
+    await _recommend(tester, ctrl);
+    await _select(tester, 1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await _recommend(tester, ctrl);
+    await tester.tap(
+      find.byKey(const ValueKey('recommendation artist artist1')),
+    );
+    await tester.pumpAndSettle();
+    expect(ctrl.opened, ['album album1', 'artist artist1']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Menu key opens actions and typing clears old results', (
+    tester,
+  ) async {
+    final ctrl = await _pump(tester);
+    await _recommend(tester, ctrl);
+    await _select(tester, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Play next'));
+    await tester.pumpAndSettle();
+    expect(ctrl.sent, contains('songAction ${ctrl.requestId} song1 next'));
+    await _recommend(tester, ctrl);
+    await tester.enterText(find.byType(TextField).first, 'other');
+    await tester.pump();
+    expect(find.text('Odelay'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Debounces, drops stale responses and leaves filters alone', (
     tester,
   ) async {

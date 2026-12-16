@@ -147,7 +147,9 @@ class Shelf {
       style: (j['style'] ?? '').toString(),
       action: (j['action'] ?? '').toString(),
       destination: (j['destination'] ?? '').toString(),
-      title: (j['title'] ?? '').toString(),
+      title: j['title'] == 'latest_release'
+          ? 'Latest release'
+          : (j['title'] ?? '').toString(),
       items: items,
     );
   }
@@ -292,6 +294,7 @@ class StatsData {
 
 class PageData {
   const PageData({
+    this.details = const {},
     this.description = '',
     this.hasMore = false,
     this.title = '',
@@ -305,6 +308,7 @@ class PageData {
   });
 
   final String description;
+  final Map<String,dynamic> details;
   final bool hasMore;
   final String title;
   final String subtitle;
@@ -316,6 +320,7 @@ class PageData {
   final StatsData? stats;
 
   PageData copyWith({
+    Map<String,dynamic>? details,
     String? description,
     bool? hasMore,
     String? title,
@@ -328,6 +333,7 @@ class PageData {
     StatsData? stats,
   }) {
     return PageData(
+      details: details ?? this.details,
       description: description ?? this.description,
       hasMore: hasMore ?? this.hasMore,
       title: title ?? this.title,
@@ -343,6 +349,7 @@ class PageData {
 
   factory PageData.fromJson(Map<String, dynamic> j) {
     return PageData(
+      details: j['details'] is Map<String,dynamic> ? j['details'] as Map<String,dynamic> : const {},
       description: (j['description'] ?? '').toString(),
       hasMore: j['hasMore'] == true,
       title: (j['title'] ?? '').toString(),

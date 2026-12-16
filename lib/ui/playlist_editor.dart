@@ -1,8 +1,17 @@
 import 'dart:async';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
+
+/// Returns the chosen image path, or null when cancelled. Replaced in tests.
+Future<String?> Function() pickCoverImage = () async => (await openFile(
+  acceptedTypeGroups: const [
+    XTypeGroup(label: 'Images', extensions: ['jpg', 'jpeg', 'png']),
+  ],
+  confirmButtonText: 'Use cover',
+))?.path;
 
 Future<void> editPlaylistDetails(
   BuildContext context,
@@ -12,6 +21,9 @@ Future<void> editPlaylistDetails(
   final page = ctrl.page!;
   var name = page.title;
   var description = page.description;
+  // Null keeps the cover, an empty path clears it.
+  String? cover;
+  String? coverError;
   final save = await showDialog<bool>(
     context: context,
     builder: (dialog) => StatefulBuilder(
@@ -36,6 +48,48 @@ Future<void> editPlaylistDetails(
                   decoration: const InputDecoration(labelText: 'Description'),
                   onChanged: (value) => description = value,
                 ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          final path = await pickCoverImage();
+                          if (path != null && context.mounted) {
+                            update(() {
+                              cover = path;
+                              coverError = null;
+                            });
+                          }
+                        } catch (_) {
+                          if (context.mounted) {
+                            update(
+                              () => coverError =
+                                  'Could not open the file picker.',
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.image_outlined),
+                      label: const Text('Choose cover'),
+                    ),
+                    TextButton(
+                      onPressed: () => update(() => cover = ''),
+                      child: const Text('Remove cover'),
+                    ),
+                  ],
+                ),
+                if (coverError != null || cover != null)
+                  Text(
+                    coverError ??
+                        (cover!.isEmpty
+                            ? 'Cover will be removed'
+                            : cover!.split(RegExp(r'[/\\]')).last),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
               ],
             ),
           ),
@@ -56,7 +110,7 @@ Future<void> editPlaylistDetails(
     ),
   );
   if (save == true && context.mounted && request == ctrl.requestId) {
-    ctrl.editPlaylist(name, description);
+    ctrl.editPlaylist(name, description, cover: cover);
   }
 }
 

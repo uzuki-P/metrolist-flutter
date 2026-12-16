@@ -406,6 +406,24 @@ class _SettingsViewState extends State<SettingsView> {
             'Downloads',
             'Show offline songs in Playlists',
             c.showDownloads,
+          ),
+          flag(
+            'showTop',
+            'My Top 100',
+            'Show most played songs in Playlists',
+            c.showTop,
+          ),
+          flag(
+            'showCached',
+            'Cached',
+            'Show cached songs in Playlists',
+            c.showCached,
+          ),
+          flag(
+            'showUploaded',
+            'Uploaded',
+            'Show uploaded songs in Playlists',
+            c.showUploaded,
             last: true,
           ),
           _groupHeader(cs, 'Search privacy'),
@@ -732,7 +750,7 @@ class _SettingsViewState extends State<SettingsView> {
         const _SettingsGroupedRow(
           isFirst: true,
           isLast: true,
-          title: 'Metrolist Flutter 14.2.19',
+          title: 'Metrolist Flutter 14.2.21',
           subtitle:
               'Flutter 3.38.10 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
         ),
