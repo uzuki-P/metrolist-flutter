@@ -15,6 +15,8 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
 import com.metrolist.shared.model.filterEpisodeSearchResults
 import com.metrolist.shared.model.isPodcastBrowseId
+import com.metrolist.shared.model.isPodcast
+import com.metrolist.shared.model.filterPodcastChips
 import com.metrolist.shared.model.toSongItem
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.state.GlobalYouTube
@@ -61,8 +63,6 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
         SearchFilter.FEATURED_PLAYLIST,
         SearchFilter.COMMUNITY_PLAYLIST,
         SearchFilter.VIDEO,
-        SearchFilter.PODCAST,
-        SearchFilter.EPISODE,
         SearchFilter.PROFILE,
     )
 
@@ -105,8 +105,6 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
         getString(Res.string.playlists),
         getString(Res.string.filter_community_playlists),
         getString(Res.string.filter_videos),
-        getString(Res.string.podcasts),
-        getString(Res.string.filter_episodes),
         getString(Res.string.profiles),
     )
 
@@ -164,7 +162,7 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
                 state = awaitHomeReady(expectedChip = null, expectChipMatch = true)
             }
         } else {
-            val targetChip = state.chips.getOrNull(requestedChip)
+            val targetChip = state.chips.filterPodcastChips(true).getOrNull(requestedChip)
             if (targetChip != null && state.selectedChip != targetChip) {
                 withContext(Dispatchers.Main) { HomeState.toggleChip(targetChip) }
                 state = awaitHomeReady(expectedChip = targetChip, expectChipMatch = true)
@@ -194,13 +192,13 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
 
         val selectedIndex =
             state.selectedChip?.let { selected ->
-                state.chips.indexOfFirst { it == selected }
+                state.chips.filterPodcastChips(true).indexOfFirst { it == selected }
             } ?: -1
 
         return buildPage(
             title = getString(Res.string.home),
             subtitle = state.selectedChip?.title.orEmpty(),
-            chips = state.chips.map { it.title },
+            chips = state.chips.filterPodcastChips(true).map { it.title },
             selected = selectedIndex,
             shelves = shelves,
             styles = builtShelves.associate { it.title to it.style.name } + (text.speedDial to "SPEED_DIAL"),
@@ -472,7 +470,7 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
             for ((shelfTitle, items) in shelves) {
                 val cards = buildJsonArray {
                     for (item in items) {
-                        add(itemCard(item, songs))
+                        if (!item.isPodcast) add(itemCard(item, songs))
                     }
                 }
                 if (cards.isNotEmpty()) {

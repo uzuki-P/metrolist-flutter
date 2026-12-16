@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:metrolist_flutter/models/models.dart';
@@ -46,6 +47,17 @@ class MetrolistController extends ChangeNotifier {
   String libraryTab = 'playlists';
   bool librarySortDesc = false;
   String query = '';
+  String playlistQuery = '';
+  String get filterQuery =>
+      route.startsWith('playlist ') || route.startsWith('remote ')
+      ? playlistQuery
+      : query;
+
+  void setPlaylistQuery(String value) {
+    playlistQuery = value;
+    notifyListeners();
+  }
+
   List<String> searchHistory = [];
   String sideSheet = ''; // '', 'queue', 'lyrics'
 
@@ -71,7 +83,9 @@ class MetrolistController extends ChangeNotifier {
   List<LyricLine> lyrics = [];
   List<LyricLine> sheetLyrics = [];
   bool sheetLyricsWaiting = false;
-  int activeLyricIndex = -1;
+  final activeLyric = ValueNotifier<int>(-1);
+  int get activeLyricIndex => activeLyric.value;
+  set activeLyricIndex(int value) => activeLyric.value = value;
 
   // Playback state
   Song track = const Song();
@@ -90,7 +104,7 @@ class MetrolistController extends ChangeNotifier {
   final progress = ValueNotifier<double>(0);
   double get seekFraction => progress.value;
   set seekFraction(double value) => progress.value = value;
-  String? _lastPlaybackState;
+  Map<String, dynamic>? _lastPlaybackState;
   String error = '';
 
   // Account
@@ -183,7 +197,7 @@ class MetrolistController extends ChangeNotifier {
     final playlist = editablePlaylist;
     if (playlist == null ||
         movingSong ||
-        query.trim().isNotEmpty ||
+        playlistQuery.trim().isNotEmpty ||
         from < 0 ||
         from >= songs.length ||
         insertion < 0 ||
@@ -200,20 +214,55 @@ class MetrolistController extends ChangeNotifier {
     notifyListeners();
   }
 
+  List<Song>? _visibleSongsCache;
+  List<Song>? _visibleSongsBase;
+  int _visibleSongsBaseLength = -1;
+  String _visibleSongsRoute = '';
+  String _visibleSongsQuery = '';
+  bool _visibleSongsSortDesc = false;
+
   List<Song> get visibleSongs {
     final base = route == 'downloads' ? downloads : songs;
-    final q = query.trim().toLowerCase();
-    var list = (route.startsWith('search ') || q.isEmpty)
-        ? List<Song>.from(base)
-        : base
-              .where((t) => '${t.title} ${t.artist}'.toLowerCase().contains(q))
-              .toList();
-    if ((route == 'library' || route == 'liked' || route == 'downloads') &&
-        librarySortDesc) {
-      list.sort(
-        (a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()),
-      );
+    if (_visibleSongsCache != null &&
+        identical(base, _visibleSongsBase) &&
+        base.length == _visibleSongsBaseLength &&
+        route == _visibleSongsRoute &&
+        filterQuery == _visibleSongsQuery &&
+        librarySortDesc == _visibleSongsSortDesc) {
+      return _visibleSongsCache!;
     }
+    final q = filterQuery.trim().toLowerCase();
+    final List<Song> list;
+    if (route.startsWith('search ') || q.isEmpty) {
+      list = List<Song>.from(base);
+    } else if (q.contains(' ')) {
+      list = [
+        for (final t in base)
+          if ('${t.title} ${t.artist}'.toLowerCase().contains(q)) t,
+      ];
+    } else {
+      list = [
+        for (final t in base)
+          if (t.title.toLowerCase().contains(q) ||
+              t.artist.toLowerCase().contains(q))
+            t,
+      ];
+    }
+    if ((route == 'library' || route == 'liked' || route == 'downloads') &&
+        librarySortDesc &&
+        list.length > 1) {
+      final keyed = [for (final s in list) (s.title.toLowerCase(), s)];
+      keyed.sort((a, b) => b.$1.compareTo(a.$1));
+      for (var i = 0; i < keyed.length; i++) {
+        list[i] = keyed[i].$2;
+      }
+    }
+    _visibleSongsBase = base;
+    _visibleSongsBaseLength = base.length;
+    _visibleSongsRoute = route;
+    _visibleSongsQuery = filterQuery;
+    _visibleSongsSortDesc = librarySortDesc;
+    _visibleSongsCache = list;
     return list;
   }
 
@@ -602,6 +651,7 @@ class MetrolistController extends ChangeNotifier {
     lyrics = [];
     activeLyricIndex = -1;
     query = '';
+    playlistQuery = '';
     heading = title;
     route = path;
     final instantRoute =
@@ -831,6 +881,9 @@ class MetrolistController extends ChangeNotifier {
     notifyListeners();
   }
 
+  @visibleForTesting
+  void handleEvent(Map<String, dynamic> event) => _handleEvent(event);
+
   void _handleEvent(Map<String, dynamic> e) {
     if (e['settings'] is Map<String, dynamic>) {
       _syncSettings(e['settings'] as Map<String, dynamic>);
@@ -1033,15 +1086,17 @@ class MetrolistController extends ChangeNotifier {
       return;
     }
     // The engine sends a complete snapshot every 250 ms during playback.
-    // Keep clock ticks local to the seek bars unless a lyric changes.
-    final state = jsonEncode({...e}..remove('position'));
-    if (state == _lastPlaybackState) {
+    // Keep clock ticks and lyric line transitions local unless Now Playing
+    // needs a controller-wide rebuild.
+    if (_isSamePlaybackSnapshot(e)) {
       final previousLine = activeLyricIndex;
       _updatePosition(e);
-      if (activeLyricIndex != previousLine) notifyListeners();
+      if (activeLyricIndex != previousLine && route == 'now_playing') {
+        notifyListeners();
+      }
       return;
     }
-    _lastPlaybackState = state;
+    _lastPlaybackState = e;
     if (e['track'] is Map<String, dynamic>) {
       track = Song.fromJson(e['track'] as Map<String, dynamic>);
       if (track.art != _lastArtUrl) {
@@ -1081,12 +1136,38 @@ class MetrolistController extends ChangeNotifier {
         route.startsWith('home')) {
       open('home', label('home', 'Home'));
     }
-    if (e['volume'] is num) {
-      volume = (e['volume'] as num).toDouble().clamp(0.0, 1.0);
+    final nextVolume = e['volume'] is num
+        ? (e['volume'] as num).toDouble().clamp(0.0, 1.0)
+        : null;
+    if (nextVolume != null) {
+      volume = nextVolume;
     }
     durationMs = (e['duration'] is num) ? (e['duration'] as num).toInt() : 0;
     _updatePosition(e);
     notifyListeners();
+  }
+
+  // Each decoded IPC message is a fresh map. Track metadata is flat.
+  // Compare the wire fields directly so new fields cannot be silently ignored.
+  bool _isSamePlaybackSnapshot(Map<String, dynamic> event) {
+    final previous = _lastPlaybackState;
+    if (previous == null || event.length != previous.length) return false;
+    for (final key in event.keys) {
+      if (key == 'position') continue;
+      final value = event[key];
+      final prior = previous[key];
+      if (value == prior && (value != null || previous.containsKey(key))) {
+        continue;
+      }
+      if (key == 'track' &&
+          value is Map<String, dynamic> &&
+          prior is Map<String, dynamic> &&
+          mapEquals(value, prior)) {
+        continue;
+      }
+      return false;
+    }
+    return true;
   }
 
   void _updatePosition(Map<String, dynamic> e) {
@@ -1140,6 +1221,7 @@ class MetrolistController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     if (supportsTray) _tray.setMethodCallHandler(null);
+    activeLyric.dispose();
     progress.dispose();
     _stdinSub?.cancel();
     super.dispose();

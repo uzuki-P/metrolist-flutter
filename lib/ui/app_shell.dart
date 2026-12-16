@@ -221,9 +221,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     if (layout.hideTopBarSearch && !_compactSearchOpen) {
       setState(() => _compactSearchOpen = true);
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _searchFocus.requestFocus();
-    });
+    _searchFocus.requestFocus();
   }
 
   @override
@@ -268,6 +266,8 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     );
     return CallbackShortcuts(
       bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+            _focusSearch(layout),
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
             _focusSearch(layout),
         const SingleActivator(LogicalKeyboardKey.keyP, control: true):
@@ -308,7 +308,8 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
           }
         },
       },
-      child: Focus(
+      // Keep shortcuts in the focus chain after a text field submits.
+      child: FocusScope(
         autofocus: true,
         onKeyEvent: (_, event) {
           final focus = FocusManager.instance.primaryFocus?.context;
@@ -847,45 +848,56 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
             )
           else
             Expanded(
-              child: ListView(
+              child: ListView.builder(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                children: [
-                  _drawerTile(
-                    context,
-                    icon: Icons.home_rounded,
-                    title: c.label('home', 'Home'),
-                    active:
-                        _selectedNavIndex(c) == 0 && c.route.startsWith('home'),
-                    onTap: () => c.open('home', c.label('home', 'Home')),
-                  ),
-                  _drawerTile(
-                    context,
-                    icon: Icons.library_music_rounded,
-                    title: c.label('library', 'Library'),
-                    active: c.isLibraryRoute(),
-                    onTap: () => c.openLibraryTab(c.libraryTab),
-                  ),
-                  _drawerTile(
-                    context,
-                    icon: Icons.history_rounded,
-                    title: c.label('history', 'History'),
-                    active: c.route == 'history',
-                    onTap: () =>
-                        c.open('history', c.label('history', 'History')),
-                  ),
-                  _drawerTile(
-                    context,
-                    icon: Icons.show_chart_rounded,
-                    title: c.label('statistics', 'Statistics'),
-                    active: c.route.startsWith('stats'),
-                    onTap: () => c.open(
-                      'stats week',
-                      c.label('statistics', 'Statistics'),
-                    ),
-                  ),
-                  const Divider(height: 18),
-                  for (final pl in c.playlists)
-                    MediaMenuTarget(
+                itemCount: 7 + c.playlists.length,
+                itemBuilder: (context, index) {
+                  switch (index) {
+                    case 0:
+                      return _drawerTile(
+                        context,
+                        icon: Icons.home_rounded,
+                        title: c.label('home', 'Home'),
+                        active:
+                            _selectedNavIndex(c) == 0 &&
+                            c.route.startsWith('home'),
+                        onTap: () => c.open('home', c.label('home', 'Home')),
+                      );
+                    case 1:
+                      return _drawerTile(
+                        context,
+                        icon: Icons.library_music_rounded,
+                        title: c.label('library', 'Library'),
+                        active: c.isLibraryRoute(),
+                        onTap: () => c.openLibraryTab(c.libraryTab),
+                      );
+                    case 2:
+                      return _drawerTile(
+                        context,
+                        icon: Icons.history_rounded,
+                        title: c.label('history', 'History'),
+                        active: c.route == 'history',
+                        onTap: () =>
+                            c.open('history', c.label('history', 'History')),
+                      );
+                    case 3:
+                      return _drawerTile(
+                        context,
+                        icon: Icons.show_chart_rounded,
+                        title: c.label('statistics', 'Statistics'),
+                        active: c.route.startsWith('stats'),
+                        onTap: () => c.open(
+                          'stats week',
+                          c.label('statistics', 'Statistics'),
+                        ),
+                      );
+                    case 4:
+                      return const Divider(height: 18);
+                  }
+                  final playlistIndex = index - 5;
+                  if (playlistIndex < c.playlists.length) {
+                    final pl = c.playlists[playlistIndex];
+                    return MediaMenuTarget(
                       open: (pos) => showPlaylistMenu(context, pos, c, pl),
                       child: _drawerTile(
                         context,
@@ -895,16 +907,19 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                         active: c.route == 'playlist ${pl.index}',
                         onTap: () => c.open('playlist ${pl.index}', pl.title),
                       ),
-                    ),
-                  const Divider(height: 18),
-                  _drawerTile(
+                    );
+                  }
+                  if (playlistIndex == c.playlists.length) {
+                    return const Divider(height: 18);
+                  }
+                  return _drawerTile(
                     context,
                     icon: Icons.settings_rounded,
                     title: c.label('settings', 'Settings'),
                     active: c.route == 'settings',
                     onTap: () => _openSettings(context, c),
-                  ),
-                ],
+                  );
+                },
               ),
             ),
         ],
@@ -1343,16 +1358,19 @@ class _RightSideSheet extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final reduced = MetrolistMotion.isReducedMotion(context);
     final isLyrics = kind == 'lyrics';
-    final totalSec = ctrl.queueItems.fold<int>(
-      0,
-      (sum, s) => sum + (s.seconds > 0 ? s.seconds : 0),
-    );
-    final h = totalSec ~/ 3600;
-    final m = (totalSec % 3600) ~/ 60;
-    final sec = totalSec % 60;
-    final durLabel = h > 0
-        ? '$h:${m.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}'
-        : '$m:${sec.toString().padLeft(2, '0')}';
+    String durLabel = '';
+    if (!isLyrics) {
+      final totalSec = ctrl.queueItems.fold<int>(
+        0,
+        (sum, s) => sum + (s.seconds > 0 ? s.seconds : 0),
+      );
+      final h = totalSec ~/ 3600;
+      final m = (totalSec % 3600) ~/ 60;
+      final sec = totalSec % 60;
+      durLabel = h > 0
+          ? '$h:${m.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}'
+          : '$m:${sec.toString().padLeft(2, '0')}';
+    }
 
     return Container(
       width: width,
@@ -1433,27 +1451,30 @@ class _RightSideSheet extends StatelessWidget {
               child: isLyrics
                   ? KeyedSubtree(
                       key: const ValueKey<String>('sheet_lyrics'),
-                      child: SyncedLyricsList(
-                        neutral: ctrl.neutralLyrics,
-                        autoScroll: ctrl.lyricsAutoScroll,
-                        tapSeek: ctrl.tapSeek,
-                        textAlign: ctrl.lyricsAlign,
-                        lineSpacing: ctrl.lyricsSpacing,
-                        textScale: ctrl.lyricsScale,
-                        lines: ctrl.sheetLyrics,
-                        activeIndex: ctrl.activeLyricIndex,
-                        waiting: ctrl.sheetLyricsWaiting,
-                        trackKey: '${ctrl.track.id}:${ctrl.track.key}',
-                        loadingLabel: ctrl.label('loading', 'Loading...'),
-                        emptyLabel: ctrl.label(
-                          'lyrics_not_found',
-                          'Lyrics not found',
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: ctrl.activeLyric,
+                        builder: (context, activeIndex, _) => SyncedLyricsList(
+                          neutral: ctrl.neutralLyrics,
+                          autoScroll: ctrl.lyricsAutoScroll,
+                          tapSeek: ctrl.tapSeek,
+                          textAlign: ctrl.lyricsAlign,
+                          lineSpacing: ctrl.lyricsSpacing,
+                          textScale: ctrl.lyricsScale,
+                          lines: ctrl.sheetLyrics,
+                          activeIndex: activeIndex,
+                          waiting: ctrl.sheetLyricsWaiting,
+                          trackKey: '${ctrl.track.id}:${ctrl.track.key}',
+                          loadingLabel: ctrl.label('loading', 'Loading...'),
+                          emptyLabel: ctrl.label(
+                            'lyrics_not_found',
+                            'Lyrics not found',
+                          ),
+                          autoScrollLabel: ctrl.label(
+                            'lyrics_auto_scroll',
+                            'Auto-scroll',
+                          ),
+                          onSeek: (ms) => ctrl.send('seek $ms'),
                         ),
-                        autoScrollLabel: ctrl.label(
-                          'lyrics_auto_scroll',
-                          'Auto-scroll',
-                        ),
-                        onSeek: (ms) => ctrl.send('seek $ms'),
                       ),
                     )
                   : KeyedSubtree(
@@ -1664,21 +1685,24 @@ class _FullPaneLyricsView extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         Expanded(
-          child: SyncedLyricsList(
-            neutral: ctrl.neutralLyrics,
-            autoScroll: ctrl.lyricsAutoScroll,
-            tapSeek: ctrl.tapSeek,
-            textAlign: ctrl.lyricsAlign,
-            lineSpacing: ctrl.lyricsSpacing,
-            textScale: ctrl.lyricsScale,
-            lines: lines,
-            activeIndex: ctrl.activeLyricIndex,
-            waiting: waiting,
-            trackKey: '${ctrl.track.id}:${ctrl.track.key}',
-            loadingLabel: ctrl.label('loading', 'Loading...'),
-            emptyLabel: ctrl.label('lyrics_not_found', 'Lyrics not found'),
-            autoScrollLabel: ctrl.label('lyrics_auto_scroll', 'Auto-scroll'),
-            onSeek: (ms) => ctrl.send('seek $ms'),
+          child: ValueListenableBuilder<int>(
+            valueListenable: ctrl.activeLyric,
+            builder: (context, activeIndex, _) => SyncedLyricsList(
+              neutral: ctrl.neutralLyrics,
+              autoScroll: ctrl.lyricsAutoScroll,
+              tapSeek: ctrl.tapSeek,
+              textAlign: ctrl.lyricsAlign,
+              lineSpacing: ctrl.lyricsSpacing,
+              textScale: ctrl.lyricsScale,
+              lines: lines,
+              activeIndex: activeIndex,
+              waiting: waiting,
+              trackKey: '${ctrl.track.id}:${ctrl.track.key}',
+              loadingLabel: ctrl.label('loading', 'Loading...'),
+              emptyLabel: ctrl.label('lyrics_not_found', 'Lyrics not found'),
+              autoScrollLabel: ctrl.label('lyrics_auto_scroll', 'Auto-scroll'),
+              onSeek: (ms) => ctrl.send('seek $ms'),
+            ),
           ),
         ),
       ],

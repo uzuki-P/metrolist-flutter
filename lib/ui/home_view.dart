@@ -1040,7 +1040,7 @@ class DetailTracksView extends StatelessWidget {
     final canMove =
         isLocalPlaylist &&
         ctrl.editablePlaylist != null &&
-        ctrl.query.trim().isEmpty &&
+        ctrl.playlistQuery.trim().isEmpty &&
         tracks.length > 1;
     Widget trackRow(BuildContext context, int i, bool narrow) {
       final t = tracks[i];
@@ -1192,7 +1192,7 @@ class DetailTracksView extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 8),
             child: TextField(
               key: ValueKey(ctrl.route),
-              onChanged: ctrl.setQuery,
+              onChanged: ctrl.setPlaylistQuery,
               decoration: const InputDecoration(
                 isDense: true,
                 hintText: 'Search in playlist',
@@ -1221,7 +1221,7 @@ class DetailTracksView extends StatelessWidget {
           ),
           const SizedBox(height: 10),
         ],
-        if (detail && ctrl.query.trim().isNotEmpty && tracks.isEmpty)
+        if (detail && ctrl.filterQuery.trim().isNotEmpty && tracks.isEmpty)
           const Padding(
             padding: EdgeInsets.all(12),
             child: Text('No matching songs'),

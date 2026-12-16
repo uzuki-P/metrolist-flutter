@@ -10,6 +10,24 @@ import 'package:metrolist_flutter/ui/home_view.dart';
 import 'package:metrolist_flutter/ui/settings_view.dart';
 
 void main() {
+  test('global search does not overwrite the active playlist filter', () {
+    final ctrl = _RecordingController()
+      ..route = 'remote list'
+      ..songs = const [
+        Song(id: 'a', title: 'First'),
+        Song(id: 'b', title: 'Second'),
+      ];
+    addTearDown(ctrl.dispose);
+    ctrl.setQuery('unrelated');
+    expect(ctrl.visibleSongs.length, 2);
+    ctrl.setPlaylistQuery('second');
+    expect(ctrl.visibleSongs.single.id, 'b');
+    ctrl.setQuery('');
+    expect(ctrl.visibleSongs.single.id, 'b');
+    ctrl.open('playlist 0', 'Local');
+    expect(ctrl.playlistQuery, isEmpty);
+  });
+
   test(
     'playlist drag uses occurrence indices and prevents overlapping edits',
     () {
@@ -23,9 +41,9 @@ void main() {
           Song(key: 2, id: 'third'),
         ];
       addTearDown(ctrl.dispose);
-      ctrl.query = 'same';
+      ctrl.setPlaylistQuery('same');
       ctrl.movePlaylistSong(0, 2);
-      ctrl.query = '';
+      ctrl.setPlaylistQuery('');
       ctrl.movePlaylistSong(0, 1);
       expect(ctrl.commands, isEmpty);
       ctrl.movePlaylistSong(0, 3);
