@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.12
+# Metrolist Flutter 14.2.13
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -69,10 +69,9 @@ line spacing, automatic scrolling, tap to seek and active line visibility.
 The Stage layout moves playback above the workspace. Canvas puts it
 below. Display density, bottom navigation, floating search, playlist
 visibility, imported fonts, Windows taskbar progress and the two pane
-widths are shared. The engine restarts after an app language change.
-Flutter reads the localized navigation and playback labels at startup.
-Some Flutter-only labels still use English. The Podcasts startup choice
-has no corresponding Flutter route and falls back to Home.
+widths are shared. The interface stays in English, including after a backup
+restore. Content and lyric translation languages remain independent.
+Podcasts are hidden and excluded from startup choices.
 
 Use Ctrl+, for Settings, Ctrl+/ for shortcut help, Ctrl+Shift+L for logs,
 and / for search. With text input unfocused, Space toggles playback,

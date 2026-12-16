@@ -223,17 +223,23 @@ class MetrolistController extends ChangeNotifier {
   String? fontFamily;
   String _fontKey = '';
   bool _taskbar = false;
-  int _lastProgress = -1;
+  (String, int) _lastProgress = ('clear', 0);
   bool pauseSearch = false;
 
   void _publishProgress() {
     if (!supportsTray) return;
-    final percent = _taskbar && durationMs > 0
-        ? (positionMs * 100 ~/ durationMs).clamp(0, 100)
-        : -1;
-    if (percent == _lastProgress) return;
-    _lastProgress = percent;
-    unawaited(_tray.invokeMethod<void>('progress', percent));
+    final duration = durationMs > 0 ? durationMs : track.seconds * 1000;
+    final update = switch ((_taskbar && track.id.isNotEmpty, duration)) {
+      (false, _) => ('clear', 0),
+      (_, <= 0) => (loading ? 'loading' : 'clear', 0),
+      _ => (
+        playing ? 'playing' : 'paused',
+        (positionMs * 100 ~/ duration).clamp(0, 100),
+      ),
+    };
+    if (update == _lastProgress) return;
+    _lastProgress = update;
+    unawaited(_tray.invokeMethod<void>('progress', [update.$1, update.$2]));
   }
 
   Future<void> _loadFont(Map<String, dynamic> settings) async {

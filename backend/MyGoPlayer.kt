@@ -80,7 +80,6 @@ private suspend fun restoreAccount(path: String) {
 internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers.Main) {
     val labels = buildJsonObject {
         put("startupTab", Settings.shared.desktopDefaultOpenTab())
-        put("locale", java.util.Locale.getDefault().toLanguageTag())
         put("desktopSettings", true)
         put("history", getString(Res.string.history))
         put("statistics", getString(Res.string.statistics))

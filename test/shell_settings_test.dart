@@ -7,7 +7,7 @@ import 'package:metrolist_flutter/ui/bottom_player.dart';
 
 void main() {
   testWidgets(
-    'Stage and Canvas use the same localized player at different positions',
+    'Stage and Canvas use the same English player at different positions',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1280, 800);
@@ -16,8 +16,8 @@ void main() {
       final ctrl = MetrolistController()
         ..labels = {
           'locale': 'id-ID',
-          'home': 'Beranda',
-          'statistics': 'Statistik',
+          'home': 'Home',
+          'statistics': 'Statistics',
         }
         ..bottomNav = true
         ..topPlayer = true
@@ -27,8 +27,8 @@ void main() {
       await tester.pump();
       final player = find.byType(BottomPlayer);
       expect(find.byType(NavigationBar), findsOneWidget);
-      expect(find.text('Beranda'), findsOneWidget);
-      expect(Localizations.localeOf(tester.element(player)).languageCode, 'id');
+      expect(find.text('Home'), findsOneWidget);
+      expect(Localizations.localeOf(tester.element(player)).languageCode, 'en');
       expect(tester.getTopLeft(player).dy, lessThan(150));
       ctrl.topPlayer = false;
       ctrl.bottomNav = false;

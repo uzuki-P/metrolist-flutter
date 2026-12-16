@@ -41,14 +41,20 @@ bool FlutterWindow::OnCreate() {
       if (!tray_ready_) RegisterTray();
       result->Success(flutter::EncodableValue(tray_ready_));
     } else if (call.method_name() == "progress" && call.arguments()) {
-      const int progress = std::get<int32_t>(*call.arguments());
+      const auto& args = std::get<flutter::EncodableList>(*call.arguments());
+      const auto& state = std::get<std::string>(args.at(0));
+      const int progress = std::get<int32_t>(args.at(1));
       if (!taskbar_ && SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr,
               CLSCTX_INPROC_SERVER, IID_PPV_ARGS(taskbar_.GetAddressOf())))) {
         if (FAILED(taskbar_->HrInit())) taskbar_.Reset();
       }
       if (taskbar_) {
-        taskbar_->SetProgressState(GetHandle(), progress < 0 ? TBPF_NOPROGRESS : TBPF_NORMAL);
-        if (progress >= 0) taskbar_->SetProgressValue(GetHandle(), static_cast<ULONGLONG>(progress), 100);
+        if (state == "playing" || state == "paused") {
+          taskbar_->SetProgressState(GetHandle(), state == "paused" ? TBPF_PAUSED : TBPF_NORMAL);
+          taskbar_->SetProgressValue(GetHandle(), static_cast<ULONGLONG>(progress), 100);
+        } else {
+          taskbar_->SetProgressState(GetHandle(), state == "loading" ? TBPF_INDETERMINATE : TBPF_NOPROGRESS);
+        }
       }
       result->Success();
     } else if (call.method_name() == "allowForeground" && call.arguments()) {

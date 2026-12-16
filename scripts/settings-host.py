@@ -65,3 +65,24 @@ replace(backup, '                beforeExit()\n                exitProcess(0)',
         '''                beforeExit()
                 com.metrolist.desktop.utils.DesktopNativeCrashRecovery.cleanExit()
                 exitProcess(0)''')
+
+# Apply the desktop scope even when restoring a multilingual v14 profile.
+replace(root / 'Main.kt', '    DesktopLocaleManager.apply(settings.appLanguage)',
+        '''    settings.appLanguage = "en"
+    DesktopLocaleManager.apply("en")
+    settings.hidePodcasts = true''')
+replace(overlay, 'SettingsHostChoice.APP_LANGUAGE to appLanguageChoices,',
+        'SettingsHostChoice.APP_LANGUAGE to emptyList(),')
+shared = root.parents[6] / 'shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings'
+content = shared / 'ContentSettingsRegistration.kt'
+source = content.read_text(encoding='utf-8')
+start = '            switch(\n                id = "hidePodcasts",'
+end = '            switch(\n                id = "hidePlaylistRecommendations",'
+if start in source:
+    source = source[:source.index(start)] + source[source.index(end, source.index(start)):]
+    content.write_text(source, encoding='utf-8')
+elif '"hidePodcasts"' in source:
+    raise SystemExit('Unexpected v14 podcast settings')
+replace(root / 'state/DesktopLocaleManager.kt',
+        'Locale.setDefault(if (selectedTag == SYSTEM) systemLocale else Locale.forLanguageTag(selectedTag))',
+        'Locale.setDefault(Locale.ENGLISH)')

@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/theme/metrolist_theme.dart';
 import 'package:metrolist_flutter/ui/app_shell.dart';
@@ -76,24 +75,10 @@ class MetrolistApp extends StatelessWidget {
       animation: ctrl,
       builder: (context, _) {
         return MaterialApp(
-          title: 'Metrolist+ · Flutter 14.2.12',
+          title: 'Metrolist+ · Flutter 14.2.13',
           debugShowCheckedModeBanner: false,
           themeMode: _themeMode(ctrl.themeMode),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          supportedLocales: [
-            const Locale('en'),
-            ...kMaterialSupportedLanguages
-                .where((tag) => tag != 'en')
-                .map(Locale.new),
-          ],
-          locale: ctrl.labels['locale'] == null
-              ? null
-              : Locale.fromSubtags(
-                  languageCode: ctrl.labels['locale']!.split('-').first,
-                  countryCode: ctrl.labels['locale']!.split('-').length > 1
-                      ? ctrl.labels['locale']!.split('-').last
-                      : null,
-                ),
+          locale: const Locale("en"),
           theme: MetrolistTheme.build(ctrl.lightScheme, ctrl.fontFamily),
           darkTheme: MetrolistTheme.build(
             ctrl.pureBlack
