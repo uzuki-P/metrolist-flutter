@@ -1037,6 +1037,153 @@ class DetailTracksView extends StatelessWidget {
 
     final detailPage = ctrl.page;
     final detail = ctrl.isDetailRoute() && detailPage != null;
+    final canMove =
+        isLocalPlaylist &&
+        ctrl.editablePlaylist != null &&
+        ctrl.query.trim().isEmpty &&
+        tracks.length > 1;
+    Widget trackRow(BuildContext context, int i, bool narrow) {
+      final t = tracks[i];
+      final current = t.id.isNotEmpty && t.id == ctrl.track.id;
+      final dlState = isDownloads ? t.state : (ctrl.downloadStates[t.id] ?? '');
+      final dlPct = ctrl.downloadProgress[t.id];
+      final playable = !isDownloads || t.state == 'DOWNLOADED';
+
+      void menu(Offset pos) => showSongContextMenu(
+        context,
+        pos,
+        ctrl,
+        t,
+        inLocalPlaylist: isLocalPlaylist,
+        playlistIndex: plIdx,
+      );
+      return Padding(
+        key: ObjectKey(t),
+        padding: const EdgeInsets.only(bottom: 2),
+        child: MediaMenuTarget(
+          open: menu,
+          child: AnimatedContainer(
+            duration: reducedMotion
+                ? Duration.zero
+                : MetrolistMotion.fastEffectsDuration,
+            curve: MetrolistMotion.fastFadeCurve,
+            decoration: BoxDecoration(
+              color: current ? cs.primaryContainer : Colors.transparent,
+              borderRadius: BorderRadius.circular(current ? 28 : 12),
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(current ? 28 : 12),
+                onTap: playable ? () => ctrl.playSong(t) : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      MetrolistArtwork(
+                        url: t.art,
+                        size: 44,
+                        radius: current ? 22 : 8,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              t.title,
+                              maxLines: ctrl.multiline ? 2 : 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: current
+                                    ? cs.onPrimaryContainer
+                                    : cs.onSurface,
+                              ),
+                            ),
+                            Text(
+                              isDownloads && t.state != 'DOWNLOADED'
+                                  ? _downloadStateLabel(ctrl, t.state, dlPct)
+                                  : t.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: current
+                                    ? cs.onPrimaryContainer
+                                    : cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (!narrow && t.album.isNotEmpty)
+                        SizedBox(
+                          width: 160,
+                          child: Text(
+                            t.album,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: current
+                                  ? cs.onPrimaryContainer
+                                  : cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      if (t.seconds > 0) ...[
+                        const SizedBox(width: 10),
+                        Text(
+                          formatClock(t.seconds * 1000),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: current
+                                ? cs.onPrimaryContainer
+                                : cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 4),
+                      if (isDownloads && !playable)
+                        _buildDownloadRowAction(cs, t, dlPct)
+                      else if (dlState == 'DOWNLOADED')
+                        Icon(
+                          Icons.download_done_rounded,
+                          color: cs.primary,
+                          size: 18,
+                        ),
+                      MenuOverflow(open: menu),
+                      if (canMove)
+                        ReorderableDragStartListener(
+                          enabled: !ctrl.movingSong,
+                          index: i,
+                          child: const Tooltip(
+                            message: 'Drag to reorder',
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.grab,
+                              child: Padding(
+                                padding: EdgeInsets.all(8),
+                                child: Icon(Icons.drag_handle_rounded),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     Widget list(bool narrow) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1088,141 +1235,19 @@ class DetailTracksView extends StatelessWidget {
             ),
           ),
         Expanded(
-          child: ListView.builder(
-            itemExtent: 64,
-            itemCount: tracks.length,
-            itemBuilder: (context, i) {
-              final t = tracks[i];
-              final current = t.id.isNotEmpty && t.id == ctrl.track.id;
-              final dlState = isDownloads
-                  ? t.state
-                  : (ctrl.downloadStates[t.id] ?? '');
-              final dlPct = ctrl.downloadProgress[t.id];
-              final playable = !isDownloads || t.state == 'DOWNLOADED';
-
-              void menu(Offset pos) => showSongContextMenu(
-                context,
-                pos,
-                ctrl,
-                t,
-                inLocalPlaylist: isLocalPlaylist,
-                playlistIndex: plIdx,
-              );
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 2),
-                child: MediaMenuTarget(
-                  open: menu,
-                  child: AnimatedContainer(
-                    duration: reducedMotion
-                        ? Duration.zero
-                        : MetrolistMotion.fastEffectsDuration,
-                    curve: MetrolistMotion.fastFadeCurve,
-                    decoration: BoxDecoration(
-                      color: current ? cs.primaryContainer : Colors.transparent,
-                      borderRadius: BorderRadius.circular(current ? 28 : 12),
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(current ? 28 : 12),
-                        onTap: playable ? () => ctrl.playSong(t) : null,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          child: Row(
-                            children: [
-                              MetrolistArtwork(
-                                url: t.art,
-                                size: 44,
-                                radius: current ? 22 : 8,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      t.title,
-                                      maxLines: ctrl.multiline ? 2 : 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: current
-                                            ? cs.onPrimaryContainer
-                                            : cs.onSurface,
-                                      ),
-                                    ),
-                                    Text(
-                                      isDownloads && t.state != 'DOWNLOADED'
-                                          ? _downloadStateLabel(
-                                              ctrl,
-                                              t.state,
-                                              dlPct,
-                                            )
-                                          : t.artist,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: current
-                                            ? cs.onPrimaryContainer
-                                            : cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (!narrow && t.album.isNotEmpty)
-                                SizedBox(
-                                  width: 160,
-                                  child: Text(
-                                    t.album,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: current
-                                          ? cs.onPrimaryContainer
-                                          : cs.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ),
-                              if (t.seconds > 0) ...[
-                                const SizedBox(width: 10),
-                                Text(
-                                  formatClock(t.seconds * 1000),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: current
-                                        ? cs.onPrimaryContainer
-                                        : cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(width: 4),
-                              if (isDownloads && !playable)
-                                _buildDownloadRowAction(cs, t, dlPct)
-                              else if (dlState == 'DOWNLOADED')
-                                Icon(
-                                  Icons.download_done_rounded,
-                                  color: cs.primary,
-                                  size: 18,
-                                ),
-                              MenuOverflow(open: menu),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+          child: canMove
+              ? ReorderableListView.builder(
+                  buildDefaultDragHandles: false,
+                  itemExtent: 64,
+                  itemCount: tracks.length,
+                  itemBuilder: (ctx, i) => trackRow(ctx, i, narrow),
+                  onReorder: ctrl.movePlaylistSong,
+                )
+              : ListView.builder(
+                  itemExtent: 64,
+                  itemCount: tracks.length,
+                  itemBuilder: (ctx, i) => trackRow(ctx, i, narrow),
                 ),
-              );
-            },
-          ),
         ),
       ],
     );

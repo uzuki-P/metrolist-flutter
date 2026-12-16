@@ -121,6 +121,23 @@ internal class FlutterSettings(private val emit: (String) -> Unit) {
             "queueWidth" -> value.toFloatOrNull()?.let { desktopQueuePaneWidth = it.coerceIn(280f, 1200f) }
             "lyricsWidth" -> value.toFloatOrNull()?.let { desktopLyricsPaneWidth = it.coerceIn(280f, 1200f) }
             "density" -> value.toFloatOrNull()?.let { densityScaleFactor = it.coerceIn(0.75f, 2f) }
+            "bottomNav" -> forceBottomNavBar = value.toBoolean()
+            "floatingSearch" -> floatingSearch = value.toBoolean()
+            "multiline" -> multilineSongTitles = value.toBoolean()
+            "showLiked" -> showLikedPlaylist = value.toBoolean()
+            "showDownloads" -> showDownloadedPlaylist = value.toBoolean()
+            "taskbar" -> showTaskbarProgress = value.toBoolean()
+            "neutralLyrics" -> lyricsNeutralColor = value.toBoolean()
+            "captionTop" -> activeLyricsAboveArtwork = value.toBoolean()
+            "pauseSearch" -> pauseSearchHistory = value.toBoolean()
+            "hideRecent" -> hideRecentSearches = value.toBoolean()
+            "autoScroll" -> lyricsAutoScroll = value.toBoolean()
+            "tapSeek" -> lyricsClickToSeek = value.toBoolean()
+            "caption" -> showLyricsOnPlayer = value.toBoolean()
+            "seekSeconds" -> value.toIntOrNull()?.let { seekDurationSeconds = it.coerceIn(1, 60) }
+            "lyricsSize" -> value.toFloatOrNull()?.let { lyricsTextSize = it.coerceIn(16f, 72f) }
+            "lineSpacing" -> value.toFloatOrNull()?.let { lyricsLineSpacing = it.coerceIn(1f, 2f) }
+            "thickness" -> value.toFloatOrNull()?.let { sliderTrackThicknessDp = it.coerceIn(2f, 10f) }
             "theme" -> themeMode = when (value) {
                 "dark" -> ThemeMode.DARK
                 "light" -> ThemeMode.LIGHT

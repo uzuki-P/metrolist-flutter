@@ -1,0 +1,24 @@
+# Flutter desktop and Metrolist+ v14
+
+This document tracks the Flutter client separately from the Go client. The engine uses the repository revision pinned in scripts/prepare.
+
+| Area | Available | Limits and checks |
+| --- | --- | --- |
+| Playlists | List and grid, create, rename, delete, add, remove, search, Play, Shuffle, drag handles | Dragging requires an editable, unfiltered playlist. The backend moves a specific occurrence before its successor. Remote edits require a signed-in account with edit access. |
+| Context menus | Secondary mouse button, overflow, keyboard access and searchable playlist picker | Actions depend on the item and available metadata. Cold frame times still vary on the Windows VM. |
+| Quick settings | Appearance, motion, tray, playback, layout, library, search privacy, lyrics, account and shortcuts | Advanced settings and integrations open the original desktop screens in the engine. |
+| Windows | Notification icon, tray playback, taskbar progress and thumbnail playback controls | Progress is optional. Thumbnail controls use the playback state independently of the progress preference. |
+| Backups | Account import from Quick settings and full profile restore in Settings | Use an isolated profile when testing restoration. Account import does not restore playlists. |
+| Integrations | v14 integration settings | Live authenticated service checks need test accounts. |
+
+The interface stays in English. Podcasts and device pairing are outside the port's scope.
+
+## Windows regression checks
+
+Run the Flutter suite on Windows and check the installed release in an isolated profile.
+
+1. Check the playlist grid and list, short and tall windows, search, empty results and menu placement near the screen edges.
+2. Add three songs. Move the first to the end and the last to the start. Reopen the playlist to check persistence. Verify search hides the handles.
+3. Try Previous, Play/Pause and Next from the thumbnail preview. Check playback with taskbar progress both enabled and disabled.
+4. Change layout and lyric options in Quick settings, reopen the original Settings window and restart the app to check persistence.
+5. Test tray dismissal, playback, restore and Quit. Test account and full backup imports separately.

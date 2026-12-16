@@ -7,7 +7,61 @@ import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/home_view.dart';
 
+import 'package:metrolist_flutter/ui/settings_view.dart';
+
 void main() {
+  test(
+    'playlist drag uses occurrence indices and prevents overlapping edits',
+    () {
+      final ctrl = _RecordingController()
+        ..route = 'playlist 0'
+        ..requestId = 12
+        ..playlists = const [PlaylistInfo(index: 0, id: 'road')]
+        ..songs = const [
+          Song(key: 0, id: 'same'),
+          Song(key: 1, id: 'same'),
+          Song(key: 2, id: 'third'),
+        ];
+      addTearDown(ctrl.dispose);
+      ctrl.query = 'same';
+      ctrl.movePlaylistSong(0, 2);
+      ctrl.query = '';
+      ctrl.movePlaylistSong(0, 1);
+      expect(ctrl.commands, isEmpty);
+      ctrl.movePlaylistSong(0, 3);
+      ctrl.movePlaylistSong(1, 0);
+      expect(ctrl.commands, ['playlistMove 12 0 2 road']);
+      expect(ctrl.songs.map((s) => s.key), [1, 2, 0]);
+    },
+  );
+
+  testWidgets('Quick settings sends layout and lyrics preferences', (
+    tester,
+  ) async {
+    final ctrl = _RecordingController();
+    addTearDown(ctrl.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SettingsView(ctrl: ctrl)),
+      ),
+    );
+    for (final pair in [
+      ('Layout and library', 'Bottom navigation'),
+      ('Lyrics', 'Auto-scroll'),
+    ]) {
+      await tester.ensureVisible(find.text(pair.$1).first);
+      await tester.tap(find.text(pair.$1).first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(pair.$2));
+      await tester.tap(find.text(pair.$2));
+      await tester.pumpAndSettle();
+    }
+    expect(ctrl.commands, [
+      'preference bottomNav ${!ctrl.bottomNav}',
+      'preference autoScroll ${!ctrl.lyricsAutoScroll}',
+    ]);
+  });
+
   testWidgets('right click opens one bounded menu even with 100 playlists', (
     tester,
   ) async {

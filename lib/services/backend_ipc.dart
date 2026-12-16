@@ -171,6 +171,35 @@ class MetrolistController extends ChangeNotifier {
     return mode == 'playlist' || mode == 'album' || mode == 'remote';
   }
 
+  bool movingSong = false;
+
+  PlaylistInfo? get editablePlaylist => playlists
+      .where(
+        (p) => p.editable && p.id.isNotEmpty && route == 'playlist ${p.index}',
+      )
+      .firstOrNull;
+
+  void movePlaylistSong(int from, int insertion) {
+    final playlist = editablePlaylist;
+    if (playlist == null ||
+        movingSong ||
+        query.trim().isNotEmpty ||
+        from < 0 ||
+        from >= songs.length ||
+        insertion < 0 ||
+        insertion > songs.length) {
+      return;
+    }
+    final to = insertion > from ? insertion - 1 : insertion;
+    if (from == to) return;
+    movingSong = true;
+    final reordered = List<Song>.of(songs);
+    reordered.insert(to, reordered.removeAt(from));
+    songs = reordered;
+    send('playlistMove $requestId $from $to ${playlist.id}');
+    notifyListeners();
+  }
+
   List<Song> get visibleSongs {
     final base = route == 'downloads' ? downloads : songs;
     final q = query.trim().toLowerCase();
@@ -222,14 +251,14 @@ class MetrolistController extends ChangeNotifier {
   double density = 1, queueWidth = 360, lyricsWidth = 360;
   String? fontFamily;
   String _fontKey = '';
-  bool _taskbar = false;
-  (String, int) _lastProgress = ('clear', 0);
+  bool taskbarProgress = false;
+  (String, int, bool, bool)? _lastProgress;
   bool pauseSearch = false;
 
   void _publishProgress() {
     if (!supportsTray) return;
     final duration = durationMs > 0 ? durationMs : track.seconds * 1000;
-    final update = switch ((_taskbar && track.id.isNotEmpty, duration)) {
+    final update = switch ((taskbarProgress && track.id.isNotEmpty, duration)) {
       (false, _) => ('clear', 0),
       (_, <= 0) => (loading ? 'loading' : 'clear', 0),
       _ => (
@@ -237,9 +266,17 @@ class MetrolistController extends ChangeNotifier {
         (positionMs * 100 ~/ duration).clamp(0, 100),
       ),
     };
-    if (update == _lastProgress) return;
-    _lastProgress = update;
-    unawaited(_tray.invokeMethod<void>('progress', [update.$1, update.$2]));
+    final snapshot = (update.$1, update.$2, track.id.isNotEmpty, playing);
+    if (snapshot == _lastProgress) return;
+    _lastProgress = snapshot;
+    unawaited(
+      _tray.invokeMethod<void>('progress', [
+        update.$1,
+        update.$2,
+        snapshot.$3,
+        snapshot.$4,
+      ]),
+    );
   }
 
   Future<void> _loadFont(Map<String, dynamic> settings) async {
@@ -344,7 +381,7 @@ class MetrolistController extends ChangeNotifier {
     };
     queueWidth = (settings['queueWidth'] as num? ?? 360).toDouble();
     lyricsWidth = (settings['lyricsWidth'] as num? ?? 360).toDouble();
-    _taskbar = settings['taskbar'] == true;
+    taskbarProgress = settings['taskbar'] == true;
     _publishProgress();
     unawaited(_loadFont(settings));
     pauseSearch = settings['pauseSearch'] == true;
@@ -549,6 +586,7 @@ class MetrolistController extends ChangeNotifier {
         (path == 'home' || path.startsWith('home '));
     final keepPage = (sameStatsFamily || sameHomeFamily) && page != null;
 
+    movingSong = false;
     requestId++;
     if (keepPage) {
       if (sameHomeFamily) {
@@ -852,6 +890,18 @@ class MetrolistController extends ChangeNotifier {
     }
     if (e['playlistChanged'] is String) {
       if (e['request'] != requestId) return;
+      if (e['moved'] == true) {
+        movingSong = false;
+        if (e['success'] != true) {
+          songs = List.of(songs)..sort((a, b) => a.key.compareTo(b.key));
+          status = 'Could not reorder playlist. Refresh and try again.';
+          notifyListeners();
+        } else {
+          // Keep scroll position and artwork while refreshing playback indices.
+          send('view ${++requestId} $route');
+        }
+        return;
+      }
       if (e['success'] != true) {
         status =
             'Could not update playlist. Check for duplicates or sign in to edit online playlists.';

@@ -12,6 +12,7 @@ import com.metrolist.desktop.utils.SystemMediaManager
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.PlaylistEntity
+import com.metrolist.shared.playlist.moveSongInStoredPlaylist
 import com.metrolist.shared.playlist.addSongToStoredPlaylist
 import com.metrolist.shared.playlist.removeSongsFromStoredPlaylist
 import com.metrolist.shared.db.entities.toSongItem
@@ -706,6 +707,34 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                     publishPlaylists()
                                 }
                             }
+                        }
+                    }
+                    "playlistMove" -> {
+                        val parts = arg.split(' ', limit = 4)
+                        if (mode != "playlist" || parts.size != 4 || parts[0].toIntOrNull() != request) continue
+                        val from = parts[1].toIntOrNull() ?: continue
+                        val to = parts[2].toIntOrNull() ?: continue
+                        val playlist = playlists.firstOrNull { it.id == parts[3] && it.isEditable } ?: continue
+                        val originalRequest = request
+                        val expected = songs.map { it.id }
+                        launch {
+                            val success = withContext(Dispatchers.IO) {
+                                val rows = dao.playlistSongs(playlist.id).first().filter { it.songs.isNotEmpty() }
+                                if (from !in rows.indices || to !in rows.indices ||
+                                    rows.map { it.toSongItem().id } != expected) return@withContext false
+                                // The engine moves a mapping before its successor, including duplicate songs.
+                                val successor = rows.getOrNull(if (from < to) to + 1 else to)
+                                moveSongInStoredPlaylist(
+                                    database, GlobalYouTubeRepository.instance, playlist.id,
+                                    rows[from].map.id, successor?.map?.id,
+                                ).isSuccess
+                            }
+                            output.send(buildJsonObject {
+                                put("playlistChanged", playlist.id)
+                                put("success", success)
+                                put("request", originalRequest)
+                                put("moved", true)
+                            }.toString())
                         }
                     }
                     "playlistPlay", "playlistShuffle" -> {

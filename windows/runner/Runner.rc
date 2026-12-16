@@ -119,3 +119,11 @@ END
 
 /////////////////////////////////////////////////////////////////////////////
 #endif    // not APSTUDIO_INVOKED
+
+IDI_PREVIOUS ICON "resources\\previous.ico"
+
+IDI_PLAY ICON "resources\\play.ico"
+
+IDI_PAUSE ICON "resources\\pause.ico"
+
+IDI_NEXT ICON "resources\\next.ico"

@@ -29,6 +29,11 @@ class FlutterWindow : public Win32Window {
 
  private:
   void RegisterTray();
+  void UpdateThumbnail();
+  bool thumbnail_ready_ = false;
+  bool thumbnail_added_ = false;
+  bool has_track_ = false;
+  bool playing_ = false;
   void RestoreWindow();
   void TrayMenu();
   Microsoft::WRL::ComPtr<ITaskbarList3> taskbar_;

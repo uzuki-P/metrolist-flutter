@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.15
+# Metrolist Flutter 14.2.16
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -83,3 +83,10 @@ The arrow keys seek and adjust volume. These are fixed shortcuts.
 Run `scripts/prepare` before rebuilding the engine. The script applies
 `scripts/settings-host.py` to the disposable checkout. Package the updated
 engine alongside Flutter. Earlier engines only expose Quick settings.
+
+## Desktop parity
+
+See [feature parity and Windows checks](docs/FEATURE_PARITY.md) and the
+[Flutter roadmap](docs/ROADMAP.md). With a song loaded, hover over the
+Windows taskbar icon for Previous, Play/Pause and Next. Quick settings
+includes layout, library, search privacy, lyrics and seek controls.

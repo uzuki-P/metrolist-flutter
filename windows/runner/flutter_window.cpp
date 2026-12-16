@@ -4,6 +4,8 @@
 #include "resource.h"
 
 namespace {
+const UINT kButtonCreated = RegisterWindowMessageW(L"TaskbarButtonCreated");
+constexpr UINT kPrevious = 201;
 constexpr UINT kTrayMessage = WM_APP + 21;
 const UINT kTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 constexpr int kClose = 1, kMinimize = 2, kToggle = 4;
@@ -48,6 +50,13 @@ bool FlutterWindow::OnCreate() {
               CLSCTX_INPROC_SERVER, IID_PPV_ARGS(taskbar_.GetAddressOf())))) {
         if (FAILED(taskbar_->HrInit())) taskbar_.Reset();
       }
+      const bool active = std::get<bool>(args.at(2));
+      const bool playing = std::get<bool>(args.at(3));
+      if (!thumbnail_added_ || active != has_track_ || playing != playing_) {
+        has_track_ = active;
+        playing_ = playing;
+        UpdateThumbnail();
+      }
       if (taskbar_) {
         if (state == "playing" || state == "paused") {
           taskbar_->SetProgressState(GetHandle(), state == "paused" ? TBPF_PAUSED : TBPF_NORMAL);
@@ -79,6 +88,28 @@ bool FlutterWindow::OnCreate() {
   flutter_controller_->ForceRedraw();
 
   return true;
+}
+
+void FlutterWindow::UpdateThumbnail() {
+  if (!thumbnail_ready_ || !taskbar_) return;
+  THUMBBUTTON buttons[3]{};
+  const int icons[] = {IDI_PREVIOUS, playing_ ? IDI_PAUSE : IDI_PLAY, IDI_NEXT};
+  const wchar_t* labels[] = {L"Previous", playing_ ? L"Pause" : L"Play", L"Next"};
+  for (UINT i = 0; i < 3; ++i) {
+    auto& button = buttons[i];
+    button.iId = kPrevious + i;
+    button.dwMask = THB_ICON | THB_TOOLTIP | THB_FLAGS;
+    button.dwFlags = has_track_ ? THBF_ENABLED : THBF_DISABLED;
+    wcscpy_s(button.szTip, labels[i]);
+    button.hIcon = static_cast<HICON>(LoadImageW(
+        GetModuleHandle(nullptr), MAKEINTRESOURCEW(icons[i]), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+  }
+  if (thumbnail_added_) {
+    taskbar_->ThumbBarUpdateButtons(GetHandle(), 3, buttons);
+  } else {
+    thumbnail_added_ = SUCCEEDED(taskbar_->ThumbBarAddButtons(GetHandle(), 3, buttons));
+  }
 }
 
 void FlutterWindow::RegisterTray() {
@@ -144,6 +175,17 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == kButtonCreated) {
+    thumbnail_ready_ = true;
+    thumbnail_added_ = false;
+    UpdateThumbnail();
+  }
+  if (message == WM_COMMAND && HIWORD(wparam) == THBN_CLICKED && tray_channel_) {
+    const UINT index = static_cast<UINT>(LOWORD(wparam)) - kPrevious;
+    const char* commands[] = {"previous", "toggle", "next"};
+    if (index < 3 && has_track_) tray_channel_->InvokeMethod(commands[index], nullptr);
+    return 0;
+  }
   if (message == kTaskbarCreated && tray_.hWnd) RegisterTray();
   if (tray_ready_) {
     if (message == WM_CLOSE && (tray_options_ & kClose)) {

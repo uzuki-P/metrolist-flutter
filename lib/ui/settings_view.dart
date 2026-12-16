@@ -27,7 +27,19 @@ class _SettingsViewState extends State<SettingsView> {
       'playback',
       Icons.play_arrow_rounded,
       'Player and audio',
-      'Autoplay, shuffle, repeat and queue',
+      'Autoplay, shuffle, repeat, queue, seek and taskbar',
+    ),
+    (
+      'layout',
+      Icons.dashboard_outlined,
+      'Layout and library',
+      'Density, navigation, titles, playlists and search',
+    ),
+    (
+      'lyrics',
+      Icons.lyrics_outlined,
+      'Lyrics',
+      'Text size, spacing, auto-scroll, tap to seek and captions',
     ),
     (
       'account',
@@ -193,6 +205,8 @@ class _SettingsViewState extends State<SettingsView> {
                                 const {
                                   'appearance': 'Interface',
                                   'playback': 'Playback',
+                                  'layout': 'Workspace',
+                                  'lyrics': 'Player',
                                   'account': 'Storage & data',
                                   'about': 'Application',
                                 }[item.$1]!,
@@ -297,6 +311,174 @@ class _SettingsViewState extends State<SettingsView> {
     ColorScheme cs,
     String selected,
   ) {
+    Widget flag(
+      String key,
+      String title,
+      String description,
+      bool value, {
+      bool first = false,
+      bool last = false,
+    }) => _option(
+      title,
+      description,
+      value,
+      (v) => c.send('preference $key $v'),
+      first: first,
+      last: last,
+    );
+    Widget choice(
+      String key,
+      String title,
+      num value,
+      List<num> values,
+      String suffix, {
+      num divisor = 1,
+      bool first = false,
+      bool last = false,
+    }) {
+      final options = {...values, value}.toList()..sort();
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: _SettingsGroupedRow(
+          title: title,
+          isFirst: first,
+          isLast: last,
+          trailing: DropdownButton<num>(
+            value: value,
+            underline: const SizedBox.shrink(),
+            items: [
+              for (final v in options)
+                DropdownMenuItem(value: v, child: Text('$v$suffix')),
+            ],
+            onChanged: (v) {
+              if (v != null) {
+                c.send('preference $key ${divisor == 1 ? v : v / divisor}');
+              }
+            },
+          ),
+        ),
+      );
+    }
+
+    if (selected == 'layout') {
+      return ListView(
+        key: const PageStorageKey('layout'),
+        children: [
+          _groupHeader(cs, 'Workspace'),
+          choice(
+            'density',
+            'Display density',
+            (c.density * 100).round(),
+            [75, 85, 90, 100, 110, 115, 125, 150, 175, 200],
+            '%',
+            divisor: 100,
+            first: true,
+          ),
+          flag(
+            'bottomNav',
+            'Bottom navigation',
+            'Keep navigation below the player on wide screens',
+            c.bottomNav,
+          ),
+          flag(
+            'floatingSearch',
+            'Floating search',
+            'Use a floating search field',
+            c.floatingSearch,
+          ),
+          flag(
+            'multiline',
+            'Multiline titles',
+            'Allow long song titles to wrap',
+            c.multiline,
+            last: true,
+          ),
+          _groupHeader(cs, 'Library'),
+          flag(
+            'showLiked',
+            'Liked songs',
+            'Show favorites in Playlists',
+            c.showLiked,
+            first: true,
+          ),
+          flag(
+            'showDownloads',
+            'Downloads',
+            'Show offline songs in Playlists',
+            c.showDownloads,
+            last: true,
+          ),
+          _groupHeader(cs, 'Search privacy'),
+          flag(
+            'pauseSearch',
+            'Pause search history',
+            'Stop saving new searches',
+            c.pauseSearch,
+            first: true,
+          ),
+          flag(
+            'hideRecent',
+            'Hide recent searches',
+            'Keep past searches out of suggestions',
+            c.hideRecent,
+            last: true,
+          ),
+        ],
+      );
+    }
+    if (selected == 'lyrics') {
+      return ListView(
+        key: const PageStorageKey('lyrics'),
+        children: [
+          _groupHeader(cs, 'Synced lyrics'),
+          choice(
+            'lyricsSize',
+            'Text size',
+            (c.lyricsScale * 36).round(),
+            [16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72],
+            ' sp',
+            first: true,
+          ),
+          choice(
+            'lineSpacing',
+            'Line spacing',
+            (c.lyricsSpacing * 100).round(),
+            [100, 110, 120, 130, 140, 150, 175, 200],
+            '%',
+            divisor: 100,
+          ),
+          flag(
+            'autoScroll',
+            'Auto-scroll',
+            'Follow the current lyric',
+            c.lyricsAutoScroll,
+          ),
+          flag('tapSeek', 'Click to seek', 'Jump to a synced line', c.tapSeek),
+          flag(
+            'neutralLyrics',
+            'Neutral colors',
+            'Use neutral text for lyrics',
+            c.neutralLyrics,
+            last: true,
+          ),
+          _groupHeader(cs, 'Now playing'),
+          flag(
+            'caption',
+            'Show active lyric',
+            'Show the current line on the player',
+            c.showCaption,
+            first: true,
+          ),
+          flag(
+            'captionTop',
+            'Lyrics above artwork',
+            'Move the current line above the cover',
+            c.captionTop,
+            last: true,
+          ),
+        ],
+      );
+    }
     if (selected == 'appearance') {
       return ListView(
         padding: const EdgeInsets.only(bottom: 24),
@@ -389,6 +571,31 @@ class _SettingsViewState extends State<SettingsView> {
       return ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
+          _groupHeader(cs, 'Seek bar'),
+          choice(
+            'seekSeconds',
+            'Seek interval',
+            c.seekSeconds,
+            [5, 10, 15, 20, 30, 60],
+            ' s',
+            first: true,
+          ),
+          choice(
+            'thickness',
+            'Track thickness',
+            c.trackThickness,
+            [2, 3, 4, 5, 6, 7, 8, 9, 10],
+            ' dp',
+            last: !c.supportsTray,
+          ),
+          if (c.supportsTray)
+            flag(
+              'taskbar',
+              'Taskbar progress',
+              'Show track progress on the Windows taskbar',
+              c.taskbarProgress,
+              last: true,
+            ),
           _groupHeader(cs, 'Playback'),
           _SettingsGroupedRow(
             isFirst: true,
@@ -525,7 +732,7 @@ class _SettingsViewState extends State<SettingsView> {
         const _SettingsGroupedRow(
           isFirst: true,
           isLast: true,
-          title: 'Metrolist Flutter 14.2.15',
+          title: 'Metrolist Flutter 14.2.16',
           subtitle:
               'Flutter 3.38.10 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
         ),
