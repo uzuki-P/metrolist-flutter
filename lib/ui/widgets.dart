@@ -1035,12 +1035,22 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
   int _programmaticScrolls = 0;
   int _lastScrolledActive = -2;
   double _viewportHeight = 0;
+  bool _pointerDown = false;
+
+  // v14 LYRICS_SHARE_LINE_LIMIT.
+  static const _selectionLimit = 5;
+  final Set<int> _selected = {};
+  bool _limitReached = false;
+  final Map<int, FocusNode> _lineFocus = {};
 
   bool get _isSynced => widget.lines.any((l) => l.timeMs >= 0);
 
   @override
   void initState() {
     super.initState();
+    // Runs before focused shortcuts, so Escape cancels the selection before
+    // any page or side sheet closes, wherever focus currently is.
+    FocusManager.instance.addEarlyKeyEventHandler(_handleSelectionKey);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _scheduleAutoScroll(forceJump: true);
     });
@@ -1049,6 +1059,16 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
   @override
   void didUpdateWidget(covariant SyncedLyricsList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.trackKey != widget.trackKey ||
+        oldWidget.tapSeek != widget.tapSeek ||
+        (!identical(oldWidget.lines, widget.lines) &&
+            (oldWidget.lines.length != widget.lines.length ||
+                _selected.any(
+                  (i) => oldWidget.lines[i].text != widget.lines[i].text,
+                )))) {
+      _selected.clear();
+      _limitReached = false;
+    }
     if (oldWidget.autoScroll != widget.autoScroll ||
         oldWidget.trackKey != widget.trackKey ||
         oldWidget.lines.length != widget.lines.length) {
@@ -1077,6 +1097,10 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_handleSelectionKey);
+    for (final node in _lineFocus.values) {
+      node.dispose();
+    }
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -1138,7 +1162,9 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
   }
 
   void _scheduleAutoScroll({bool forceJump = false}) {
-    if (!mounted || !_isSynced || !_autoScrollEnabled) return;
+    if (!mounted || !_isSynced || !_autoScrollEnabled || _selected.isNotEmpty) {
+      return;
+    }
     final active = widget.activeIndex;
     if (active < 0) return;
     if (!forceJump && active == _lastScrolledActive && !_isFirstPass) return;
@@ -1157,7 +1183,7 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
   }
 
   void _pauseAutoScrollFromUser() {
-    if (!_isSynced || !_autoScrollEnabled || _programmaticScrolls > 0) return;
+    if (!_isSynced || !_autoScrollEnabled) return;
     setState(() => _autoScrollEnabled = false);
   }
 
@@ -1169,6 +1195,118 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _scheduleAutoScroll();
     });
+  }
+
+  FocusNode _focusFor(int index) => _lineFocus.putIfAbsent(
+    index,
+    () => FocusNode(debugLabel: 'lyric $index'),
+  );
+
+  int? get _focusedLine {
+    for (final entry in _lineFocus.entries) {
+      if (entry.value.hasPrimaryFocus) return entry.key;
+    }
+    return null;
+  }
+
+  void _toggleSelected(int index) {
+    if (widget.lines[index].text.trim().isEmpty) return;
+    setState(() {
+      _limitReached = false;
+      if (!_selected.remove(index)) {
+        if (_selected.length < _selectionLimit) {
+          _selected.add(index);
+        } else {
+          _limitReached = true;
+        }
+      }
+    });
+    if (_selected.isEmpty) _followAfterSelection();
+  }
+
+  void _clearSelection() {
+    setState(() {
+      _selected.clear();
+      _limitReached = false;
+    });
+    _followAfterSelection();
+  }
+
+  void _followAfterSelection() {
+    if (_autoScrollEnabled) _resumeAutoScroll();
+  }
+
+  Future<void> _copy(Iterable<int> indices) async {
+    final sorted = indices.toList()..sort();
+    final text = sorted.map((i) => widget.lines[i].text).join('\n');
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    if (_selected.isNotEmpty) _clearSelection();
+    messenger?.showSnackBar(
+      const SnackBar(
+        content: Text('Lyrics copied'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  KeyEventResult _handleSelectionKey(KeyEvent event) {
+    if (_selected.isEmpty ||
+        event is! KeyDownEvent ||
+        !(ModalRoute.of(context)?.isCurrent ?? true) ||
+        FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<EditableText>() !=
+            null) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      _clearSelection();
+    } else if (event.logicalKey == LogicalKeyboardKey.keyC &&
+        (keyboard.isControlPressed || keyboard.isMetaPressed)) {
+      _copy(_selected);
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// Keys for a focused line. They take priority over the shell's playback
+  /// keys (Space, up and down) only while a lyric line has focus.
+  KeyEventResult _handleLineKey(FocusNode _, KeyEvent event) {
+    final index = _focusedLine;
+    if (index == null || event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+      if (key != LogicalKeyboardKey.keyC) return KeyEventResult.ignored;
+      _copy([index]);
+    } else if (key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown) {
+      final step = key == LogicalKeyboardKey.arrowUp ? -1 : 1;
+      var next = index + step;
+      while (next >= 0 &&
+          next < widget.lines.length &&
+          widget.lines[next].text.trim().isEmpty) {
+        next += step;
+      }
+      if (next >= 0 && next < widget.lines.length) {
+        _pauseAutoScrollFromUser();
+        _focusFor(next).requestFocus();
+        final lineContext = _lineKeys[widget.lines[next].index]?.currentContext;
+        if (lineContext != null) {
+          Scrollable.ensureVisible(lineContext, alignment: 0.5);
+        }
+      }
+    } else if (key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.contextMenu ||
+        (key == LogicalKeyboardKey.f10 && keyboard.isShiftPressed)) {
+      if (event is KeyDownEvent) _toggleSelected(index);
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
   }
 
   @override
@@ -1224,11 +1362,18 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
         final verticalPad = _isSynced ? (vh * 0.40).clamp(48.0, 260.0) : 24.0;
         final fadeStop = widget.compact ? 0.08 : 0.14;
         final showResumePill =
-            widget.autoScroll && !_autoScrollEnabled && _isSynced;
+            widget.autoScroll &&
+            !_autoScrollEnabled &&
+            _isSynced &&
+            _selected.isEmpty;
 
         return Stack(
           children: [
             Listener(
+              // A scrollbar thumb drag only reports plain scroll updates.
+              onPointerDown: (_) => _pointerDown = true,
+              onPointerUp: (_) => _pointerDown = false,
+              onPointerCancel: (_) => _pointerDown = false,
               onPointerSignal: (event) {
                 if (event is PointerScrollEvent &&
                     event.scrollDelta.dy.abs() > 0.5) {
@@ -1241,7 +1386,8 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
                       notification.direction != ScrollDirection.idle) {
                     _pauseAutoScrollFromUser();
                   } else if (notification is ScrollUpdateNotification &&
-                      notification.dragDetails != null) {
+                      (notification.dragDetails != null ||
+                          (_pointerDown && _programmaticScrolls == 0))) {
                     _pauseAutoScrollFromUser();
                   }
                   return false;
@@ -1259,31 +1405,43 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
                     stops: [0.0, fadeStop, 1.0 - fadeStop, 1.0],
                   ).createShader(rect),
                   blendMode: BlendMode.dstIn,
-                  child: SingleChildScrollView(
-                    controller: _scrollCtrl,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: widget.compact ? 4 : 8,
-                      vertical: verticalPad,
-                    ),
-                    child: RepaintBoundary(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (var i = 0; i < widget.lines.length; i++)
-                            _buildLine(
-                              context,
-                              cs: cs,
-                              line: widget.lines[i],
-                              listIdx: i,
-                              reduced: reduced,
-                            ),
-                        ],
+                  child: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: _handleLineKey,
+                    child: SingleChildScrollView(
+                      controller: _scrollCtrl,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: widget.compact ? 4 : 8,
+                        vertical: verticalPad,
+                      ),
+                      child: RepaintBoundary(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (var i = 0; i < widget.lines.length; i++)
+                              _buildLine(
+                                context,
+                                cs: cs,
+                                line: widget.lines[i],
+                                listIdx: i,
+                                reduced: reduced,
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
+            if (_selected.isNotEmpty)
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 8,
+                child: _buildSelectionBar(cs),
+              ),
             // Animated auto-scroll resume pill matching v14 LyricsView.kt
             Positioned(
               left: 0,
@@ -1333,6 +1491,47 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
     );
   }
 
+  Widget _buildSelectionBar(ColorScheme cs) {
+    return Material(
+      color: cs.surfaceContainerHigh,
+      elevation: 6,
+      borderRadius: BorderRadius.circular(24),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _limitReached
+                    ? 'You can select up to $_selectionLimit lines'
+                    : '${_selected.length}/$_selectionLimit selected',
+                style: TextStyle(color: _limitReached ? cs.error : null),
+              ),
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton(
+                  onPressed: _clearSelection,
+                  child: const Text('Cancel'),
+                ),
+                TextButton.icon(
+                  onPressed: () => _copy(_selected),
+                  icon: const Icon(Icons.copy_rounded, size: 18),
+                  label: const Text('Copy'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildLine(
     BuildContext context, {
     required ColorScheme cs,
@@ -1350,7 +1549,7 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
       textAlpha = 0.88;
     } else if (isActive) {
       textAlpha = 1.0;
-    } else if (!_autoScrollEnabled) {
+    } else if (!_autoScrollEnabled || _selected.isNotEmpty) {
       textAlpha = 0.80;
     } else if (distance == 1) {
       textAlpha = 0.64;
@@ -1365,6 +1564,9 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
     final textColor = isActive
         ? (widget.neutral ? cs.onSurface : cs.primary)
         : cs.onSurface.withValues(alpha: textAlpha);
+    final selected = _selected.contains(listIdx);
+    final selectable = line.text.trim().isNotEmpty;
+    final seekable = widget.tapSeek && line.timeMs >= 0;
 
     return Padding(
       key: _keyFor(line.index),
@@ -1372,15 +1574,33 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
+          focusNode: selectable ? _focusFor(listIdx) : null,
+          onFocusChange: (focused) {
+            if (focused &&
+                HardwareKeyboard.instance.isLogicalKeyPressed(
+                  LogicalKeyboardKey.tab,
+                )) {
+              _pauseAutoScrollFromUser();
+            }
+          },
           borderRadius: BorderRadius.circular(14),
-          onTap: widget.tapSeek && line.timeMs >= 0
+          onTap: _selected.isNotEmpty && selectable
+              ? () => _toggleSelected(listIdx)
+              : seekable
               ? () {
                   widget.onSeek(line.timeMs);
                   if (widget.autoScroll && !_autoScrollEnabled) {
                     _resumeAutoScroll();
                   }
                 }
+              // v14: with click to seek off, a click starts a selection.
+              : selectable && _isSynced
+              ? () => _toggleSelected(listIdx)
               : null,
+          onLongPress: selectable && !selected
+              ? () => _toggleSelected(listIdx)
+              : null,
+          onSecondaryTap: selectable ? () => _toggleSelected(listIdx) : null,
           child: AnimatedContainer(
             duration: MetrolistMotion.duration(
               context,
@@ -1395,7 +1615,9 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
               vertical: widget.compact ? 10 : 12,
             ),
             decoration: BoxDecoration(
-              color: isActive && !widget.neutral
+              color: selected
+                  ? cs.primary.withValues(alpha: 0.2)
+                  : isActive && !widget.neutral
                   ? cs.secondaryContainer.withValues(alpha: 0.48)
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(14),
@@ -1422,13 +1644,20 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
                   context,
                   MetrolistMotion.fastEffectsCurve,
                 ),
-                style: TextStyle(
-                  fontSize: isActive ? activeSize : baseSize,
-                  height: widget.lineSpacing,
-                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
-                  color: textColor,
+                style: TextStyle(height: widget.lineSpacing, color: textColor),
+                // Size and weight change at once: one text layout per line
+                // change. Only colour and scale animate (paint only).
+                child: Semantics(
+                  selected: selected,
+                  child: Text(
+                    line.text,
+                    textAlign: widget.textAlign,
+                    style: TextStyle(
+                      fontSize: isActive ? activeSize : baseSize,
+                      fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                    ),
+                  ),
                 ),
-                child: Text(line.text, textAlign: widget.textAlign),
               ),
             ),
           ),

@@ -38,7 +38,31 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(), "metrolist/tray",
       &flutter::StandardMethodCodec::GetInstance());
   tray_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
-    if (call.method_name() == "configure" && call.arguments()) {
+    if (call.method_name() == "fullscreen" && call.arguments()) {
+      HWND hwnd = GetHandle();
+      const bool enter = std::get<bool>(*call.arguments());
+      if (enter && !fullscreen_) {
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        placement_.length = sizeof(placement_);
+        if (GetWindowPlacement(hwnd, &placement_) &&
+            GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+          const RECT& r = monitor.rcMonitor;
+          saved_style_ = GetWindowLongPtr(hwnd, GWL_STYLE);
+          SetWindowLongPtr(hwnd, GWL_STYLE, saved_style_ & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
+          fullscreen_ = SetWindowPos(hwnd, HWND_TOP, r.left, r.top,
+              r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER) != FALSE;
+          if (!fullscreen_) SetWindowLongPtr(hwnd, GWL_STYLE, saved_style_);
+        }
+      } else if (!enter && fullscreen_) {
+        SetWindowLongPtr(hwnd, GWL_STYLE, saved_style_);
+        SetWindowPlacement(hwnd, &placement_);
+        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        fullscreen_ = false;
+      }
+      result->Success(flutter::EncodableValue(fullscreen_));
+    } else if (call.method_name() == "configure" && call.arguments()) {
       tray_options_ = std::get<int32_t>(*call.arguments());
       if (!tray_ready_) RegisterTray();
       result->Success(flutter::EncodableValue(tray_ready_));

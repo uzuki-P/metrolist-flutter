@@ -118,7 +118,54 @@ public class Test {
       Send("sheet queue");Wait("queue",null);
       Send("collection 17 play mix "+artistId);
       Check(List(Wait("queue",null),"queue").Length>0,"artist mix");
-      Send("pause");
+      Send("sheet none");
+      Send("queueLock true");
+      var queue=List(View(18,"queue"),"queue").Cast<Dict>().ToArray();
+      Check(queue.Length>=3,"queue loaded");
+      string first=queue[0]["key"].ToString(),second=queue[1]["key"].ToString();
+      Send("move "+first+" "+second);
+      Send("queueRemove "+second);
+      Send("queueClear");
+      var locked=List(View(19,"queue"),"queue").Cast<Dict>().ToArray();
+      Check(locked.Select(x=>x["key"]).SequenceEqual(queue.Select(x=>x["key"])),"queue lock guards edits");
+      Send("queueLock false");
+      Send("move "+second+" "+first);
+      var moved=List(View(20,"queue"),"queue").Cast<Dict>().ToArray();
+      Check(moved[0]["key"].ToString()==second && moved[1]["key"].ToString()==first,"reorder by occurrence");
+      Send("queueRemove "+first);
+      var remaining=List(View(21,"queue"),"queue").Cast<Dict>().ToArray();
+      Check(remaining.Length==queue.Length-1 && !remaining.Any(x=>x["key"].ToString()==first),"remove by occurrence");
+      Send("queuePlay "+second);
+      Send("view 22 now_playing");
+      var lines=Wait("sheetLines",null);
+      Check(lines.ContainsKey("waiting"),"now playing requests lyrics without drawer");
+      Send("queueSave Queue test");
+      var lists=List(Wait("playlists",null),"playlists").Cast<Dict>().ToList();
+      Check((bool)Wait("queueSaved",null)["queueSaved"],"save queue");
+      var saved=lists.FindIndex(x=>(string)x["title"]=="Queue test");
+      Check(saved>=0,"saved playlist listed");
+      var rows=List(View(23,"playlist "+saved),"results").Cast<Dict>();
+      Check(rows.Select(Id).SequenceEqual(remaining.Select(Id)),"saved playlist order");
+      Send("queueClear");
+      Check(List(View(24,"queue"),"queue").Length==0,"clear queue");
+      var source=List(View(25,"search 0 ed sheeran"),"results").Cast<Dict>().ToArray();
+      Send("sheet queue");Wait("queue",null);
+      Send("collection 25 play shelf 0,1,0,2");
+      var duplicates=List(Wait("queue",null),"queue").Cast<Dict>().ToArray();
+      Check(duplicates.Length>=4 && Id(duplicates[0])==Id(source[0]) &&
+          Id(duplicates[0])==Id(duplicates[2]) &&
+          !duplicates[0]["key"].Equals(duplicates[2]["key"]),"distinct duplicate occurrences");
+      Send("queueSave Duplicate test");
+      var snapshots=List(Wait("playlists",null),"playlists").Cast<Dict>().ToList();
+      Check((bool)Wait("queueSaved",null)["queueSaved"],"save repeated tracks");
+      int duplicateList=snapshots.FindIndex(x=>(string)x["title"]=="Duplicate test");
+      var restored=List(View(26,"playlist "+duplicateList),"results").Cast<Dict>();
+      Check(restored.Take(4).Select(Id).SequenceEqual(duplicates.Take(4).Select(Id)),"repeated tracks persist in order");
+      Send("queueRemove "+duplicates[2]["key"]);
+      var afterRemove=List(View(27,"queue"),"queue").Cast<Dict>().ToArray();
+      Check(afterRemove[0]["key"].Equals(duplicates[0]["key"]) &&
+          !afterRemove.Any(x=>x["key"].Equals(duplicates[2]["key"])),"only requested duplicate removed");
+      Send("queueClear");
       Log("DONE");
     }catch(Exception ex){Log("FAIL "+ex.ToString());}
     GC.KeepAlive(timer);

@@ -333,7 +333,7 @@ void main() {
       expect(ctrl.commands.last, 'seek 90000');
       expect(notifyCount, 1);
 
-      // Now Playing route still notifies on lyric transitions so artwork caption updates.
+      // Now Playing updates lyrics without rebuilding the player.
       ctrl.open('now_playing', 'Now playing');
       ctrl.sheetLyrics = _makeLyrics(10);
       ctrl.sideSheet = 'lyrics';
@@ -345,8 +345,14 @@ void main() {
       ctrl.handleEvent(_playbackSnapshot(positionMs: 5500));
       await tester.pump();
       expect(ctrl.activeLyricIndex, 5);
-      expect(notifyCount, greaterThan(beforeNowPlayingNotify));
-      expect(counts[NowPlayingView] ?? 0, greaterThan(beforeNowPlayingBuilds));
+      expect(
+        tester
+            .widgetList<SyncedLyricsList>(find.byType(SyncedLyricsList))
+            .any((list) => list.activeIndex == 5),
+        isTrue,
+      );
+      expect(notifyCount, beforeNowPlayingNotify);
+      expect(counts[NowPlayingView] ?? 0, beforeNowPlayingBuilds);
 
       await tester.pumpWidget(const SizedBox.shrink());
     },

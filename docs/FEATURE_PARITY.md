@@ -1,7 +1,7 @@
 # Flutter desktop and Metrolist+ v14
 
 This document tracks the Flutter client separately from the Go client. The engine uses the repository revision pinned in scripts/prepare.
-See the [Windows captures and shortcut checks](WINDOWS_AUDIT.md), [interaction inventory](V14_INTERACTIONS.md) and [performance measurements](PLAYBACK_PERFORMANCE.md). The audit uses 14.2.16 as the baseline. See [Phase 3](PHASE_3.md) for 14.2.19 and [Phase 4](PHASE_4.md) for 14.2.21.
+See the [Windows captures and shortcut checks](WINDOWS_AUDIT.md), [interaction inventory](V14_INTERACTIONS.md) and [performance measurements](PLAYBACK_PERFORMANCE.md). The audit uses 14.2.16 as the baseline. See [Phase 3](PHASE_3.md) for 14.2.19, [Phase 4](PHASE_4.md) for 14.2.21 and [Phase 5](PHASE_5.md) for 14.2.24.
 
 
 | Area | Available | Limits and checks |
@@ -12,6 +12,9 @@ See the [Windows captures and shortcut checks](WINDOWS_AUDIT.md), [interaction i
 | Library | All, Playlists, Artists, Albums, Downloaded, Liked, Tracks, My Top 100, Cached and Uploaded | Upload sync needs a signed-in test. |
 | Albums and artists | Favorites, credits, versions, Subscribe, Mix and About | Versions and descriptions depend on available metadata. Remote sync needs an account. |
 | Quick settings | Appearance, motion, tray, playback, layout, library, search privacy, lyrics, account and shortcuts | Advanced settings and integrations open the original desktop screens in the engine. |
+| Player | Docked and expanded controls, track menus, artist and album links, fullscreen, shortcuts dialog, artwork lyrics | Video opens in a separate engine window. Metadata and playable streams depend on the provider. |
+| Queue | Reorder by drag or keyboard, remove by occurrence, lock, clear, scroll to playing, save in order | Saving creates a local playlist. |
+| Lyrics | Synced scrolling, manual pause and resume, seek, selection, copy | Up to five lines. Timing depends on the source. |
 | Windows | Notification icon, tray playback, taskbar progress and thumbnail playback controls | Progress is optional. Thumbnail controls use the playback state independently of the progress preference. |
 | Backups | Account import from Quick settings and full profile restore in Settings | Use an isolated profile when testing restoration. Account import does not restore playlists. |
 | Integrations | v14 integration settings | Live authenticated service checks need test accounts. |

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
+import 'package:metrolist_flutter/ui/now_playing_view.dart' show TrackLink;
 import 'package:metrolist_flutter/ui/widgets.dart';
 
 class BottomPlayer extends StatelessWidget {
@@ -193,7 +194,7 @@ class BottomPlayer extends StatelessWidget {
   }) {
     final controlsHeight = isWide ? 48.0 : 44.0;
     final controlsMaxWidth = isWide ? 280.0 : 210.0;
-    final useCompactRightCluster = width < 760.0;
+    final useCompactRightCluster = width < 780.0;
 
     return SizedBox(
       height: 56,
@@ -290,13 +291,30 @@ class BottomPlayer extends StatelessWidget {
                       onTap: () => ctrl.send('repeat'),
                     ),
                     const SizedBox(width: 3),
-                    _VolumePopoverButton(ctrl: ctrl, position: 2),
+                    _VolumePopoverButton(ctrl: ctrl, position: 1),
+                    if (isWide) ...[
+                      const SizedBox(width: 3),
+                      ConnectedSegmentButton(
+                        icon: ctrl.fullscreen
+                            ? Icons.fullscreen_exit_rounded
+                            : Icons.fullscreen_rounded,
+                        tooltip: _fullscreenLabel(ctrl),
+                        active: ctrl.fullscreen,
+                        position: 1,
+                        onTap: ctrl.toggleFullscreen,
+                      ),
+                    ],
                   ] else ...[
                     const SizedBox(width: 3),
                     _VolumePopoverButton(ctrl: ctrl, position: 1),
-                    const SizedBox(width: 3),
-                    _OverflowClusterMenu(ctrl: ctrl, hasTrack: hasTrack),
                   ],
+                  const SizedBox(width: 3),
+                  _OverflowClusterMenu(
+                    ctrl: ctrl,
+                    hasTrack: hasTrack,
+                    compactCluster: useCompactRightCluster,
+                    showFullscreen: !isWide,
+                  ),
                 ],
               ),
             ),
@@ -306,6 +324,37 @@ class BottomPlayer extends StatelessWidget {
     );
   }
 }
+
+String _fullscreenLabel(MetrolistController ctrl) => ctrl.fullscreen
+    ? ctrl.label('exit_fullscreen', 'Exit fullscreen')
+    : ctrl.label('fullscreen', 'Fullscreen');
+
+Widget _fullscreenItem(MetrolistController ctrl) => MenuItemButton(
+  leadingIcon: Icon(
+    ctrl.fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+    size: 18,
+  ),
+  onPressed: ctrl.toggleFullscreen,
+  child: Text(_fullscreenLabel(ctrl)),
+);
+
+/// [context] must outlive the menu that holds this item.
+Widget _songOptionsItem(BuildContext context, MetrolistController ctrl) =>
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.more_vert_rounded, size: 18),
+      onPressed: () {
+        final box = context.findRenderObject();
+        if (box is RenderBox && box.hasSize) {
+          showSongContextMenu(
+            context,
+            box.localToGlobal(box.size.center(Offset.zero)),
+            ctrl,
+            ctrl.track,
+          );
+        }
+      },
+      child: Text(ctrl.label('song_options', 'Song options')),
+    );
 
 class _TrackInfoCluster extends StatefulWidget {
   const _TrackInfoCluster({
@@ -341,7 +390,7 @@ class _TrackInfoClusterState extends State<_TrackInfoCluster> {
               : c.label('now_playing', 'Now playing'));
     final trackIdentity = '${c.track.id}:${c.track.title}:${c.loading}';
 
-    return Row(
+    final cluster = Row(
       children: [
         // Artwork with v14 hover expand scrim + arrow
         MouseRegion(
@@ -446,10 +495,14 @@ class _TrackInfoClusterState extends State<_TrackInfoCluster> {
                       ),
                     ),
                     if (c.track.artist.isNotEmpty)
-                      Text(
-                        c.track.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      TrackLink(
+                        text: c.track.artist,
+                        onTap: c.track.artistId.isEmpty
+                            ? null
+                            : () => c.open(
+                                'artist ${c.track.artistId}',
+                                c.track.artist,
+                              ),
                         style: TextStyle(
                           fontSize: widget.compactTypography ? 11.5 : 12.5,
                           color: cs.onSurfaceVariant,
@@ -462,6 +515,11 @@ class _TrackInfoClusterState extends State<_TrackInfoCluster> {
           ),
         ),
       ],
+    );
+    if (!widget.hasTrack) return cluster;
+    return MediaMenuTarget(
+      open: (pos) => showSongContextMenu(context, pos, c, c.track),
+      child: cluster,
     );
   }
 }
@@ -677,8 +735,11 @@ class _CompactMoreMenuButton extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final reduced = MetrolistMotion.isReducedMotion(context);
 
+    // Menu rows are 48 tall; keep the whole menu above the docked player.
+    final rows = ctrl.track.id.isNotEmpty ? 9 : 8;
+
     return MenuAnchor(
-      alignmentOffset: const Offset(-168, -280),
+      alignmentOffset: Offset(-168, -(rows * 48.0 + 8 + 12 + 40)),
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(cs.surface),
         shape: WidgetStatePropertyAll(
@@ -752,6 +813,8 @@ class _CompactMoreMenuButton extends StatelessWidget {
                 : 'Mute (${(ctrl.volume * 100).round()}%)',
           ),
         ),
+        _fullscreenItem(ctrl),
+        if (ctrl.track.id.isNotEmpty) _songOptionsItem(context, ctrl),
       ],
       builder: (context, menuCtrl, _) {
         final expanded = menuCtrl.isOpen;
@@ -806,16 +869,27 @@ class _CompactMoreMenuButton extends StatelessWidget {
 }
 
 class _OverflowClusterMenu extends StatelessWidget {
-  const _OverflowClusterMenu({required this.ctrl, required this.hasTrack});
+  const _OverflowClusterMenu({
+    required this.ctrl,
+    required this.hasTrack,
+    required this.compactCluster,
+    required this.showFullscreen,
+  });
 
   final MetrolistController ctrl;
   final bool hasTrack;
+  final bool compactCluster;
+  final bool showFullscreen;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final rows =
+        (compactCluster ? (hasTrack ? 3 : 2) : 0) +
+        (showFullscreen ? 1 : 0) +
+        (hasTrack ? 1 : 0);
     return MenuAnchor(
-      alignmentOffset: const Offset(-140, -170),
+      alignmentOffset: Offset(-140, -(rows * 48.0 + 12 + 40)),
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(cs.surface),
         shape: WidgetStatePropertyAll(
@@ -826,7 +900,7 @@ class _OverflowClusterMenu extends StatelessWidget {
         ),
       ),
       menuChildren: [
-        if (hasTrack)
+        if (compactCluster && hasTrack)
           MenuItemButton(
             leadingIcon: Icon(
               ctrl.liked
@@ -842,31 +916,37 @@ class _OverflowClusterMenu extends StatelessWidget {
                   : ctrl.label('action_like', 'Like'),
             ),
           ),
-        MenuItemButton(
-          leadingIcon: Icon(
-            Icons.shuffle_rounded,
-            size: 18,
-            color: ctrl.shuffle ? cs.primary : null,
+        if (compactCluster) ...[
+          MenuItemButton(
+            leadingIcon: Icon(
+              Icons.shuffle_rounded,
+              size: 18,
+              color: ctrl.shuffle ? cs.primary : null,
+            ),
+            onPressed: () => ctrl.send('shuffle'),
+            child: Text(ctrl.label('shuffle', 'Shuffle')),
           ),
-          onPressed: () => ctrl.send('shuffle'),
-          child: Text(ctrl.label('shuffle', 'Shuffle')),
-        ),
-        MenuItemButton(
-          leadingIcon: Icon(
-            ctrl.repeat == 'ONE'
-                ? Icons.repeat_one_rounded
-                : Icons.repeat_rounded,
-            size: 18,
-            color: ctrl.repeat != 'OFF' ? cs.primary : null,
+          MenuItemButton(
+            leadingIcon: Icon(
+              ctrl.repeat == 'ONE'
+                  ? Icons.repeat_one_rounded
+                  : Icons.repeat_rounded,
+              size: 18,
+              color: ctrl.repeat != 'OFF' ? cs.primary : null,
+            ),
+            onPressed: () => ctrl.send('repeat'),
+            child: Text(ctrl.label('repeat', 'Repeat')),
           ),
-          onPressed: () => ctrl.send('repeat'),
-          child: Text(ctrl.label('repeat', 'Repeat')),
-        ),
+        ],
+        if (showFullscreen) _fullscreenItem(ctrl),
+        if (hasTrack) _songOptionsItem(context, ctrl),
       ],
       builder: (context, menuCtrl, _) => ConnectedSegmentButton(
         icon: Icons.more_horiz_rounded,
         tooltip: ctrl.label('more', 'More'),
-        active: menuCtrl.isOpen || ctrl.shuffle || ctrl.repeat != 'OFF',
+        active:
+            menuCtrl.isOpen ||
+            (compactCluster && (ctrl.shuffle || ctrl.repeat != 'OFF')),
         position: 2,
         onTap: () => menuCtrl.isOpen ? menuCtrl.close() : menuCtrl.open(),
       ),

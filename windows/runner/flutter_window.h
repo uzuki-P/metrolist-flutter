@@ -28,6 +28,9 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  WINDOWPLACEMENT placement_{};
+  LONG_PTR saved_style_ = 0;
+  bool fullscreen_ = false;
   void RegisterTray();
   void UpdateThumbnail();
   bool thumbnail_ready_ = false;

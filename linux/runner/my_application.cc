@@ -58,6 +58,24 @@ static void my_application_activate(GApplication* application) {
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  g_autoptr(FlMethodChannel) channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "metrolist/tray", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(channel,
+      [](FlMethodChannel*, FlMethodCall* call, gpointer data) {
+        if (g_strcmp0(fl_method_call_get_name(call), "fullscreen") != 0) {
+          fl_method_call_respond_not_implemented(call, nullptr);
+          return;
+        }
+        FlValue* value = fl_method_call_get_args(call);
+        if (fl_value_get_bool(value)) {
+          gtk_window_fullscreen(GTK_WINDOW(data));
+        } else {
+          gtk_window_unfullscreen(GTK_WINDOW(data));
+        }
+        fl_method_call_respond_success(call, value, nullptr);
+      }, window, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

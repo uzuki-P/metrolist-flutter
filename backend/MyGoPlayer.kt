@@ -13,6 +13,9 @@ import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.refreshUploadedSongs
 import com.metrolist.shared.db.entities.PlaylistEntity
+import com.metrolist.shared.db.entities.PlaylistSongMap
+import com.metrolist.shared.db.upsertHistorySong
+import com.metrolist.shared.db.withDatabaseTransaction
 import com.metrolist.shared.playlist.moveSongInStoredPlaylist
 import com.metrolist.shared.playlist.addSongToStoredPlaylist
 import com.metrolist.shared.playlist.removeSongsFromStoredPlaylist
@@ -340,7 +343,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     put("queue", buildJsonArray { queue.entries.forEach { add(it.song.summary(it.key)) } })
                 }.toString())
             } else if (!wantQueue) lastQueue = null
-            val wantLyrics = mode == "lyrics" || sideSheet == "lyrics"
+            val wantLyrics = mode == "now_playing" || mode == "lyrics" || sideSheet == "lyrics"
             if (wantLyrics) {
                 if (track != null && requestedLyrics != track.id) {
                     requestedLyrics = track.id
@@ -348,7 +351,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                 }
                 val entries = LyricsState.currentLyricsEntries
                 val offset = LyricsUtils.combinedLyricsOffsetMs(LyricsState.currentLyricsOffsetMs, Settings.shared.globalLyricsOffsetMs)
-                val signature = Triple(track?.id, entries, LyricsState.isLyricsLoading)
+                val signature = Triple(track?.id to offset, entries, LyricsState.isLyricsLoading)
                 if (lastLyrics != signature) {
                     lastLyrics = signature
                     val linesJson = buildJsonArray {
@@ -430,7 +433,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         val originalPage = page
                         val originalMode = mode
                         val song = songs.firstOrNull { it.id == id } ?: downloads.firstOrNull { it.id == id }
-                            ?: PlayerState.currentTrack?.takeIf { it.id == id } ?: known[id]
+                            ?: PlayerState.currentTrack?.takeIf { it.id == id } ?: PlayerState.queue.state.value.entries.find { it.song.id == id }?.song ?: known[id]
                         launch {
                             val reply = try {
                                 when (action) {
@@ -760,6 +763,12 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         batch.forEach { known[it.id] = it }
                         DownloadManager.downloadAll(batch)
                     }
+                    "queueDownload" -> {
+                        val key = arg.toLongOrNull() ?: continue
+                        val target = PlayerState.queue.state.value.entries.find { it.key == key }?.song ?: continue
+                        known[target.id] = target
+                        DownloadManager.download(target)
+                    }
                     "download" -> {
                         val key = arg.substringAfter(' ').toLongOrNull() ?: continue
                         if (arg.substringBefore(' ').toIntOrNull() != request) continue
@@ -961,7 +970,9 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         val parts = arg.split(' ', limit = 4)
                         if (parts.size < 3 || parts[0].toIntOrNull() != request) continue
                         val source = if (mode == "downloads") downloads else songs
-                        val song = source.firstOrNull { it.id == parts[1] } ?: known[parts[1]] ?: continue
+                        val song = source.firstOrNull { it.id == parts[1] } ?: PlayerState.currentTrack?.takeIf { it.id == parts[1] }
+                            ?: PlayerState.queue.state.value.entries.find { it.song.id == parts[1] }?.song
+                            ?: known[parts[1]] ?: continue
                         when (parts[2]) {
                             "like" -> {
                                 PlayerState.toggleLike(song)
@@ -996,9 +1007,34 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         sideSheet = if (arg == "queue" || arg == "lyrics") arg else ""
                     }
                     "queuePlay" -> arg.toLongOrNull()?.let { PlayerState.playQueueOccurrence(it, true) }
-                    "queueRemove" -> arg.toLongOrNull()?.let { PlayerState.removeQueueOccurrence(it) }
+                    "video" -> FlutterVideo.toggle()
+                    "queueClear" -> if (!Settings.shared.isQueueLocked) {
+                        val snapshot = PlayerState.queue.snapshots.value
+                        PlayerState.removeQueueItems(PlayerState.queue.state.value.entries.indices.toSet(), snapshot)
+                    }
+                    "queueSave" -> if (arg.isNotBlank()) {
+                        val entries = PlayerState.queue.state.value.entries.toList()
+                        if (entries.isEmpty()) continue
+                        launch {
+                            val saved = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    database.withDatabaseTransaction {
+                                        val entity = PlaylistEntity(name = arg.trim(), isLocal = true, isEditable = true)
+                                        dao.insert(entity)
+                                        entries.forEachIndexed { index, entry ->
+                                            dao.upsertHistorySong(entry.song)
+                                            dao.insert(PlaylistSongMap(playlistId = entity.id, songId = entry.song.id, position = index))
+                                        }
+                                    }
+                                }
+                            }.isSuccess
+                            if (saved) publishPlaylists()
+                            output.send(buildJsonObject { put("queueSaved", saved) }.toString())
+                        }
+                    }
+                    "queueRemove" -> if (!Settings.shared.isQueueLocked) arg.toLongOrNull()?.let { PlayerState.removeQueueOccurrence(it) }
                     "queueLock" -> Settings.shared.isQueueLocked = arg == "true"
-                    "move" -> {
+                    "move" -> if (!Settings.shared.isQueueLocked) {
                         val from = arg.substringBefore(' ').toLongOrNull() ?: continue
                         val to = arg.substringAfter(' ').toLongOrNull() ?: continue
                         PlayerState.moveQueueItem(from, to)
@@ -1008,7 +1044,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         if (arg.substringBefore(' ').toIntOrNull() != request) continue
                         val key = arg.substringAfter(' ').toLongOrNull() ?: continue
                         if (mode == "queue") {
-                            if (command == "remove") PlayerState.removeQueueOccurrence(key)
+                            if (command == "remove" && !Settings.shared.isQueueLocked) PlayerState.removeQueueOccurrence(key)
                             if (command == "play") PlayerState.playQueueOccurrence(key, true)
                         } else songs.getOrNull(key.toInt())?.let {
                             if (command == "add") PlayerState.addToQueue(it)
@@ -1039,6 +1075,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
         }
     } finally {
         floatingLyrics?.cancel()
+        FlutterVideo.close()
         settingsWindow.close()
         observer.dispose()
         notifier.cancel()

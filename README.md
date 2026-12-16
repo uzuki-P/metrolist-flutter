@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.21
+# Metrolist Flutter 14.2.24
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -16,6 +16,8 @@ Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ 
   - `media_menu.dart` provides the shared cursor menu, grouped actions and searchable playlist picker.
   - `history_stats_view.dart`: Date-grouped History and 6-period Statistics screens.
   - `now_playing_view.dart`: Split artwork + expressive seek bar + large pill transport view.
+  - `queue_panel.dart` shares occurrence-based queue actions across docked, compact and expanded views.
+  - `desktop_shortcuts.dart` lists playback and navigation shortcuts in the help dialog and Quick settings.
   - `settings_view.dart`: Quick settings and account actions.
 - `backend/`: Isolated Kotlin v14 adapter (`MyGoPlayer.kt`, `MyGoBrowse.kt`) and patches (`backend.patch`, `download.patch`).
 - `scripts/prepare`: Exports pinned Metrolist+ v14 backend into `build/backend`.
@@ -78,7 +80,9 @@ Use Ctrl+, for Settings, Ctrl+/ for shortcut help, Ctrl+Shift+L for logs,
 and / for search. With text input unfocused, Space toggles playback,
 P and N change track, Q and L open queue and lyrics, T expands the player,
 S and R control shuffle and repeat, and 0 through 9 seek by tenths.
-The arrow keys seek and adjust volume. These are fixed shortcuts.
+The arrow keys seek and adjust volume. F toggles fullscreen, C toggles artwork
+lyrics, and V requests the engine video viewer when music videos are enabled.
+Use Ctrl+/ for the full list. These are fixed shortcuts.
 
 Run `scripts/prepare` before rebuilding the engine. The script applies
 `scripts/settings-host.py` to the disposable checkout. Package the updated
@@ -87,6 +91,6 @@ engine alongside Flutter. Earlier engines only expose Quick settings.
 ## Desktop parity
 
 See [feature parity and Windows checks](docs/FEATURE_PARITY.md) and the
-[Flutter roadmap](docs/ROADMAP.md). See the [Phase 4 library and media checks](docs/PHASE_4.md), [Phase 3 Windows checks](docs/PHASE_3.md), [Windows audit](docs/WINDOWS_AUDIT.md) and [menu and playback benchmarks](docs/PLAYBACK_PERFORMANCE.md). With a song loaded, hover over the
+[Flutter roadmap](docs/ROADMAP.md). See the [Phase 5 player checks](docs/PHASE_5.md), [Phase 4 library and media checks](docs/PHASE_4.md), [Phase 3 Windows checks](docs/PHASE_3.md), [Windows audit](docs/WINDOWS_AUDIT.md) and [menu and playback benchmarks](docs/PLAYBACK_PERFORMANCE.md). With a song loaded, hover over the
 Windows taskbar icon for Previous, Play/Pause and Next. Quick settings
 includes layout, library, search privacy, lyrics and seek controls.

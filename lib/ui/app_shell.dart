@@ -3,7 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:metrolist_flutter/models/models.dart';
+import 'package:metrolist_flutter/ui/desktop_shortcuts.dart';
+import 'package:metrolist_flutter/ui/queue_panel.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/bottom_player.dart';
 import 'package:metrolist_flutter/ui/history_stats_view.dart';
@@ -55,6 +56,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    widget.ctrl.queueSaveResult.addListener(_savedQueue);
     _searchFocus.addListener(_onSearchFocus);
     _sideSheetCtrl = AnimationController(
       vsync: this,
@@ -97,11 +99,16 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.ctrl != widget.ctrl) {
+      oldWidget.ctrl.queueSaveResult.removeListener(_savedQueue);
+      widget.ctrl.queueSaveResult.addListener(_savedQueue);
+    }
     _syncShellAnimations(context, widget.ctrl);
   }
 
   @override
   void dispose() {
+    widget.ctrl.queueSaveResult.removeListener(_savedQueue);
     _searchFocus.removeListener(_onSearchFocus);
     _suggestions.dispose();
     _searchCtrl.dispose();
@@ -141,6 +148,16 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     _searchFocus.unfocus();
   }
 
+  void _savedQueue() {
+    final ok = widget.ctrl.queueSaveResult.value;
+    if (ok == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(ok ? 'Queue saved to playlists' : 'Could not save queue'),
+      ),
+    );
+  }
+
   void _escape() {
     final c = widget.ctrl;
     final focus = FocusManager.instance.primaryFocus;
@@ -153,10 +170,10 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     } else if (focus?.context?.findAncestorWidgetOfExactType<EditableText>() !=
         null) {
       focus!.unfocus();
-    } else if (c.route == 'now_playing') {
-      c.goBack();
     } else if (c.sideSheet.isNotEmpty) {
       c.closeSheet();
+    } else if (c.fullscreen) {
+      c.toggleFullscreen();
     } else if (c.canBack) {
       c.goBack();
     }
@@ -165,12 +182,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   void _onPointerDown(PointerDownEvent event) {
     final c = widget.ctrl;
     if (event.buttons & kBackMouseButton != 0) {
-      if (_compactSearchOpen) {
-        _closeCompactSearch();
-      } else {
-        _searchFocus.unfocus();
-        if (c.canBack) c.goBack();
-      }
+      _escape();
     } else if (event.buttons & kForwardMouseButton != 0) {
       _searchFocus.unfocus();
       if (c.canForward) c.goForward();
@@ -179,8 +191,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
 
   bool _shouldShowExternalSideSheet(MetrolistController c) {
     if (c.sideSheet.isEmpty) return false;
-    // In Now Playing, lyrics are presented inside the split/inline player view.
-    if (c.route == 'now_playing' && c.sideSheet == 'lyrics') return false;
+    if (c.route == 'now_playing') return false;
     return true;
   }
 
@@ -327,8 +338,6 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
             _focusSearch(layout),
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
             _focusSearch(layout),
-        const SingleActivator(LogicalKeyboardKey.keyP, control: true):
-            c.togglePlay,
         const SingleActivator(
           LogicalKeyboardKey.arrowLeft,
           control: true,
@@ -347,13 +356,14 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
           shift: true,
         ): () =>
             c.showDesktopSettings('logs'),
-        const SingleActivator(LogicalKeyboardKey.keyR, control: true):
-            c.refresh,
         const SingleActivator(LogicalKeyboardKey.f5): c.refresh,
         const SingleActivator(LogicalKeyboardKey.slash, control: true): () =>
-            _showSettings(context, c, shortcuts: true),
-        const SingleActivator(LogicalKeyboardKey.keyM, control: true):
-            c.toggleMute,
+            showDesktopShortcuts(context),
+        const SingleActivator(
+          LogicalKeyboardKey.backquote,
+          control: true,
+        ): () =>
+            showDesktopShortcuts(context),
         const SingleActivator(LogicalKeyboardKey.escape): _escape,
       },
       // Keep shortcuts in the focus chain after a text field submits.
@@ -374,9 +384,31 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
               return KeyEventResult.ignored;
             }
             final key = event.logicalKey;
-            final digit = int.tryParse(key.keyLabel);
+            if (kb.isShiftPressed &&
+                key != LogicalKeyboardKey.equal &&
+                key != LogicalKeyboardKey.add) {
+              return KeyEventResult.ignored;
+            }
+            if (event is KeyRepeatEvent &&
+                !{
+                  LogicalKeyboardKey.arrowUp,
+                  LogicalKeyboardKey.arrowDown,
+                  LogicalKeyboardKey.arrowLeft,
+                  LogicalKeyboardKey.arrowRight,
+                  LogicalKeyboardKey.equal,
+                  LogicalKeyboardKey.minus,
+                  LogicalKeyboardKey.add,
+                  LogicalKeyboardKey.numpadAdd,
+                  LogicalKeyboardKey.numpadSubtract,
+                }.contains(key)) {
+              return KeyEventResult.ignored;
+            }
+            final pad = key.keyId - LogicalKeyboardKey.numpad0.keyId;
+            final digit = pad >= 0 && pad <= 9
+                ? pad
+                : int.tryParse(key.keyLabel);
             if (digit != null && digit >= 0 && digit < 10) {
-              c.seekToFraction(digit / 10);
+              if (c.track.id.isNotEmpty) c.seekToFraction(digit / 10);
             } else {
               switch (key) {
                 case LogicalKeyboardKey.space:
@@ -395,6 +427,12 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                   c.send('repeat');
                 case LogicalKeyboardKey.keyS:
                   c.send('shuffle');
+                case LogicalKeyboardKey.keyF:
+                  c.toggleFullscreen();
+                case LogicalKeyboardKey.keyC:
+                  c.toggleCaption();
+                case LogicalKeyboardKey.keyV:
+                  c.toggleVideo();
                 case LogicalKeyboardKey.keyT:
                   c.route == 'now_playing'
                       ? c.goBack()
@@ -407,6 +445,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                 case LogicalKeyboardKey.keyQ:
                   c.toggleSheet('queue', compact: compact);
                 case LogicalKeyboardKey.arrowUp:
+                case LogicalKeyboardKey.add:
                 case LogicalKeyboardKey.equal:
                 case LogicalKeyboardKey.numpadAdd:
                   c.setVolume(c.volume + .1);
@@ -1455,20 +1494,6 @@ class _RightSideSheet extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final reduced = MetrolistMotion.isReducedMotion(context);
     final isLyrics = kind == 'lyrics';
-    String durLabel = '';
-    if (!isLyrics) {
-      final totalSec = ctrl.queueItems.fold<int>(
-        0,
-        (sum, s) => sum + (s.seconds > 0 ? s.seconds : 0),
-      );
-      final h = totalSec ~/ 3600;
-      final m = (totalSec % 3600) ~/ 60;
-      final sec = totalSec % 60;
-      durLabel = h > 0
-          ? '$h:${m.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}'
-          : '$m:${sec.toString().padLeft(2, '0')}';
-    }
-
     return Container(
       width: width,
       decoration: BoxDecoration(
@@ -1491,41 +1516,17 @@ class _RightSideSheet extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isLyrics
-                          ? ctrl.label('lyrics', 'Lyrics')
-                          : ctrl.label('queue', 'Queue'),
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: cs.onSurface,
-                      ),
-                    ),
-                    if (!isLyrics)
-                      Text(
-                        '${ctrl.queueItems.length} tracks · $durLabel',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                  ],
+                child: Text(
+                  isLyrics
+                      ? ctrl.label('lyrics', 'Lyrics')
+                      : ctrl.label('queue', 'Queue'),
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: cs.onSurface,
+                  ),
                 ),
               ),
-              if (!isLyrics)
-                IconButton.filledTonal(
-                  onPressed: () => ctrl.send('queueLock ${!ctrl.queueLocked}'),
-                  icon: Icon(
-                    ctrl.queueLocked
-                        ? Icons.lock_rounded
-                        : Icons.lock_open_rounded,
-                    size: 18,
-                  ),
-                  tooltip: ctrl.queueLocked ? 'Unlock queue' : 'Lock queue',
-                ),
               IconButton(
                 onPressed: ctrl.closeSheet,
                 icon: const Icon(Icons.close_rounded, size: 20),
@@ -1576,169 +1577,12 @@ class _RightSideSheet extends StatelessWidget {
                     )
                   : KeyedSubtree(
                       key: const ValueKey<String>('sheet_queue'),
-                      child: _QueueListBody(ctrl: ctrl),
+                      child: QueuePanel(ctrl: ctrl),
                     ),
             ),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _QueueListBody extends StatelessWidget {
-  const _QueueListBody({required this.ctrl});
-
-  final MetrolistController ctrl;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    if (ctrl.queueItems.isEmpty) {
-      return Center(
-        child: Text(
-          ctrl.label('top_playlist_empty', 'Queue is empty'),
-          style: TextStyle(color: cs.onSurfaceVariant),
-        ),
-      );
-    }
-    return ReorderableListView.builder(
-      buildDefaultDragHandles: !ctrl.queueLocked,
-      itemCount: ctrl.queueItems.length,
-      onReorder: (oldIndex, newIndex) {
-        if (ctrl.queueLocked) return;
-        if (newIndex > oldIndex) newIndex--;
-        if (oldIndex == newIndex) return;
-        final fromKey = ctrl.queueItems[oldIndex].key;
-        final toKey = ctrl.queueItems[newIndex].key;
-        ctrl.send('move $fromKey $toKey');
-      },
-      itemBuilder: (context, i) {
-        final t = ctrl.queueItems[i];
-        final current = t.id == ctrl.track.id && t.key == ctrl.track.key;
-        return MediaMenuTarget(
-          key: ValueKey(t.key),
-          open: (pos) => showMediaMenu(
-            context,
-            pos,
-            title: t.title,
-            subtitle: t.artist,
-            art: t.art,
-            primary: [
-              (
-                icon: Icons.play_arrow_rounded,
-                title: 'Play',
-                run: () => ctrl.send('queuePlay ${t.key}'),
-              ),
-              if (!ctrl.queueLocked)
-                (
-                  icon: Icons.playlist_remove_rounded,
-                  title: 'Remove from queue',
-                  run: () => ctrl.send('queueRemove ${t.key}'),
-                ),
-            ],
-            groups: [
-              if (t.artistId.isNotEmpty || t.albumId.isNotEmpty)
-                [
-                  if (t.artistId.isNotEmpty)
-                    (
-                      icon: Icons.person_outline_rounded,
-                      title: 'View artist',
-                      run: () => ctrl.open('artist ${t.artistId}', t.artist),
-                    ),
-                  if (t.albumId.isNotEmpty)
-                    (
-                      icon: Icons.album_outlined,
-                      title: 'View album',
-                      run: () => ctrl.open('album ${t.albumId}', t.album),
-                    ),
-                ],
-            ],
-          ),
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 2),
-            child: AnimatedContainer(
-              duration: MetrolistMotion.duration(
-                context,
-                MetrolistMotion.fastEffectsIn,
-              ),
-              curve: MetrolistMotion.fastEffectsCurve,
-              decoration: BoxDecoration(
-                color: current
-                    ? cs.primaryContainer.withValues(alpha: 0.55)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(14),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => ctrl.send('queuePlay ${t.key}'),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 6,
-                    ),
-                    child: Row(
-                      children: [
-                        MetrolistArtwork(url: t.art, size: 40, radius: 8),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                t.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: current ? cs.primary : cs.onSurface,
-                                ),
-                              ),
-                              Text(
-                                t.seconds > 0
-                                    ? '${t.artist} · ${formatClock(t.seconds * 1000)}'
-                                    : t.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (current)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 4),
-                            child: Icon(
-                              ctrl.playing
-                                  ? Icons.graphic_eq_rounded
-                                  : Icons.pause_rounded,
-                              size: 16,
-                              color: cs.primary,
-                            ),
-                          ),
-                        if (!ctrl.queueLocked)
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            iconSize: 18,
-                            onPressed: () => ctrl.send('queueRemove ${t.key}'),
-                            icon: const Icon(Icons.close_rounded),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 }
@@ -1837,18 +1681,10 @@ class _FullPaneQueueView extends StatelessWidget {
                 ),
               ),
             ),
-            IconButton.filledTonal(
-              onPressed: () => ctrl.send('queueLock ${!ctrl.queueLocked}'),
-              icon: Icon(
-                ctrl.queueLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
-                size: 18,
-              ),
-              tooltip: ctrl.queueLocked ? 'Unlock queue' : 'Lock queue',
-            ),
           ],
         ),
         const SizedBox(height: 10),
-        Expanded(child: _QueueListBody(ctrl: ctrl)),
+        Expanded(child: QueuePanel(ctrl: ctrl)),
       ],
     );
   }

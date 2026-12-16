@@ -1,3 +1,4 @@
+import 'package:metrolist_flutter/ui/desktop_shortcuts.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:flutter/material.dart';
@@ -728,21 +729,7 @@ class _SettingsViewState extends State<SettingsView> {
       );
     }
 
-    const shortcuts = [
-      ('Focus search', 'Ctrl+K'),
-      ('Play / Pause', 'Ctrl+P'),
-      ('Previous / Next track', 'Ctrl+Left / Ctrl+Right'),
-      ('Mute / Unmute', 'M'),
-      ('Settings', 'Ctrl+,'),
-      ('Application logs', 'Ctrl+Shift+L'),
-      ('Seek backward / forward', 'Left / Right'),
-      ('Jump to percentage', '0 to 9'),
-      ('Volume', 'Up / Down'),
-      ('Shuffle / Repeat', 'S / R'),
-      ('Queue / Lyrics', 'Q / L'),
-      ('Now playing', 'T'),
-    ];
-
+    const shortcuts = desktopShortcuts;
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
@@ -750,7 +737,7 @@ class _SettingsViewState extends State<SettingsView> {
         const _SettingsGroupedRow(
           isFirst: true,
           isLast: true,
-          title: 'Metrolist Flutter 14.2.21',
+          title: 'Metrolist Flutter 14.2.24',
           subtitle:
               'Flutter 3.38.10 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
         ),

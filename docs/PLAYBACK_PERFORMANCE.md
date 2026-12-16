@@ -46,7 +46,7 @@ Working sets can double-count shared pages. Private bytes are committed private 
 | SyncedLyricsList rebuilds | 59 | 59 | 59 |
 | Total widget rebuilds | 249,231 | 114,180 | 114,180 |
 
-The shell previously rebuilt when the lyric index changed even if only the lyrics pane needed the update. A dedicated notifier now drives the pane. Now Playing still receives controller notifications on lyric transitions. A track change still rebuilds the shell. The controller compares fresh IPC snapshots without re-encoding JSON, ignoring only playback position and comparing flat track metadata by value.
+The shell previously rebuilt when the lyric index changed even if only the lyrics pane needed the update. A dedicated notifier now drives the pane. As of [Phase 5](PHASE_5.md), that same notifier updates the expanded lyric list and artwork caption. A regression test checks that a line change leaves Now Playing and the shell alone. A track change still rebuilds the shell. The controller compares fresh IPC snapshots without re-encoding JSON, ignoring only playback position and comparing flat track metadata by value.
 
 The library caches visible songs by source list identity, length, route, filter and ordering. Code that updates songs must replace the list, including for same-length edits. The expanded rail builds tiles on demand. The queue duration is calculated only for the queue pane. Repeating the same 2,000-song filter 200 times took 538 ms before and under 1 ms after in Linux debug runs. Changing filters still requires scanning the list. Timing for 40 different filter passes varied, so no cold-query improvement is claimed. The main regression guards are counts and state transitions, not wall-clock timings on a shared host.
 

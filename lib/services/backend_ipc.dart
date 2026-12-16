@@ -95,6 +95,31 @@ class MetrolistController extends ChangeNotifier {
   bool shuffle = false;
   bool autoplay = false;
   bool queueLocked = true;
+  bool fullscreen = false;
+  final queueSaveResult = ValueNotifier<bool?>(null);
+
+  Future<void> toggleFullscreen() async {
+    fullscreen =
+        await _tray.invokeMethod<bool>('fullscreen', !fullscreen) ?? fullscreen;
+    notifyListeners();
+  }
+
+  Future<void> toggleCaption() async {
+    showCaption = !showCaption;
+    send('preference caption $showCaption');
+    notifyListeners();
+  }
+
+  void clearQueue() {
+    if (!queueLocked && queueItems.isNotEmpty) send('queueClear');
+  }
+
+  void saveQueue(String name) {
+    if (name.trim().isEmpty || queueItems.isEmpty) return;
+    queueSaveResult.value = null;
+    send('queueSave ${name.trim()}');
+  }
+
   String repeat = 'OFF';
   double volume = 1.0;
   double _unmutedVolume = 1.0;
@@ -382,12 +407,17 @@ class MetrolistController extends ChangeNotifier {
   double lyricsScale = 1, lyricsSpacing = 1.3;
   TextAlign lyricsAlign = TextAlign.center;
 
-  Future<void> showDesktopSettings(String kind) async {
+  Future<void> showDesktopSettings(String kind) =>
+      _openEngineWindow('settings $kind');
+
+  Future<void> toggleVideo() => _openEngineWindow('video');
+
+  Future<void> _openEngineWindow(String command) async {
     final pid = int.tryParse(labels['enginePid'] ?? '');
     if (supportsTray && pid != null) {
       await _tray.invokeMethod<void>('allowForeground', pid);
     }
-    send('settings $kind');
+    if (!_disposed) send(command);
   }
 
   void skipSeconds(int direction) {
@@ -850,7 +880,11 @@ class MetrolistController extends ChangeNotifier {
   }
 
   void toggleSheet(String kind, {bool compact = false}) {
-    if (compact) {
+    if (compact && route != 'now_playing') {
+      if (route == kind) {
+        goBack();
+        return;
+      }
       if (sideSheet.isNotEmpty) {
         sideSheet = '';
         send('sheet none');
@@ -1063,6 +1097,10 @@ class MetrolistController extends ChangeNotifier {
       }
       return;
     }
+    if (e['queueSaved'] is bool) {
+      queueSaveResult.value = e['queueSaved'] as bool;
+      return;
+    }
     if (e['settings'] is Map<String, dynamic>) {
       _syncSettings(e['settings'] as Map<String, dynamic>);
       return;
@@ -1264,14 +1302,9 @@ class MetrolistController extends ChangeNotifier {
       return;
     }
     // The engine sends a complete snapshot every 250 ms during playback.
-    // Keep clock ticks and lyric line transitions local unless Now Playing
-    // needs a controller-wide rebuild.
+    // Progress and lyric position have their own listeners, including in Now Playing.
     if (_isSamePlaybackSnapshot(e)) {
-      final previousLine = activeLyricIndex;
       _updatePosition(e);
-      if (activeLyricIndex != previousLine && route == 'now_playing') {
-        notifyListeners();
-      }
       return;
     }
     _lastPlaybackState = e;
@@ -1360,7 +1393,9 @@ class MetrolistController extends ChangeNotifier {
   }
 
   void _updateActiveLyric() {
-    final src = (sideSheet == 'lyrics' && sheetLyrics.isNotEmpty)
+    final src =
+        ((sideSheet == 'lyrics' || route == 'now_playing') &&
+            sheetLyrics.isNotEmpty)
         ? sheetLyrics
         : lyrics;
     if (src.isEmpty) {
@@ -1409,6 +1444,7 @@ class MetrolistController extends ChangeNotifier {
     if (candidates != null && !candidates.isCompleted) {
       candidates.complete(const []);
     }
+    queueSaveResult.dispose();
     activeLyric.dispose();
     progress.dispose();
     _stdinSub?.cancel();

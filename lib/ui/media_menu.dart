@@ -706,14 +706,17 @@ Future<void> showSongContextMenu(
   MetrolistController ctrl,
   Song song, {
   bool inLocalPlaylist = false,
+  bool queueOccurrence = false,
   String? playlistIndex,
   bool allowMove = true,
   VoidCallback? onPlay,
 }) async {
   final request = ctrl.requestId;
+  final current = identical(song, ctrl.track);
+  final fromQueue = current || queueOccurrence;
   final available =
       song.id.isNotEmpty &&
-      (ctrl.route != 'downloads' || song.state == 'DOWNLOADED');
+      (fromQueue || ctrl.route != 'downloads' || song.state == 'DOWNLOADED');
   final editable = inLocalPlaylist && playlistIndex != null
       ? ctrl.playlists
             .where((p) => p.index.toString() == playlistIndex && p.editable)
@@ -766,7 +769,9 @@ Future<void> showSongContextMenu(
         icon: Icons.download_outlined,
         title: 'Download',
         description: 'Make available for offline playback',
-        onRun: () => ctrl.downloadSong(song),
+        onRun: () => fromQueue
+            ? ctrl.send('queueDownload ${song.key}')
+            : ctrl.downloadSong(song),
       ),
   ];
 
@@ -883,9 +888,21 @@ Future<void> showSongContextMenu(
         ),
       if (available)
         _MenuEntry(
-          icon: Icons.play_arrow_rounded,
-          title: 'Play',
-          onRun: onPlay ?? () => ctrl.playSong(song),
+          icon: current && ctrl.playing
+              ? Icons.pause_rounded
+              : Icons.play_arrow_rounded,
+          title: current && ctrl.playing ? 'Pause' : 'Play',
+          onRun:
+              onPlay ??
+              () {
+                if (current) {
+                  if (song.key == ctrl.track.key && song.id == ctrl.track.id) {
+                    ctrl.togglePlay();
+                  }
+                } else {
+                  ctrl.playSong(song);
+                }
+              },
         ),
     ],
     primary: [
