@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:metrolist_flutter/ui/collection_menu.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
@@ -647,11 +648,11 @@ class StatsView extends StatelessWidget {
                           final canOpen =
                               a.id.trim().isNotEmpty &&
                               !a.id.contains(RegExp(r'\s'));
-                          return _StatsCardTile(
+                          final tile = _StatsCardTile(
                             width: 148,
                             onTap: canOpen
                                 ? () => ctrl.open('album ${a.id}', a.title)
-                                : null,
+                                : () => ctrl.submitSearch(a.title),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -684,6 +685,21 @@ class StatsView extends StatelessWidget {
                               ],
                             ),
                           );
+                          if (!canOpen) return tile;
+                          return MediaMenuTarget(
+                            open: (pos) => showCollectionMenu(
+                              context,
+                              pos,
+                              ctrl,
+                              CardItem(
+                                kind: 'album',
+                                id: a.id,
+                                title: a.title,
+                                art: a.art,
+                              ),
+                            ),
+                            child: tile,
+                          );
                         },
                       ),
                     ),
@@ -710,11 +726,11 @@ class StatsView extends StatelessWidget {
                           final canOpen =
                               a.id.trim().isNotEmpty &&
                               !a.id.contains(RegExp(r'\s'));
-                          return _StatsCardTile(
+                          final tile = _StatsCardTile(
                             width: 132,
                             onTap: canOpen
                                 ? () => ctrl.open('artist ${a.id}', a.title)
-                                : null,
+                                : () => ctrl.submitSearch(a.title),
                             child: Column(
                               children: [
                                 MetrolistArtwork(
@@ -742,6 +758,21 @@ class StatsView extends StatelessWidget {
                                 ),
                               ],
                             ),
+                          );
+                          if (!canOpen) return tile;
+                          return MediaMenuTarget(
+                            open: (pos) => showCollectionMenu(
+                              context,
+                              pos,
+                              ctrl,
+                              CardItem(
+                                kind: 'artist',
+                                id: a.id,
+                                title: a.title,
+                                art: a.art,
+                              ),
+                            ),
+                            child: tile,
                           );
                         },
                       ),

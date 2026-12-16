@@ -254,7 +254,13 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
     validateAccount()
     var request = 0
     var mode = "library"
+    var activePlaylistId: String? = null
     var sideSheet = ""
+    var candidateJob: Job? = null
+    var candidates: List<SongItem> = emptyList()
+    var candidateId = -1
+    var suggestions: Job? = null
+    var collection: Job? = null
     var search: Job? = null
     var login: Job? = null
     fun results() = buildJsonObject {
@@ -411,12 +417,89 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     }
                     "preference" -> settingsWindow.update(arg)
                     "preferencesReady" -> settingsReady = true
+                    "suggest" -> {
+                        val id = arg.substringBefore(' ').toIntOrNull() ?: continue
+                        val query = arg.substringAfter(' ', "").trim()
+                        suggestions?.cancel()
+                        suggestions = launch {
+                            val matches = try {
+                                withContext(Dispatchers.IO) {
+                                    GlobalYouTubeRepository.instance.getSearchSuggestions(query)?.queries.orEmpty()
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) { emptyList() }
+                            ensureActive()
+                            output.send(buildJsonObject {
+                                put("suggestionId", id)
+                                put("suggestions", buildJsonArray { matches.distinct().take(10).forEach { add(it) } })
+                            }.toString())
+                        }
+                    }
+                    "searchMore" -> {
+                        if (arg.toIntOrNull() != request || mode != "search" || search?.isActive == true) continue
+                        search = launch {
+                            try {
+                                val (tracks, data) = browse.moreSearch()
+                                ensureActive()
+                                songs = tracks
+                                page = data
+                                output.send(results())
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                output.send(buildJsonObject { put("failed", true); put("request", request) }.toString())
+                            }
+                        }
+                    }
+                    "collection" -> {
+                        val args = arg.split(' ', limit = 4)
+                        if (args.size != 4 || args[0].toIntOrNull() != request) continue
+                        val action = args[1]
+                        val kind = args[2]
+                        val id = args[3]
+                        collection?.cancel()
+                        collection = launch {
+                            try {
+                                val tracks = when (kind) {
+                                    "shelf" -> id.split(',').map { songs[it.toInt()] }
+                                    "album", "remote", "artist" -> browse.load(kind, id).first
+                                    "liked" -> SongLikeState.likedSongsForDisplay
+                                    "downloads" -> downloads
+                                    else -> emptyList()
+                                }.filterNot { it.isUnavailable }
+                                ensureActive()
+                                require(tracks.isNotEmpty())
+                                when (action.substringBefore(':')) {
+                                    "play" -> {
+                                        val start = action.substringAfter(':', "0").toInt()
+                                        PlayerState.showPlayerError = false
+                                        PlayerState.playTrack(tracks[start], tracks, startIndex = start, startPlayingOverride = true)
+                                    }
+                                    "shuffle" -> PlayerState.shuffleQueue(tracks)
+                                    "next" -> PlayerState.playNext(tracks)
+                                    "queue" -> PlayerState.addToQueue(tracks)
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                ensureActive()
+                                output.send(buildJsonObject { put("collectionError", true); put("request", request) }.toString())
+                            }
+                        }
+                    }
                     "view" -> {
+                        candidateJob?.cancel()
+                        candidates = emptyList()
+                        candidateId = -1
+                        suggestions?.cancel()
+                        collection?.cancel()
                         search?.cancel()
                         request = arg.substringBefore(' ').toInt()
                         val route = arg.substringAfter(' ')
                         mode = route.substringBefore(' ')
                         val value = route.substringAfter(' ', "")
+                        activePlaylistId = if (mode == "playlist") playlists.getOrNull(value.toIntOrNull() ?: -1)?.id else null
                         page = null
                         songs = emptyList()
                         if (mode in setOf("queue", "lyrics", "playlists", "now_playing", "downloads")) continue
@@ -602,6 +685,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                     val p = playlists[value.toInt()]
                                     page = buildJsonObject {
                                         put("title", p.name)
+                                        put("description", p.description.orEmpty())
                                         put("subtitle", "${loaded.size} ${getString(Res.string.songs)}")
                                         put("art", p.thumbnailUrl ?: loaded.firstOrNull()?.thumbnail.orEmpty())
                                     }
@@ -707,6 +791,103 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                     publishPlaylists()
                                 }
                             }
+                        }
+                    }
+                    "playlistCandidates" -> {
+                        val args = arg.split(' ', limit = 3)
+                        if (args.size < 2 || args[0].toIntOrNull() != request || mode != "playlist") continue
+                        val id = args[1].toIntOrNull() ?: continue
+                        val query = args.getOrNull(2).orEmpty()
+                        val existing = songs.mapTo(mutableSetOf()) { it.id }
+                        candidateJob?.cancel()
+                        candidateJob = launch {
+                            val choices = try {
+                                withContext(Dispatchers.IO) {
+                                    val tracks = if (query.isBlank()) library else {
+                                        GlobalYouTubeRepository.instance.searchFiltered(query, com.metrolist.shared.model.SearchFilter.SONG)
+                                            .items.filterIsInstance<SongItem>()
+                                    }
+                                    tracks.asSequence().filterNot { it.isUnavailable || it.id in existing }
+                                        .distinctBy { it.id }.take(30).toList()
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) { emptyList() }
+                            ensureActive()
+                            candidates = choices
+                            candidateId = id
+                            output.send(buildJsonObject {
+                                put("candidateId", id)
+                                put("choices", buildJsonArray { choices.forEachIndexed { i, song -> add(song.summary(i.toLong())) } })
+                            }.toString())
+                        }
+                    }
+                    "playlistEdit", "playlistInsert" -> {
+                        val args = arg.split(' ', limit = 3)
+                        if (args.size != 3 || args[0].toIntOrNull() != request || args[1] != activePlaylistId) continue
+                        val playlist = playlists.firstOrNull { it.id == activePlaylistId && it.isEditable } ?: continue
+                        val data = runCatching { Json.parseToJsonElement(args[2]).jsonObject }.getOrNull() ?: continue
+                        val inserted = if (command == "playlistInsert") {
+                            if (candidateId != data["candidate"]?.jsonPrimitive?.intOrNull) continue
+                            candidates.firstOrNull { it.id == data["song"]?.jsonPrimitive?.content } ?: continue
+                        } else null
+                        val originalRequest = request
+                        launch {
+                            val repository = GlobalYouTubeRepository.instance
+                            val success = withContext(Dispatchers.IO) {
+                                if (inserted != null) {
+                                    addSongToStoredPlaylist(database, repository, playlist.id, inserted).isSuccess
+                                } else {
+                                    val name = data["name"]?.jsonPrimitive?.content?.trim().orEmpty()
+                                    name.isNotEmpty() && com.metrolist.shared.playlist.updateStoredPlaylist(
+                                        database, repository, playlist.id, playlist.name, playlist.description,
+                                        name, data["description"]?.jsonPrimitive?.content.orEmpty()
+                                    ).isSuccess
+                                }
+                            }
+                            publishPlaylists()
+                            output.send(buildJsonObject {
+                                put("playlistChanged", playlist.id)
+                                put("success", success)
+                                put("request", originalRequest)
+                            }.toString())
+                        }
+                    }
+                    "playlistBatch" -> {
+                        val args = arg.split(' ', limit = 4)
+                        if (args.size != 4 || args[0].toIntOrNull() != request) continue
+                        val originalRequest = request
+                        val playlist = playlists.firstOrNull { it.id == args[2] && it.isEditable } ?: continue
+                        val remove = args[1] == "remove"
+                        if (remove && (mode != "playlist" || activePlaylistId != playlist.id)) continue
+                        val indices = args[3].split(',').mapNotNull { it.toIntOrNull() }.distinct()
+                        if (indices.isEmpty() || indices.any { it !in songs.indices }) continue
+                        val selected = indices.map { songs[it] }
+                        launch {
+                            val success = withContext(Dispatchers.IO) {
+                                val repository = GlobalYouTubeRepository.instance
+                                if (remove) {
+                                    // Retain the original mapping and set-video IDs for repeated tracks.
+                                    val rows = dao.playlistSongs(playlist.id).first().filter { it.songs.isNotEmpty() }
+                                    val sameRows = indices.zip(selected).all { (i, song) ->
+                                        val row = rows.getOrNull(i)?.map
+                                        row != null && row.id == song.playlistLocalMappingId && row.songId == song.id &&
+                                            (playlist.browseId == null || row.setVideoId != null || rows.count { it.map.songId == song.id } == 1)
+                                    }
+                                    sameRows && removeSongsFromStoredPlaylist(database, repository, playlist.id, selected).isSuccess
+                                } else {
+                                    selected.distinctBy { it.id }.all {
+                                        addSongToStoredPlaylist(database, repository, playlist.id, it).isSuccess
+                                    }
+                                }
+                            }
+                            publishPlaylists()
+                            output.send(buildJsonObject {
+                                put("playlistChanged", playlist.id)
+                                put("success", success)
+                                put("request", originalRequest)
+                                put("removed", remove)
+                            }.toString())
                         }
                     }
                     "playlistMove" -> {
@@ -835,6 +1016,9 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
         observer.dispose()
         notifier.cancel()
         search?.cancel()
+        candidateJob?.cancel()
+        suggestions?.cancel()
+        collection?.cancel()
         login?.cancel()
         validation?.cancel()
         updates.cancel()

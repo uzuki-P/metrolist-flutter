@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:metrolist_flutter/ui/collection_menu.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
@@ -120,12 +121,19 @@ class LibraryView extends StatelessWidget {
               ),
             if (isDownloads && ctrl.hasActiveDownloads) ...[
               FilledButton.tonalIcon(
-                onPressed: ctrl.stopDownloads,
+                onPressed: () => _confirmDownloads(context, ctrl, clear: false),
                 icon: const Icon(Icons.stop_circle_outlined, size: 18),
                 label: Text(ctrl.label('download_cancel_all', 'Cancel all')),
               ),
               if (firstPlayable != null) const SizedBox(width: 8),
             ],
+            if (isDownloads &&
+                ctrl.downloads.any((s) => s.state == 'DOWNLOADED'))
+              IconButton(
+                tooltip: 'Clear downloads',
+                icon: const Icon(Icons.delete_sweep_outlined),
+                onPressed: () => _confirmDownloads(context, ctrl, clear: true),
+              ),
             if (isTracksList && firstPlayable != null)
               FilledButton.icon(
                 onPressed: () => ctrl.playSong(firstPlayable),
@@ -243,8 +251,22 @@ class LibraryView extends StatelessWidget {
     }
     Widget tile(BuildContext context, int i) {
       final (title, subtitle, art, open, pl) = entries[i];
-      void menu(Offset pos) => showPlaylistMenu(context, pos, ctrl, pl!);
-      final overflow = pl == null ? null : MenuOverflow(open: menu);
+      void menu(Offset pos) {
+        if (pl != null) {
+          showPlaylistMenu(context, pos, ctrl, pl);
+        } else {
+          final kind = title == 'Downloads' ? 'downloads' : 'liked';
+          showCollectionMenu(
+            context,
+            pos,
+            ctrl,
+            CardItem(kind: kind, id: kind, title: title, artist: subtitle),
+            open: open,
+          );
+        }
+      }
+
+      final overflow = MenuOverflow(open: menu);
       final cover = ClipRRect(
         borderRadius: BorderRadius.circular(grid ? 20 : 12),
         child: art,
@@ -284,7 +306,7 @@ class LibraryView extends StatelessWidget {
                             ],
                           ),
                         ),
-                        if (overflow != null) overflow,
+                        overflow,
                       ],
                     ),
                   ),
@@ -300,7 +322,7 @@ class LibraryView extends StatelessWidget {
               subtitle: subtitle,
               trailing: overflow,
             );
-      return pl == null ? child : MediaMenuTarget(open: menu, child: child);
+      return MediaMenuTarget(open: menu, child: child);
     }
 
     if (!grid) {
@@ -594,5 +616,45 @@ class _ExpressiveGroupedRowState extends State<_ExpressiveGroupedRow> {
         ),
       ),
     );
+  }
+}
+
+Future<void> _confirmDownloads(
+  BuildContext context,
+  MetrolistController ctrl, {
+  required bool clear,
+}) async {
+  final ids = {
+    for (final song in ctrl.downloads)
+      if (song.state == 'DOWNLOADED') song.id,
+  };
+  final accepted = await showDialog<bool>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      title: Text(clear ? 'Clear downloads?' : 'Cancel all downloads?'),
+      content: Text(
+        clear
+            ? 'Remove ${ids.length} downloaded songs from this device? Your playlists will stay intact.'
+            : 'Stop active and queued downloads? Completed songs will stay on this device.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialog, false),
+          child: const Text('Keep'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialog, true),
+          child: Text(clear ? 'Clear downloads' : 'Cancel all'),
+        ),
+      ],
+    ),
+  );
+  if (accepted != true || !context.mounted) return;
+  if (clear) {
+    for (final id in ids) {
+      ctrl.deleteDownload(id);
+    }
+  } else {
+    ctrl.stopDownloads();
   }
 }

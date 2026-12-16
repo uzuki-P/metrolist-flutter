@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.18
+# Metrolist Flutter 14.2.19
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -9,7 +9,7 @@ Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ 
 - `lib/services/prefs_store.dart`: Persisted JSON user preferences (`prefs.json`).
 - `lib/theme/metrolist_theme.dart`: Material 3 Expressive theme builder.
 - `lib/ui/`:
-  - `app_shell.dart`: Top bar (Back/Forward/Refresh, `Ctrl+K` search pill, Account/Settings menu), 4-destination nav rail, inset rounded content sheet, and right-side Queue/Lyrics side sheets.
+  - `app_shell.dart`: Top bar (Back/Forward/Refresh, `Ctrl+F` and `Ctrl+K` search pill, Account/Settings menu), 4-destination nav rail, inset rounded content sheet, and right-side Queue/Lyrics side sheets.
   - `bottom_player.dart`: M3 Expressive thick seek bar with vertical pill thumb, morphing Play/Pause pill, connected toggle cluster, and Volume popover.
   - `home_view.dart`: Home shelves, mood chips, Speed Dial with Random tile and gradient scrims, carousels, and detail track lists.
   - `library_view.dart`: Unified Library filter tabs (`Playlists`, `Artists`, `Albums`, `Downloaded`, `Liked`, `Tracks`), sorting, playlist list and grid views, and playlist management.
@@ -87,6 +87,6 @@ engine alongside Flutter. Earlier engines only expose Quick settings.
 ## Desktop parity
 
 See [feature parity and Windows checks](docs/FEATURE_PARITY.md) and the
-[Flutter roadmap](docs/ROADMAP.md). See the [Windows audit](docs/WINDOWS_AUDIT.md) and [menu and playback benchmarks](docs/PLAYBACK_PERFORMANCE.md). With a song loaded, hover over the
+[Flutter roadmap](docs/ROADMAP.md). See the [Phase 3 Windows checks](docs/PHASE_3.md), [Windows audit](docs/WINDOWS_AUDIT.md) and [menu and playback benchmarks](docs/PLAYBACK_PERFORMANCE.md). With a song loaded, hover over the
 Windows taskbar icon for Previous, Play/Pause and Next. Quick settings
 includes layout, library, search privacy, lyrics and seek controls.

@@ -126,11 +126,15 @@ class CardItem {
 class Shelf {
   const Shelf({
     this.style = '',
+    this.action = '',
+    this.destination = '',
     this.title = '',
     this.items = const [],
   });
 
   final String style;
+  final String action;
+  final String destination;
   final String title;
   final List<CardItem> items;
 
@@ -141,6 +145,8 @@ class Shelf {
         : <CardItem>[];
     return Shelf(
       style: (j['style'] ?? '').toString(),
+      action: (j['action'] ?? '').toString(),
+      destination: (j['destination'] ?? '').toString(),
       title: (j['title'] ?? '').toString(),
       items: items,
     );
@@ -286,6 +292,8 @@ class StatsData {
 
 class PageData {
   const PageData({
+    this.description = '',
+    this.hasMore = false,
     this.title = '',
     this.subtitle = '',
     this.art = '',
@@ -296,6 +304,8 @@ class PageData {
     this.stats,
   });
 
+  final String description;
+  final bool hasMore;
   final String title;
   final String subtitle;
   final String art;
@@ -306,6 +316,8 @@ class PageData {
   final StatsData? stats;
 
   PageData copyWith({
+    String? description,
+    bool? hasMore,
     String? title,
     String? subtitle,
     String? art,
@@ -316,6 +328,8 @@ class PageData {
     StatsData? stats,
   }) {
     return PageData(
+      description: description ?? this.description,
+      hasMore: hasMore ?? this.hasMore,
       title: title ?? this.title,
       subtitle: subtitle ?? this.subtitle,
       art: art ?? this.art,
@@ -329,6 +343,8 @@ class PageData {
 
   factory PageData.fromJson(Map<String, dynamic> j) {
     return PageData(
+      description: (j['description'] ?? '').toString(),
+      hasMore: j['hasMore'] == true,
       title: (j['title'] ?? '').toString(),
       subtitle: (j['subtitle'] ?? '').toString(),
       art: (j['art'] ?? '').toString(),

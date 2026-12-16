@@ -2,23 +2,87 @@ part of 'widgets.dart';
 
 typedef MediaAction = ({IconData icon, String title, VoidCallback run});
 
-/// A cursor popup with a fixed layout throughout the transition. The spring
-/// transforms one cached child, including its artwork and action groups.
+class _MenuEntry {
+  const _MenuEntry({
+    required this.icon,
+    required this.title,
+    this.description,
+    this.onRun,
+    this.enabled = true,
+    this.selected = false,
+  });
+
+  factory _MenuEntry.fromAction(MediaAction action) =>
+      _MenuEntry(icon: action.icon, title: action.title, onRun: action.run);
+
+  final IconData icon;
+  final String title;
+  final String? description;
+  final VoidCallback? onRun;
+  final bool enabled;
+  final bool selected;
+
+  bool get interactive => enabled && onRun != null;
+}
+
+class _MenuFocusIntent extends Intent {
+  const _MenuFocusIntent(this.delta, {this.edge = false});
+  final int delta;
+  final bool edge;
+}
+
+class _PopupScaleAnimation extends Animation<double>
+    with AnimationWithParentMixin<double> {
+  _PopupScaleAnimation(this.parent, this.reduced);
+
+  @override
+  final Animation<double> parent;
+  final bool reduced;
+
+  static const Curve _enterCurve = Cubic(0.2, 0.0, 0.0, 1.0);
+  static const Curve _exitCurve = Curves.easeInCubic;
+
+  @override
+  double get value {
+    if (reduced) return 1.0;
+    final v = parent.value;
+    if (parent.status == AnimationStatus.reverse) {
+      return 0.95 + 0.05 * (1.0 - _exitCurve.transform(1.0 - v));
+    }
+    return 0.93 + 0.07 * _enterCurve.transform(v);
+  }
+}
+
+class _PopupOpacityAnimation extends Animation<double>
+    with AnimationWithParentMixin<double> {
+  _PopupOpacityAnimation(this.parent, this.reduced);
+
+  @override
+  final Animation<double> parent;
+  final bool reduced;
+
+  static const Curve _exitCurve = Curves.easeInCubic;
+
+  @override
+  double get value {
+    if (reduced) return 1.0;
+    if (parent.status == AnimationStatus.reverse) {
+      return (1.0 - _exitCurve.transform(1.0 - parent.value)).clamp(0.0, 1.0);
+    }
+    // Stay fully opaque on enter so frame 1 is immediately crisp without an
+    // offscreen SaveLayer pass.
+    return 1.0;
+  }
+}
+
+/// Cursor-anchored popup with immediate first-frame visibility, zero widget
+/// rebuilds during the transition, and exact cursor pivot scaling.
 class _MediaPopup extends PopupRoute<VoidCallback> {
   _MediaPopup(this.anchor, this.content, this.reduced);
+
   final Offset anchor;
   final Widget content;
   final bool reduced;
-  static final enter = ExpressiveSpringCurve(
-    dampingRatio: .7,
-    stiffness: 500,
-    settleSeconds: .34,
-  );
-  static final leave = ExpressiveSpringCurve(
-    dampingRatio: .8,
-    stiffness: 600,
-    settleSeconds: .26,
-  );
 
   @override
   Color? get barrierColor => null;
@@ -28,10 +92,10 @@ class _MediaPopup extends PopupRoute<VoidCallback> {
   String get barrierLabel => 'Dismiss menu';
   @override
   Duration get transitionDuration =>
-      reduced ? Duration.zero : const Duration(milliseconds: 340);
+      reduced ? Duration.zero : const Duration(milliseconds: 150);
   @override
   Duration get reverseTransitionDuration =>
-      reduced ? Duration.zero : const Duration(milliseconds: 260);
+      reduced ? Duration.zero : const Duration(milliseconds: 100);
 
   @override
   Widget buildPage(
@@ -39,43 +103,204 @@ class _MediaPopup extends PopupRoute<VoidCallback> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    return CustomSingleChildLayout(
-      delegate: _CursorLayout(anchor),
-      child: AnimatedBuilder(
-        animation: animation,
-        child: RepaintBoundary(child: content),
-        builder: (context, child) {
-          if (reduced) return child!;
-          final t = animation.status == AnimationStatus.reverse
-              ? 1 - leave.transform(1 - animation.value)
-              : enter.transform(animation.value);
-          return Transform.scale(
-            scale: .85 + .15 * t,
-            alignment: Alignment.topCenter,
-            child: Opacity(opacity: t.clamp(0.0, 1.0), child: child),
+    final cached = RepaintBoundary(child: content);
+    final body = reduced
+        ? cached
+        : FadeTransition(
+            opacity: _PopupOpacityAnimation(animation, false),
+            child: cached,
           );
-        },
-      ),
+    return _CursorPopupBox(
+      anchor: anchor,
+      scale: _PopupScaleAnimation(animation, reduced),
+      child: body,
     );
   }
 }
 
-class _CursorLayout extends SingleChildLayoutDelegate {
-  const _CursorLayout(this.anchor);
+class _CursorPopupBox extends SingleChildRenderObjectWidget {
+  const _CursorPopupBox({
+    required this.anchor,
+    required this.scale,
+    required super.child,
+  });
+
   final Offset anchor;
+  final Animation<double> scale;
+
   @override
-  BoxConstraints getConstraintsForChild(BoxConstraints c) => BoxConstraints(
-    maxWidth: math.min(360, math.max(0, c.maxWidth - 16)),
-    maxHeight: math.min(720, math.max(0, c.maxHeight - 16)),
-  );
+  _RenderCursorPopup createRenderObject(BuildContext context) =>
+      _RenderCursorPopup(anchor: anchor, scale: scale);
+
   @override
-  Offset getPositionForChild(Size size, Size childSize) => Offset(
-    anchor.dx.clamp(8.0, math.max(8.0, size.width - childSize.width - 8)),
-    anchor.dy.clamp(8.0, math.max(8.0, size.height - childSize.height - 8)),
-  );
+  void updateRenderObject(
+    BuildContext context,
+    _RenderCursorPopup renderObject,
+  ) {
+    renderObject
+      ..anchor = anchor
+      ..scale = scale;
+  }
+}
+
+class _RenderCursorPopup extends RenderShiftedBox {
+  _RenderCursorPopup({required Offset anchor, required Animation<double> scale})
+    : _anchor = anchor,
+      _scale = scale,
+      super(null);
+
+  static const double _margin = 8.0;
+  static const double _maxWidth = 360.0;
+  static const double _maxHeight = 720.0;
+
+  Offset _anchor;
+  Animation<double> _scale;
+  Offset _pivot = Offset.zero;
+  final LayerHandle<TransformLayer> _transformLayer =
+      LayerHandle<TransformLayer>();
+
+  Offset get anchor => _anchor;
+  set anchor(Offset value) {
+    if (_anchor == value) return;
+    _anchor = value;
+    markNeedsLayout();
+  }
+
+  Animation<double> get scale => _scale;
+  set scale(Animation<double> value) {
+    if (_scale == value) return;
+    if (attached) _scale.removeListener(_handleScaleChanged);
+    _scale = value;
+    if (attached) _scale.addListener(_handleScaleChanged);
+    markNeedsPaint();
+  }
+
+  void _handleScaleChanged() => markNeedsPaint();
+
   @override
-  bool shouldRelayout(_CursorLayout oldDelegate) =>
-      oldDelegate.anchor != anchor;
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _scale.addListener(_handleScaleChanged);
+  }
+
+  @override
+  void detach() {
+    _scale.removeListener(_handleScaleChanged);
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    _transformLayer.layer = null;
+    super.dispose();
+  }
+
+  @override
+  bool get alwaysNeedsCompositing => true;
+
+  @override
+  void performLayout() {
+    final maxW = constraints.maxWidth;
+    final maxH = constraints.maxHeight;
+    size = constraints.biggest;
+    final c = child;
+    if (c == null) return;
+
+    final targetW = math.min(_maxWidth, math.max(0.0, maxW - _margin * 2));
+    final targetH = math.min(_maxHeight, math.max(0.0, maxH - _margin * 2));
+    c.layout(
+      BoxConstraints(minWidth: targetW, maxWidth: targetW, maxHeight: targetH),
+      parentUsesSize: true,
+    );
+    final childSize = c.size;
+    final maxX = math.max(_margin, maxW - childSize.width - _margin);
+    final maxY = math.max(_margin, maxH - childSize.height - _margin);
+
+    final double dx;
+    if (_anchor.dx + childSize.width <= maxW - _margin) {
+      dx = _anchor.dx.clamp(_margin, maxX);
+    } else if (_anchor.dx - childSize.width >= _margin) {
+      dx = (_anchor.dx - childSize.width).clamp(_margin, maxX);
+    } else {
+      dx = _anchor.dx.clamp(_margin, maxX);
+    }
+
+    final double dy;
+    if (_anchor.dy + childSize.height <= maxH - _margin) {
+      dy = _anchor.dy.clamp(_margin, maxY);
+    } else if (_anchor.dy - childSize.height >= _margin) {
+      dy = (_anchor.dy - childSize.height).clamp(_margin, maxY);
+    } else {
+      dy = _anchor.dy.clamp(_margin, maxY);
+    }
+
+    (c.parentData! as BoxParentData).offset = Offset(dx, dy);
+    _pivot = Offset(
+      (_anchor.dx - dx).clamp(0.0, childSize.width),
+      (_anchor.dy - dy).clamp(0.0, childSize.height),
+    );
+  }
+
+  Matrix4? _currentMatrix(Offset childOffset) {
+    final s = _scale.value;
+    if ((s - 1.0).abs() < 0.0005) return null;
+    final px = childOffset.dx + _pivot.dx;
+    final py = childOffset.dy + _pivot.dy;
+    return Matrix4.diagonal3Values(s, s, 1.0)
+      ..setTranslationRaw(px * (1.0 - s), py * (1.0 - s), 0.0);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final c = child;
+    if (c == null) return;
+    final childOffset = (c.parentData! as BoxParentData).offset;
+    final matrix = _currentMatrix(childOffset);
+    if (matrix == null) {
+      _transformLayer.layer = null;
+      context.paintChild(c, offset + childOffset);
+      return;
+    }
+    _transformLayer.layer = context.pushTransform(
+      needsCompositing,
+      offset,
+      matrix,
+      (ctx, innerOffset) => ctx.paintChild(c, innerOffset + childOffset),
+      oldLayer: _transformLayer.layer,
+    );
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final c = child;
+    if (c == null) return false;
+    final childOffset = (c.parentData! as BoxParentData).offset;
+    final matrix = _currentMatrix(childOffset);
+    if (matrix == null) {
+      return result.addWithPaintOffset(
+        offset: childOffset,
+        position: position,
+        hitTest: (res, transformed) => c.hitTest(res, position: transformed),
+      );
+    }
+    return result.addWithPaintTransform(
+      transform: matrix,
+      position: position,
+      hitTest: (res, transformed) => res.addWithPaintOffset(
+        offset: childOffset,
+        position: transformed,
+        hitTest: (innerRes, local) => c.hitTest(innerRes, position: local),
+      ),
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    final childOffset = (child.parentData! as BoxParentData).offset;
+    final matrix = _currentMatrix(childOffset);
+    if (matrix != null) transform.multiply(matrix);
+    super.applyPaintTransform(child, transform);
+  }
 }
 
 Future<void> showMediaMenu(
@@ -88,163 +313,380 @@ Future<void> showMediaMenu(
   required List<List<MediaAction>> groups,
   MediaAction? play,
   MediaAction? like,
+}) {
+  return _showMediaMenuEntries(
+    context,
+    globalPos,
+    title: title,
+    subtitle: subtitle,
+    art: art,
+    headerActions: [
+      if (like != null) _MenuEntry.fromAction(like),
+      if (play != null) _MenuEntry.fromAction(play),
+    ],
+    primary: [for (final a in primary) _MenuEntry.fromAction(a)],
+    groups: [
+      for (final g in groups)
+        if (g.isNotEmpty) [for (final a in g) _MenuEntry.fromAction(a)],
+    ],
+  );
+}
+
+Future<void> _showMediaMenuEntries(
+  BuildContext context,
+  Offset globalPos, {
+  required String title,
+  required String subtitle,
+  required String art,
+  List<_MenuEntry> headerActions = const [],
+  required List<_MenuEntry> primary,
+  required List<List<_MenuEntry>> groups,
 }) async {
   final nav = Navigator.of(context);
   final overlay = nav.overlay!.context.findRenderObject()! as RenderBox;
   final anchor = overlay.globalToLocal(globalPos);
   final cs = Theme.of(context).colorScheme;
-  final content = Builder(
-    builder: (popup) {
-      void choose(MediaAction action) => Navigator.of(popup).pop(action.run);
-      Widget group(List<MediaAction> actions, {bool horizontal = false}) {
-        final tiles = <Widget>[];
-        for (var i = 0; i < actions.length; i++) {
-          final a = actions[i];
+  final reduced = MetrolistMotion.isReducedMotion(context);
+
+  // Follow v14 ContextMediaMenu rule: merge header actions into the primary row
+  // when total <= 3, otherwise present them as the first unified action group.
+  final topActions = <_MenuEntry>[...headerActions, ...primary];
+  final List<_MenuEntry> effectivePrimary;
+  final List<_MenuEntry> promotedGroup;
+  if (topActions.length <= 3) {
+    effectivePrimary = topActions;
+    promotedGroup = const [];
+  } else {
+    effectivePrimary = primary.take(3).toList(growable: false);
+    promotedGroup = <_MenuEntry>[...headerActions, ...primary.skip(3)];
+  }
+  final effectiveGroups = <List<_MenuEntry>>[
+    if (promotedGroup.isNotEmpty) promotedGroup,
+    for (final g in groups)
+      if (g.isNotEmpty) g,
+  ];
+
+  final content = _MediaMenuSurface(
+    colorScheme: cs,
+    title: title,
+    subtitle: subtitle,
+    art: art,
+    primary: effectivePrimary,
+    groups: effectiveGroups,
+  );
+  final run = await nav.push(_MediaPopup(anchor, content, reduced));
+  if (context.mounted) run?.call();
+}
+
+class _MediaMenuSurface extends StatelessWidget {
+  const _MediaMenuSurface({
+    required this.colorScheme,
+    required this.title,
+    required this.subtitle,
+    required this.art,
+    required this.primary,
+    required this.groups,
+  });
+
+  final ColorScheme colorScheme;
+  final String title;
+  final String subtitle;
+  final String art;
+  final List<_MenuEntry> primary;
+  final List<List<_MenuEntry>> groups;
+
+  void _moveFocus(BuildContext context, _MenuFocusIntent intent) {
+    final scope = FocusScope.of(context);
+    final nodes = scope.traversalDescendants
+        .where((n) => n.canRequestFocus && !n.skipTraversal)
+        .toList(growable: false);
+    if (nodes.isEmpty) return;
+    final FocusNode target;
+    if (intent.edge) {
+      target = intent.delta < 0 ? nodes.first : nodes.last;
+    } else {
+      final current = nodes.indexWhere((n) => n.hasPrimaryFocus);
+      if (current < 0) {
+        target = intent.delta >= 0 ? nodes.first : nodes.last;
+      } else {
+        final next = (current + intent.delta) % nodes.length;
+        target = nodes[next < 0 ? next + nodes.length : next];
+      }
+    }
+    target.requestFocus();
+    final targetCtx = target.context;
+    if (targetCtx != null) {
+      Scrollable.ensureVisible(
+        targetCtx,
+        alignmentPolicy: intent.delta >= 0
+            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+            : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = colorScheme;
+    void choose(_MenuEntry entry) {
+      if (!entry.interactive) return;
+      Navigator.of(context).pop(entry.onRun);
+    }
+
+    Widget buildPrimaryRow(List<_MenuEntry> actions) {
+      final tiles = <Widget>[];
+      for (var i = 0; i < actions.length; i++) {
+        final a = actions[i];
+        final BorderRadius radius;
+        if (actions.length == 1) {
+          radius = BorderRadius.circular(20);
+        } else {
           final start = Radius.circular(i == 0 ? 20 : 5);
           final end = Radius.circular(i == actions.length - 1 ? 20 : 5);
-          final radius = horizontal
-              ? BorderRadius.horizontal(left: start, right: end)
-              : BorderRadius.vertical(top: start, bottom: end);
-          final tile = Material(
-            color: horizontal
-                ? cs.secondaryContainer
-                : cs.surfaceContainerHighest,
-            borderRadius: radius,
-            child: InkWell(
-              borderRadius: radius,
-              onTap: () => choose(a),
-              child: horizontal
-                  ? SizedBox(
-                      height: 76,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            a.icon,
-                            size: 24,
-                            color: cs.onSecondaryContainer,
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            a.title,
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: cs.onSecondaryContainer,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  : Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(a.icon, size: 22),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Text(
-                              a.title,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-            ),
-          );
-          if (i > 0) {
-            tiles.add(
-              horizontal ? const SizedBox(width: 4) : const SizedBox(height: 2),
-            );
-          }
-          tiles.add(horizontal ? Expanded(child: tile) : tile);
+          radius = BorderRadius.horizontal(left: start, right: end);
         }
-        return horizontal
-            ? Row(children: tiles)
-            : Column(mainAxisSize: MainAxisSize.min, children: tiles);
-      }
-
-      return Material(
-        color: cs.surfaceContainer,
-        elevation: 4,
-        borderRadius: BorderRadius.circular(28),
-        clipBehavior: Clip.antiAlias,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 6,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: Row(
+        final fg = a.enabled
+            ? cs.onSecondaryContainer
+            : cs.onSecondaryContainer.withValues(alpha: 0.42);
+        final tile = Ink(
+          decoration: BoxDecoration(
+            color: cs.secondaryContainer,
+            borderRadius: radius,
+          ),
+          child: InkWell(
+            borderRadius: radius,
+            canRequestFocus: a.interactive,
+            onTap: a.interactive ? () => choose(a) : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 74),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 10,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    MetrolistArtwork(url: art, size: 52, radius: 12),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 16,
-                            ),
-                          ),
-                          if (subtitle.isNotEmpty)
-                            Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: cs.onSurfaceVariant,
-                                fontSize: 13,
-                              ),
-                            ),
-                        ],
+                    Icon(a.icon, size: 22, color: fg),
+                    const SizedBox(height: 6),
+                    Text(
+                      a.title,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: fg,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    if (like != null)
-                      IconButton(
-                        tooltip: like.title,
-                        icon: Icon(like.icon),
-                        onPressed: () => choose(like),
-                      ),
-                    if (play != null)
-                      IconButton.filled(
-                        tooltip: play.title,
-                        icon: Icon(play.icon),
-                        onPressed: () => choose(play),
-                      ),
                   ],
                 ),
               ),
-              if (primary.isNotEmpty) group(primary, horizontal: true),
-              for (final actions in groups)
-                if (actions.isNotEmpty) group(actions),
-            ],
+            ),
+          ),
+        );
+        if (i > 0) tiles.add(const SizedBox(width: 4));
+        tiles.add(Expanded(child: tile));
+      }
+      return Row(children: tiles);
+    }
+
+    Widget buildGroup(List<_MenuEntry> actions) {
+      final rows = <Widget>[];
+      for (var i = 0; i < actions.length; i++) {
+        final a = actions[i];
+        final isFirst = i == 0;
+        final isLast = i == actions.length - 1;
+        final radius = actions.length == 1
+            ? BorderRadius.circular(20)
+            : BorderRadius.vertical(
+                top: Radius.circular(isFirst ? 20 : 4),
+                bottom: Radius.circular(isLast ? 20 : 4),
+              );
+        final hasDesc = a.description != null && a.description!.isNotEmpty;
+        final titleColor = a.enabled
+            ? cs.onSurface
+            : cs.onSurface.withValues(alpha: 0.45);
+        final iconColor = !a.enabled
+            ? cs.onSurface.withValues(alpha: 0.42)
+            : a.selected
+            ? cs.primary
+            : cs.onSurfaceVariant;
+        rows.add(
+          InkWell(
+            borderRadius: radius,
+            canRequestFocus: a.interactive,
+            onTap: a.interactive ? () => choose(a) : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: hasDesc ? 9 : 10,
+                ),
+                child: Row(
+                  children: [
+                    Icon(a.icon, size: 21, color: iconColor),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            a.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: titleColor,
+                            ),
+                          ),
+                          if (hasDesc) ...[
+                            const SizedBox(height: 1),
+                            Text(
+                              a.description!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: a.enabled
+                                    ? cs.onSurfaceVariant
+                                    : cs.onSurfaceVariant.withValues(
+                                        alpha: 0.45,
+                                      ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+      return Ink(
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+      );
+    }
+
+    return Shortcuts(
+      shortcuts: const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+        SingleActivator(LogicalKeyboardKey.arrowDown): _MenuFocusIntent(1),
+        SingleActivator(LogicalKeyboardKey.arrowUp): _MenuFocusIntent(-1),
+        SingleActivator(LogicalKeyboardKey.arrowRight): _MenuFocusIntent(1),
+        SingleActivator(LogicalKeyboardKey.arrowLeft): _MenuFocusIntent(-1),
+        SingleActivator(LogicalKeyboardKey.home): _MenuFocusIntent(
+          -1,
+          edge: true,
+        ),
+        SingleActivator(LogicalKeyboardKey.end): _MenuFocusIntent(
+          1,
+          edge: true,
+        ),
+      },
+      child: Actions(
+        actions: <Type, Action<Intent>>{
+          DismissIntent: CallbackAction<DismissIntent>(
+            onInvoke: (_) {
+              Navigator.of(context).pop();
+              return null;
+            },
+          ),
+          _MenuFocusIntent: CallbackAction<_MenuFocusIntent>(
+            onInvoke: (intent) {
+              _moveFocus(context, intent);
+              return null;
+            },
+          ),
+        },
+        child: Focus(
+          autofocus: true,
+          skipTraversal: true,
+          debugLabel: 'MediaMenuRoot',
+          child: FocusTraversalGroup(
+            policy: OrderedTraversalPolicy(),
+            child: Semantics(
+              scopesRoute: true,
+              explicitChildNodes: true,
+              label: title.isEmpty ? 'Context menu' : '$title menu',
+              child: Material(
+                color: cs.surfaceContainerLow,
+                elevation: 3,
+                shadowColor: cs.shadow,
+                borderRadius: BorderRadius.circular(28),
+                clipBehavior: Clip.antiAlias,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(8),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 6,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            children: [
+                              MetrolistArtwork(url: art, size: 52, radius: 12),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 16,
+                                      ),
+                                    ),
+                                    if (subtitle.isNotEmpty)
+                                      Text(
+                                        subtitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: cs.onSurfaceVariant,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (primary.isNotEmpty) buildPrimaryRow(primary),
+                        for (final actions in groups) buildGroup(actions),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
-      );
-    },
-  );
-  final run = await nav.push(
-    _MediaPopup(anchor, content, MetrolistMotion.isReducedMotion(context)),
-  );
-  if (context.mounted) run?.call();
+      ),
+    );
+  }
 }
 
 Future<void> showSongContextMenu(
@@ -254,6 +696,8 @@ Future<void> showSongContextMenu(
   Song song, {
   bool inLocalPlaylist = false,
   String? playlistIndex,
+  bool allowMove = true,
+  VoidCallback? onPlay,
 }) async {
   final request = ctrl.requestId;
   final available =
@@ -266,125 +710,178 @@ Future<void> showSongContextMenu(
       : null;
   final liked = song.id == ctrl.track.id ? ctrl.liked : song.liked;
   final state = ctrl.downloadStates[song.id] ?? song.state;
+  final dlProgress = (ctrl.downloadProgress[song.id] ?? 0).clamp(0, 100);
+  var songPos = -1;
+  if (allowMove &&
+      editable != null &&
+      ctrl.editablePlaylist?.id == editable.id &&
+      !ctrl.movingSong &&
+      ctrl.playlistQuery.trim().isEmpty &&
+      ctrl.songs.length > 1) {
+    songPos = ctrl.songs.indexWhere((s) => identical(s, song));
+    if (songPos < 0 && song.key >= 0) {
+      songPos = ctrl.songs.indexWhere(
+        (s) => s.key == song.key && s.id == song.id,
+      );
+    }
+  }
   void action(String name) => ctrl.send('songAction $request ${song.id} $name');
-  await showMediaMenu(
+  final songUrl = 'https://music.youtube.com/watch?v=${song.id}';
+
+  await _showMediaMenuEntries(
     context,
     globalPos,
     title: song.title,
     subtitle: song.artist,
     art: song.art,
-    play: available
-        ? (
-            icon: Icons.play_arrow_rounded,
-            title: 'Play',
-            run: () => ctrl.playSong(song),
-          )
-        : null,
-    like: available
-        ? (
-            icon: liked ? Icons.favorite : Icons.favorite_border,
-            title: liked ? 'Unlike' : 'Like',
-            run: () => action('like'),
-          )
-        : null,
-    primary: [
+    headerActions: [
       if (available)
-        (
-          icon: Icons.radio_rounded,
-          title: 'Start radio',
-          run: () => action('radio'),
+        _MenuEntry(
+          icon: liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          title: liked ? 'Unlike' : 'Like',
+          selected: liked,
+          onRun: () => action('like'),
         ),
       if (available)
-        (
+        _MenuEntry(
+          icon: Icons.play_arrow_rounded,
+          title: 'Play',
+          onRun: onPlay ?? () => ctrl.playSong(song),
+        ),
+    ],
+    primary: [
+      if (available)
+        _MenuEntry(
+          icon: Icons.sensors_rounded,
+          title: 'Start radio',
+          onRun: () => action('radio'),
+        ),
+      if (available)
+        _MenuEntry(
           icon: Icons.playlist_add_rounded,
           title: 'Add to playlist',
-          run: () async {
+          onRun: () async {
             final chosen = await _pickPlaylist(context, ctrl);
             if (chosen != null) action('add ${chosen.id}');
           },
         ),
       if (song.id.isNotEmpty)
-        (
-          icon: Icons.link_rounded,
-          title: 'Copy link',
-          run: () => Clipboard.setData(
-            ClipboardData(text: 'https://music.youtube.com/watch?v=${song.id}'),
-          ),
+        _MenuEntry(
+          icon: Icons.share_outlined,
+          title: 'Share',
+          onRun: () => Clipboard.setData(ClipboardData(text: songUrl)),
         ),
     ],
     groups: [
       if (available)
         [
-          (
+          _MenuEntry(
             icon: Icons.playlist_play_rounded,
             title: 'Play next',
-            run: () => action('next'),
+            description: 'Add to the top of your queue',
+            onRun: () => action('next'),
           ),
-          (
+          _MenuEntry(
             icon: Icons.queue_music_rounded,
             title: 'Add to queue',
-            run: () => action('queue'),
+            description: 'Add to the bottom of your queue',
+            onRun: () => action('queue'),
           ),
         ],
       if (editable != null)
         [
-          (
-            icon: Icons.playlist_remove_rounded,
+          if (songPos > 0)
+            _MenuEntry(
+              icon: Icons.arrow_upward_rounded,
+              title: 'Move up',
+              onRun: () => ctrl.movePlaylistSong(songPos, songPos - 1),
+            ),
+          if (songPos >= 0 && songPos < ctrl.songs.length - 1)
+            _MenuEntry(
+              icon: Icons.arrow_downward_rounded,
+              title: 'Move down',
+              onRun: () => ctrl.movePlaylistSong(songPos, songPos + 2),
+            ),
+          _MenuEntry(
+            icon: Icons.delete_outline_rounded,
             title: 'Remove from playlist',
-            run: () => action('remove ${editable.id}'),
+            onRun: () => ctrl.send(
+              'playlistBatch $request remove ${editable.id} ${song.key}',
+            ),
           ),
         ],
       [
         if (state == 'DOWNLOADED')
-          (
-            icon: Icons.download_done_rounded,
+          _MenuEntry(
+            icon: Icons.offline_pin_outlined,
             title: 'Remove download',
-            run: () => ctrl.deleteDownload(song.id),
+            onRun: () => ctrl.deleteDownload(song.id),
+          )
+        else if (state == 'DOWNLOADING' || state == 'QUEUED')
+          _MenuEntry(
+            icon: Icons.downloading_rounded,
+            title: state == 'QUEUED' && dlProgress == 0
+                ? 'Queued for download'
+                : 'Downloading $dlProgress%',
+            enabled: false,
           )
         else if (state == 'FAILED')
-          (
+          _MenuEntry(
             icon: Icons.refresh_rounded,
             title: 'Retry download',
-            run: () => ctrl.retryDownload(song.id),
+            description: 'Download failed, try again',
+            onRun: () => ctrl.retryDownload(song.id),
           )
         else if (!song.cannotDownload && song.key >= 0 && state.isEmpty)
-          (
-            icon: Icons.download_rounded,
+          _MenuEntry(
+            icon: Icons.download_outlined,
             title: 'Download',
-            run: () => ctrl.downloadSong(song),
+            description: 'Make available for offline playback',
+            onRun: () => ctrl.downloadSong(song),
           ),
       ],
       [
         if (song.artistId.isNotEmpty)
-          (
+          _MenuEntry(
             icon: Icons.person_outline_rounded,
             title: 'View artist',
-            run: () => ctrl.open('artist ${song.artistId}', song.artist),
+            description: song.artist.isNotEmpty ? song.artist : null,
+            onRun: () => ctrl.open('artist ${song.artistId}', song.artist),
           ),
         if (song.albumId.isNotEmpty)
-          (
+          _MenuEntry(
             icon: Icons.album_outlined,
             title: 'View album',
-            run: () => ctrl.open('album ${song.albumId}', song.album),
+            description: song.album.isNotEmpty ? song.album : null,
+            onRun: () => ctrl.open('album ${song.albumId}', song.album),
           ),
       ],
       [
-        (
+        _MenuEntry(
           icon: Icons.info_outline_rounded,
           title: 'Details',
-          run: () => showDialog<void>(
+          onRun: () => showDialog<void>(
             context: context,
             builder: (ctx) => AlertDialog(
               title: Text(song.title),
               content: SelectableText(
                 [
-                  song.artist,
-                  song.album,
-                  if (song.seconds > 0) formatClock(song.seconds * 1000),
-                  song.id,
-                ].where((v) => v.isNotEmpty).join('\n'),
+                  if (song.artist.isNotEmpty) 'Artist: ${song.artist}',
+                  if (song.album.isNotEmpty) 'Album: ${song.album}',
+                  if (song.seconds > 0)
+                    'Duration: ${formatClock(song.seconds * 1000)}',
+                  if (song.id.isNotEmpty) 'ID: ${song.id}',
+                ].join('\n'),
               ),
               actions: [
+                if (song.id.isNotEmpty)
+                  TextButton(
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: songUrl));
+                      Navigator.pop(ctx);
+                    },
+                    child: const Text('Copy link'),
+                  ),
                 TextButton(
                   onPressed: () => Navigator.pop(ctx),
                   child: const Text('Close'),
@@ -410,14 +907,16 @@ Future<PlaylistInfo?> _pickPlaylist(
         final items = ctrl.playlists
             .where((p) => p.editable && p.title.toLowerCase().contains(query))
             .toList();
+        final size = MediaQuery.sizeOf(ctx);
         return AlertDialog(
           title: const Text('Add to playlist'),
           content: SizedBox(
-            width: 360,
-            height: 360,
+            width: math.min(360.0, math.max(200.0, size.width - 64.0)),
+            height: math.min(360.0, math.max(180.0, size.height - 200.0)),
             child: Column(
               children: [
                 TextField(
+                  autofocus: true,
                   decoration: const InputDecoration(
                     hintText: 'Search playlists',
                     prefixIcon: Icon(Icons.search),
@@ -425,6 +924,7 @@ Future<PlaylistInfo?> _pickPlaylist(
                   onChanged: (v) =>
                       update(() => query = v.trim().toLowerCase()),
                 ),
+                const SizedBox(height: 8),
                 Expanded(
                   child: items.isEmpty
                       ? const Center(child: Text('No editable playlists found'))
@@ -460,11 +960,17 @@ class MediaMenuTarget extends StatelessWidget {
   const MediaMenuTarget({super.key, required this.open, required this.child});
   final ValueChanged<Offset> open;
   final Widget child;
+
+  static int? _handledPointer;
+  static Duration? _handledStamp;
+
   @override
   Widget build(BuildContext context) {
     void openFocused() {
-      final box = context.findRenderObject()! as RenderBox;
-      open(box.localToGlobal(box.size.center(Offset.zero)));
+      final ro = context.findRenderObject();
+      if (ro is RenderBox && ro.hasSize) {
+        open(ro.localToGlobal(ro.size.center(Offset.zero)));
+      }
     }
 
     return CallbackShortcuts(
@@ -475,7 +981,19 @@ class MediaMenuTarget extends StatelessWidget {
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (e) {
-          if (e.buttons == kSecondaryMouseButton) open(e.position);
+          if (e.buttons != kSecondaryMouseButton) return;
+          if (_handledPointer == e.pointer && _handledStamp == e.timeStamp) {
+            return;
+          }
+          _handledPointer = e.pointer;
+          _handledStamp = e.timeStamp;
+          Future<void>.microtask(() {
+            if (_handledPointer == e.pointer && _handledStamp == e.timeStamp) {
+              _handledPointer = null;
+              _handledStamp = null;
+            }
+          });
+          open(e.position);
         },
         child: child,
       ),
@@ -491,8 +1009,10 @@ class MenuOverflow extends StatelessWidget {
     tooltip: 'More options',
     icon: const Icon(Icons.more_vert_rounded),
     onPressed: () {
-      final box = context.findRenderObject()! as RenderBox;
-      open(box.localToGlobal(box.size.bottomRight(Offset.zero)));
+      final ro = context.findRenderObject();
+      if (ro is RenderBox && ro.hasSize) {
+        open(ro.localToGlobal(ro.size.bottomRight(Offset.zero)));
+      }
     },
   );
 }
@@ -505,7 +1025,9 @@ Future<void> showPlaylistMenu(
 ) async {
   int? currentIndex() =>
       ctrl.playlists.where((item) => item.id == pl.id).firstOrNull?.index;
-  await showMediaMenu(
+  final idx = currentIndex();
+  final canOpen = idx != null && ctrl.route != 'playlist $idx';
+  await _showMediaMenuEntries(
     context,
     point,
     title: pl.title,
@@ -513,35 +1035,37 @@ Future<void> showPlaylistMenu(
     art: pl.art,
     primary: [
       if (pl.count > 0) ...[
-        (
+        _MenuEntry(
           icon: Icons.play_arrow_rounded,
           title: 'Play',
-          run: () => ctrl.send('playlistPlay ${pl.id}'),
+          onRun: () => ctrl.send('playlistPlay ${pl.id}'),
         ),
-        (
+        _MenuEntry(
           icon: Icons.shuffle_rounded,
           title: 'Shuffle',
-          run: () => ctrl.send('playlistShuffle ${pl.id}'),
+          onRun: () => ctrl.send('playlistShuffle ${pl.id}'),
         ),
       ],
-      (
-        icon: Icons.library_music_outlined,
-        title: 'Open playlist',
-        run: () {
-          final index = currentIndex();
-          if (index != null && ctrl.route != 'playlist $index') {
-            ctrl.open('playlist $index', pl.title);
-          }
-        },
-      ),
+      if (canOpen)
+        _MenuEntry(
+          icon: Icons.library_music_outlined,
+          title: 'Open playlist',
+          onRun: () {
+            final index = currentIndex();
+            if (index != null && ctrl.route != 'playlist $index') {
+              ctrl.open('playlist $index', pl.title);
+            }
+          },
+        ),
     ],
     groups: [
       if (pl.editable)
         [
-          (
+          _MenuEntry(
             icon: Icons.edit_outlined,
             title: 'Rename playlist',
-            run: () async {
+            description: 'Edit playlist title',
+            onRun: () async {
               var name = pl.title;
               final result = await showDialog<String>(
                 context: context,
@@ -571,10 +1095,10 @@ Future<void> showPlaylistMenu(
               }
             },
           ),
-          (
-            icon: Icons.delete_outline,
+          _MenuEntry(
+            icon: Icons.delete_outline_rounded,
             title: 'Delete playlist',
-            run: () async {
+            onRun: () async {
               final delete = await showDialog<bool>(
                 context: context,
                 builder: (ctx) => AlertDialog(

@@ -16,10 +16,11 @@ Each client displayed the same 49-track remote playlist, Mellow Pop Classics. Th
 | Flutter 14.2.16 | 187 ms | 94 ms | 63 to 140 ms | [CSV](audit/flutter16.csv) |
 | Flutter 14.2.17 | 141 ms | 109 ms | 63 to 155 ms | [CSV](audit/flutter17.csv) |
 | Flutter 14.2.18 | 125 ms | 125 ms | 94 to 142 ms | [CSV](audit/flutter18.csv) |
+| Flutter 14.2.19 | 110 ms | 78 ms | 62 to 142 ms | [CSV](audit/flutter19.csv) |
 
-All three Flutter sessions had a lower median than the original. The warm median rose by 31 ms from 14.2.16 to 14.2.18. This could indicate a regression, though the difference is smaller than the maximum sampling gaps. We cannot attribute a menu speedup to the playback changes. The two menus differ in size, content, position and contrast. The probe samples a 160 by 120 pixel region starting 24 pixels below the pointer. It records the first sample where more than 5% of pixels differ from the hovered baseline by over 12 blue-channel levels. The caller validates that the menu persisted and that dismissal restored the region. Full screenshots of the first and last opening allow visual checks. No display camera was used.
+All four Flutter sessions had a lower median than the original. The warm median rose by 31 ms from 14.2.16 to 14.2.18. This could indicate a regression, though the difference is smaller than the maximum sampling gaps. We cannot attribute a menu speedup to the playback changes. The two menus differ in size, content, position and contrast. The probe samples a 160 by 120 pixel region starting 24 pixels below the pointer. It records the first sample where more than 5% of pixels differ from the hovered baseline by over 12 blue-channel levels. The caller validates that the menu persisted and that dismissal restored the region. Full screenshots of the first and last opening allow visual checks. No display camera was used.
 
-Screen capture in this VM can take tens of milliseconds. See the maximum sampling gap for each trial. A change could be visible before the sample and the probe can slow rendering. The 50 ms warm and 100 ms cold targets remain unverified. A faster build phase does not guarantee a correspondingly faster click response.
+The 14.2.19 warm median was lower than in the preceding run, but sampling gaps reached 78 ms. Screen capture in this VM can take tens of milliseconds. See the maximum sampling gap for each trial. A change could be visible before the sample and the probe can slow rendering. The 50 ms warm and 100 ms cold targets remain unverified. A faster build phase does not guarantee a correspondingly faster click response.
 
 To reproduce, run [measure-menu.ps1](../scripts/measure-menu.ps1) from an interactive Windows console on a dedicated desktop with the playlist already open. Supply the foreground UI process ID and absolute coordinates on a stationary row. Allow space below and to the right for the sampling area. Keep the window visible with no overlays. The original used x=680, y=245 and Flutter used x=620, y=184. Do not interact during collection.
 
@@ -69,3 +70,11 @@ flutter build windows --release --target benchmark/menu.dart
 $env:MENU_TIMINGS = Join-Path $env:TEMP "menu-frames.csv"
 Start-Process .\build\windows\x64\runner\Release\metrolist_flutter.exe -Wait
 ```
+
+## Phase 3 menu timings on Windows
+
+In 14.2.19 the menu starts at full opacity and scales from the pointer for 150 ms. The larger grouped menu includes descriptions. The widget tests count builds of its surface and tiles during the transition. Flutter can still rebuild focus and listener widgets.
+
+The [release benchmark](audit/frames19.csv) recorded three of seven first-open raster frames above 16.67 ms, with a peak of 67.55 ms. For the next eleven openings, median build time was 0.49 ms and median raster time was 3.56 ms. One of 182 raster frames exceeded 16.67 ms, on the second opening, at 23.31 ms. The worst first-open frame was slower than in the 14.2.17 run. This is a single cold sample with different menu contents.
+
+[Removing the shadow and using a hard clip](audit/frames19-flat.csv) still left three slow cold frames and two slow warm frames. We kept the original appearance. Neither run establishes a steady 60 FPS on a physical display.

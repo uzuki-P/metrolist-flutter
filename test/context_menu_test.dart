@@ -203,6 +203,361 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'v14 song menu exposes grouped actions, descriptions, Move up/down and download states',
+    (tester) async {
+      final copied = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copied.add((call.arguments as Map)['text'] as String);
+            }
+            return null;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      final ctrl = _RecordingController()
+        ..route = 'playlist 0'
+        ..requestId = 9
+        ..playlists = const [
+          PlaylistInfo(index: 0, id: 'road', title: 'Road trips'),
+        ]
+        ..songs = const [
+          Song(
+            key: 0,
+            id: 'first',
+            title: 'First',
+            artist: 'Alpha',
+            album: 'One',
+            artistId: 'ar1',
+            albumId: 'al1',
+          ),
+          Song(
+            key: 1,
+            id: 'mid',
+            title: 'Middle',
+            artist: 'Beta',
+            album: 'Two',
+            artistId: 'ar2',
+            albumId: 'al2',
+            seconds: 195,
+          ),
+          Song(key: 2, id: 'last', title: 'Last', artist: 'Gamma'),
+        ];
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Column(
+                children: [
+                  for (final song in ctrl.songs)
+                    MediaMenuTarget(
+                      open: (pos) => showSongContextMenu(
+                        ctx,
+                        pos,
+                        ctrl,
+                        song,
+                        inLocalPlaylist: true,
+                        playlistIndex: '0',
+                      ),
+                      child: SizedBox(height: 48, child: Text(song.title)),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Middle song has both Move up and Move down plus v14 descriptions.
+      await tester.tap(
+        find.text('Middle'),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Start radio'), findsOneWidget);
+      expect(find.text('Add to playlist'), findsOneWidget);
+      expect(find.text('Share'), findsOneWidget);
+      expect(find.text('Like'), findsOneWidget);
+      expect(find.text('Play'), findsOneWidget);
+      expect(find.text('Add to the top of your queue'), findsOneWidget);
+      expect(find.text('Add to the bottom of your queue'), findsOneWidget);
+      expect(find.text('Make available for offline playback'), findsOneWidget);
+      expect(find.text('Move up'), findsOneWidget);
+      expect(find.text('Move down'), findsOneWidget);
+      expect(find.text('View artist'), findsOneWidget);
+      expect(find.text('View album'), findsOneWidget);
+
+      await tester.tap(find.text('Share'));
+      await tester.pumpAndSettle();
+      expect(copied, ['https://music.youtube.com/watch?v=mid']);
+
+      // Move up on middle song sends playlistMove 9 1 0 road.
+      await tester.tap(
+        find.text('Middle'),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Move up'));
+      await tester.pumpAndSettle();
+      expect(ctrl.commands, ['playlistMove 9 1 0 road']);
+
+      // First song in playlist omits Move up and shows Downloading progress as disabled.
+      ctrl
+        ..movingSong = false
+        ..downloadStates['mid'] = 'DOWNLOADING'
+        ..downloadProgress['mid'] = 42;
+      await tester.tap(
+        find.text('Middle'),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Move up'), findsNothing);
+      expect(find.text('Move down'), findsOneWidget);
+      expect(find.text('Downloading 42%'), findsOneWidget);
+      // Tapping the disabled progress row must not dismiss or send a command.
+      await tester.tap(find.text('Downloading 42%'));
+      await tester.pumpAndSettle();
+      expect(find.text('Downloading 42%'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'menu opens immediately on frame 1 without transition rebuilds and honors reduced motion',
+    (tester) async {
+      final ctrl = _RecordingController()
+        ..route = 'library'
+        ..requestId = 4;
+      addTearDown(ctrl.dispose);
+      const song = Song(
+        id: 'fast',
+        key: 0,
+        title: 'Fast track',
+        artist: 'Artist',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => MediaMenuTarget(
+                open: (pos) => showSongContextMenu(ctx, pos, ctrl, song),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tapAt(
+        const Offset(120, 120),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      // Visible on the very first frame with full enter opacity (no SaveLayer).
+      await tester.pump();
+      expect(find.text('Play next'), findsOneWidget);
+      final menuFadeFinder = find.ancestor(
+        of: find.byType(SingleChildScrollView),
+        matching: find.byType(FadeTransition),
+      );
+      final fade = tester.widget<FadeTransition>(menuFadeFinder);
+      expect(fade.opacity.value, 1.0);
+
+      // Stepping animation frames should not rebuild the menu surface or items.
+      var menuBuilds = 0;
+      final previous = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        final name = element.widget.runtimeType.toString();
+        if (name == '_MediaMenuSurface' ||
+            name == '_CursorPopupBox' ||
+            name == 'InkWell' ||
+            name == 'Material') {
+          menuBuilds++;
+        }
+      };
+      try {
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+      } finally {
+        debugOnRebuildDirtyWidget = previous;
+      }
+      expect(menuBuilds, 0);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Play next'), findsNothing);
+
+      // Reduced motion opens and dismisses in a single frame with no FadeTransition.
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(800, 600),
+            disableAnimations: true,
+          ),
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => MediaMenuTarget(
+                  open: (pos) => showSongContextMenu(ctx, pos, ctrl, song),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tapAt(
+        const Offset(120, 120),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      expect(find.text('Play next'), findsOneWidget);
+      expect(menuFadeFinder, findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.text('Play next'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'keyboard opens menu with Shift+F10, traverses enabled items and activates via Enter',
+    (tester) async {
+      final ctrl = _RecordingController()
+        ..route = 'library'
+        ..requestId = 5
+        ..downloadStates['kbd'] = 'DOWNLOADING'
+        ..downloadProgress['kbd'] = 65;
+      addTearDown(ctrl.dispose);
+      final focusNode = FocusNode();
+      addTearDown(focusNode.dispose);
+      const song = Song(id: 'kbd', key: 0, title: 'Keyboard track');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => MediaMenuTarget(
+                open: (pos) => showSongContextMenu(ctx, pos, ctrl, song),
+                child: Focus(
+                  focusNode: focusNode,
+                  autofocus: true,
+                  child: const SizedBox(width: 200, height: 48),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('Start radio'), findsOneWidget);
+
+      // ArrowDown focuses the first interactive tile (Start radio); Enter runs it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(ctrl.commands, ['songAction 5 kbd radio']);
+      expect(find.text('Start radio'), findsNothing);
+
+      // ContextMenu key opens menu; ArrowUp wraps to the last enabled item
+      // (Details) and skips disabled download status rows.
+      focusNode.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await tester.pumpAndSettle();
+      expect(find.text('Downloading 65%'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      // Stepping up once more skips Downloading 65% and lands on Add to queue.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(ctrl.commands, ['songAction 5 kbd radio', 'songAction 5 kbd queue']);
+    },
+  );
+
+  testWidgets(
+    'narrow viewport with scaled text stays bounded and nested targets open once',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 360);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var outerOpens = 0;
+      var innerOpens = 0;
+      final ctrl = _RecordingController()
+        ..route = 'playlist 0'
+        ..playlists = const [
+          PlaylistInfo(index: 0, id: 'pl0', title: 'Active', count: 3),
+        ];
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 360),
+            textScaler: TextScaler.linear(1.5),
+          ),
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => MediaMenuTarget(
+                  open: (_) => outerOpens++,
+                  child: MediaMenuTarget(
+                    open: (pos) {
+                      innerOpens++;
+                      showPlaylistMenu(ctx, pos, ctrl, ctrl.playlists.first);
+                    },
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tapAt(
+        const Offset(300, 340),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(innerOpens, 1);
+      expect(outerOpens, 0);
+      // Open playlist is omitted when already viewing that playlist.
+      expect(find.text('Open playlist'), findsNothing);
+      expect(find.text('Rename playlist'), findsOneWidget);
+
+      final rect = tester.getRect(find.byType(SingleChildScrollView));
+      expect(rect.left, greaterThanOrEqualTo(8));
+      expect(rect.top, greaterThanOrEqualTo(8));
+      expect(rect.right, lessThanOrEqualTo(312));
+      expect(rect.bottom, lessThanOrEqualTo(352));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _RecordingController extends MetrolistController {

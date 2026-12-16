@@ -179,13 +179,24 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
 
         val text = homeText()
         val builtShelves = HomeShelfBuilder.build(state, text, 1200.dp)
+        val actions = mutableListOf<Pair<String, String>>()
         val shelves = buildList {
             if (state.selectedChip == null && builtShelves.none { it.key == "speed_dial" } && library.isNotEmpty()) {
                 add(text.speedDial to library.take(12))
+                actions.add("LOCAL" to "")
             }
             for (shelf in builtShelves) {
                 if (shelf.items.isNotEmpty()) {
                     add(shelf.title to shelf.items)
+                    val action = shelf.headerAction.name
+                    val target = when (action) {
+                        "BROWSE" -> shelf.browseId?.takeIf { it.isNotBlank() && !it.isPodcastBrowseId() }?.let {
+                            registerBrowse(it, shelf.params, shelf.title, false)
+                        }.orEmpty()
+                        "LIBRARY" -> if (shelf.browseId?.startsWith("FEmusic_library") == true) "albums" else ""
+                        else -> ""
+                    }
+                    actions.add(action to target)
                 }
             }
         }
@@ -201,11 +212,21 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
             chips = state.chips.filterPodcastChips(true).map { it.title },
             selected = selectedIndex,
             shelves = shelves,
+            actions = actions,
             styles = builtShelves.associate { it.title to it.style.name } + (text.speedDial to "SPEED_DIAL"),
         )
     }
 
-    private suspend fun loadSearch(value: String): Pair<List<SongItem>, JsonObject> {
+    private data class SearchCursor(val query: String, val index: Int, val items: List<YTItem>, val next: String)
+    private var cursor: SearchCursor? = null
+
+    suspend fun moreSearch(): Pair<List<SongItem>, JsonObject> {
+        val current = checkNotNull(cursor)
+        return loadSearch("${current.index} ${current.query}", current)
+    }
+
+    private suspend fun loadSearch(value: String, previous: SearchCursor? = null): Pair<List<SongItem>, JsonObject> {
+        if (previous == null) cursor = null
         val labels = searchFilterLabels()
         val trimmed = value.trim()
         val firstToken = trimmed.substringBefore(' ')
@@ -247,15 +268,19 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
         }
 
         val filter = searchFilters[selected]
-        val resultPage = withContext(Dispatchers.IO) { repository.searchFiltered(query, filter) }
-        val items = BlockedContent.filterItems(resultPage.items.filterEpisodeSearchResults(filter))
-        if (resultPage.onlineSearchFailed && items.isEmpty()) {
+        val resultPage = withContext(Dispatchers.IO) { repository.searchFiltered(query, filter, continuation = previous?.next) }
+        val batch = BlockedContent.filterItems(resultPage.items.filterEpisodeSearchResults(filter))
+        if (resultPage.onlineSearchFailed && batch.isEmpty()) {
             throw IllegalStateException("Search failed")
         }
+        val items = previous?.items.orEmpty() + batch
+        cursor = resultPage.continuation?.takeIf { it.isNotBlank() && it != previous?.next }
+            ?.let { SearchCursor(query, selected, items, it) }
         val shelves = if (items.isEmpty()) emptyList() else listOf(labels[selected] to items)
         return buildPage(
             title = query,
             subtitle = labels[selected],
+            hasMore = cursor != null,
             chips = labels,
             selected = selected,
             shelves = shelves,
@@ -323,6 +348,7 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
             songs = playable,
             title = header?.title?.ifBlank { null } ?: hint?.title.orEmpty(),
             subtitle = header?.let(::playlistSubtitle).orEmpty(),
+            description = header?.description.orEmpty(),
             art =
                 (header?.customThumbnail ?: header?.thumbnail ?: header?.artworkThumbnails?.firstOrNull())
                     ?.takeIf { it.isNotBlank() }
@@ -444,10 +470,12 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
     private fun headerOnlyPage(
         songs: List<SongItem>,
         title: String,
+        description: String = "",
         subtitle: String = "",
         art: String = "",
     ): Pair<List<SongItem>, JsonObject> =
         songs to buildJsonObject {
+            put("description", description)
             put("title", title)
             put("subtitle", subtitle)
             put("art", art)
@@ -464,10 +492,13 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
         selected: Int = -1,
         shelves: List<Pair<String, List<YTItem>>> = emptyList(),
         styles: Map<String, String> = emptyMap(),
+        actions: List<Pair<String, String>> = emptyList(),
+        hasMore: Boolean = false,
     ): Pair<List<SongItem>, JsonObject> {
         val songs = mutableListOf<SongItem>()
         val shelvesJson = buildJsonArray {
-            for ((shelfTitle, items) in shelves) {
+            for ((index, shelf) in shelves.withIndex()) {
+                val (shelfTitle, items) = shelf
                 val cards = buildJsonArray {
                     for (item in items) {
                         if (!item.isPodcast) add(itemCard(item, songs))
@@ -477,6 +508,10 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
                     add(
                         buildJsonObject {
                             put("title", shelfTitle)
+                            actions.getOrNull(index)?.let { (action, destination) ->
+                                put("action", action)
+                                put("destination", destination)
+                            }
                             put("style", styles[shelfTitle].orEmpty())
                             put("items", cards)
                         },
@@ -491,6 +526,7 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
             put("chips", buildJsonArray { chips.forEach { add(it) } })
             put("selected", selected)
             put("shelves", shelvesJson)
+            put("hasMore", hasMore)
         }
         return songs to page
     }

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:metrolist_flutter/models/models.dart';
@@ -10,6 +11,7 @@ import 'package:metrolist_flutter/ui/home_view.dart';
 import 'package:metrolist_flutter/ui/library_view.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:metrolist_flutter/ui/now_playing_view.dart';
+import 'package:metrolist_flutter/ui/search_overlay.dart';
 import 'package:metrolist_flutter/ui/settings_view.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
 
@@ -24,6 +26,8 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+  late final SearchSuggestions _suggestions = SearchSuggestions(widget.ctrl);
+  String? _syncedRoute, _syncedQuery;
 
   late final AnimationController _sideSheetCtrl;
   late final CurvedAnimation _sideSheetSizeAnim;
@@ -51,6 +55,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    _searchFocus.addListener(_onSearchFocus);
     _sideSheetCtrl = AnimationController(
       vsync: this,
       duration: MetrolistMotion.sidePaneEnterDuration,
@@ -97,6 +102,8 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _searchFocus.removeListener(_onSearchFocus);
+    _suggestions.dispose();
     _searchCtrl.dispose();
     _searchFocus.dispose();
     _sideSheetSizeAnim.dispose();
@@ -105,6 +112,69 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     _bottomPlayerAnim.dispose();
     _bottomPlayerCtrl.dispose();
     super.dispose();
+  }
+
+  void _onSearchFocus() {
+    if (_searchFocus.hasFocus) {
+      _suggestions.open(_searchCtrl.text);
+    } else {
+      _suggestions.close();
+    }
+  }
+
+  // Only library pages filter as you type. Elsewhere the global field stays
+  // independent of the page and of the playlist filter.
+  void _onSearchChanged(String value) {
+    _suggestions.update(value);
+    final c = widget.ctrl;
+    if (c.isLibraryRoute()) c.setQuery(value);
+  }
+
+  void _submitSearch(String value) {
+    _suggestions.close();
+    _searchFocus.unfocus();
+    widget.ctrl.submitSearch(value);
+  }
+
+  void _closeCompactSearch() {
+    setState(() => _compactSearchOpen = false);
+    _searchFocus.unfocus();
+  }
+
+  void _escape() {
+    final c = widget.ctrl;
+    final focus = FocusManager.instance.primaryFocus;
+    if (_suggestions.isOpen &&
+        _searchFocus.hasFocus &&
+        _suggestions.items.isNotEmpty) {
+      _suggestions.close();
+    } else if (_compactSearchOpen) {
+      _closeCompactSearch();
+    } else if (focus?.context?.findAncestorWidgetOfExactType<EditableText>() !=
+        null) {
+      focus!.unfocus();
+    } else if (c.route == 'now_playing') {
+      c.goBack();
+    } else if (c.sideSheet.isNotEmpty) {
+      c.closeSheet();
+    } else if (c.canBack) {
+      c.goBack();
+    }
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    final c = widget.ctrl;
+    if (event.buttons & kBackMouseButton != 0) {
+      if (_compactSearchOpen) {
+        _closeCompactSearch();
+      } else {
+        _searchFocus.unfocus();
+        if (c.canBack) c.goBack();
+      }
+    } else if (event.buttons & kForwardMouseButton != 0) {
+      _searchFocus.unfocus();
+      if (c.canForward) c.goForward();
+    }
   }
 
   bool _shouldShowExternalSideSheet(MetrolistController c) {
@@ -195,25 +265,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   void _focusSearch(AdaptiveLayoutMetrics layout) {
     final c = widget.ctrl;
     if (c.floatingSearch) {
-      showDialog<String>(
-        context: context,
-        builder: (ctx) => Dialog(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 540),
-            child: TextFormField(
-              initialValue: c.query,
-              autofocus: true,
-              decoration: InputDecoration(
-                border: InputBorder.none,
-                prefixIcon: const Icon(Icons.search),
-                hintText: c.label('search_music', 'Search music'),
-              ),
-              onFieldSubmitted: (value) => Navigator.pop(ctx, value),
-            ),
-          ),
-        ),
-      ).then((value) {
+      showFloatingSearch(context, c).then((value) {
         if (mounted && value != null) c.submitSearch(value);
       });
       return;
@@ -222,6 +274,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
       setState(() => _compactSearchOpen = true);
     }
     _searchFocus.requestFocus();
+    if (_searchFocus.hasFocus) _suggestions.open(_searchCtrl.text);
   }
 
   @override
@@ -240,8 +293,12 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     }
     final narrowRail = layout.isMedium || c.railCollapsed;
 
-    if (_searchCtrl.text != c.query && !_searchFocus.hasFocus) {
-      _searchCtrl.text = c.query;
+    if (_syncedRoute != c.route || _syncedQuery != c.query) {
+      _syncedRoute = c.route;
+      _syncedQuery = c.query;
+      if (_searchCtrl.text != c.query && !_searchFocus.hasFocus) {
+        _searchCtrl.text = c.query;
+      }
     }
 
     final player = AnimatedBuilder(
@@ -297,164 +354,164 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
             _showSettings(context, c, shortcuts: true),
         const SingleActivator(LogicalKeyboardKey.keyM, control: true):
             c.toggleMute,
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_compactSearchOpen) {
-            setState(() => _compactSearchOpen = false);
-            _searchFocus.unfocus();
-          } else if (c.route == 'now_playing') {
-            c.goBack();
-          } else if (c.sideSheet.isNotEmpty) {
-            c.closeSheet();
-          }
-        },
+        const SingleActivator(LogicalKeyboardKey.escape): _escape,
       },
       // Keep shortcuts in the focus chain after a text field submits.
-      child: FocusScope(
-        autofocus: true,
-        onKeyEvent: (_, event) {
-          final focus = FocusManager.instance.primaryFocus?.context;
-          final kb = HardwareKeyboard.instance;
-          if (event is KeyUpEvent ||
-              kb.isControlPressed ||
-              kb.isMetaPressed ||
-              kb.isAltPressed ||
-              _searchFocus.hasFocus ||
-              focus?.findAncestorWidgetOfExactType<EditableText>() != null ||
-              c.route == 'settings') {
-            return KeyEventResult.ignored;
-          }
-          final key = event.logicalKey;
-          final digit = int.tryParse(key.keyLabel);
-          if (digit != null && digit >= 0 && digit < 10) {
-            c.seekToFraction(digit / 10);
-          } else {
-            switch (key) {
-              case LogicalKeyboardKey.space:
-                c.togglePlay();
-              case LogicalKeyboardKey.arrowLeft:
-                c.skipSeconds(-1);
-              case LogicalKeyboardKey.arrowRight:
-                c.skipSeconds(1);
-              case LogicalKeyboardKey.keyM:
-                c.toggleMute();
-              case LogicalKeyboardKey.keyN:
-                c.send('next');
-              case LogicalKeyboardKey.keyP:
-                c.send('previous');
-              case LogicalKeyboardKey.keyR:
-                c.send('repeat');
-              case LogicalKeyboardKey.keyS:
-                c.send('shuffle');
-              case LogicalKeyboardKey.keyT:
-                c.route == 'now_playing'
-                    ? c.goBack()
-                    : c.open(
-                        'now_playing',
-                        c.label('now_playing', 'Now playing'),
-                      );
-              case LogicalKeyboardKey.keyL:
-                c.toggleSheet('lyrics', compact: compact);
-              case LogicalKeyboardKey.keyQ:
-                c.toggleSheet('queue', compact: compact);
-              case LogicalKeyboardKey.arrowUp:
-              case LogicalKeyboardKey.equal:
-              case LogicalKeyboardKey.numpadAdd:
-                c.setVolume(c.volume + .1);
-              case LogicalKeyboardKey.arrowDown:
-              case LogicalKeyboardKey.minus:
-              case LogicalKeyboardKey.numpadSubtract:
-                c.setVolume(c.volume - .1);
-              case LogicalKeyboardKey.slash:
-                _focusSearch(layout);
-              default:
-                return KeyEventResult.ignored;
+      child: Listener(
+        onPointerDown: _onPointerDown,
+        child: FocusScope(
+          autofocus: true,
+          onKeyEvent: (_, event) {
+            final focus = FocusManager.instance.primaryFocus?.context;
+            final kb = HardwareKeyboard.instance;
+            if (event is KeyUpEvent ||
+                kb.isControlPressed ||
+                kb.isMetaPressed ||
+                kb.isAltPressed ||
+                _searchFocus.hasFocus ||
+                focus?.findAncestorWidgetOfExactType<EditableText>() != null ||
+                c.route == 'settings') {
+              return KeyEventResult.ignored;
             }
-          }
-          return KeyEventResult.handled;
-        },
-        child: Scaffold(
-          backgroundColor: cs.surfaceContainer,
-          body: Column(
-            children: [
-              _buildTopBar(context, c, cs, layout, reduced),
-              if (c.topPlayer) player,
-              // Main body: optional left wide navigation rail + inset content + animated side sheet
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(8, 4, useBottomNav ? 8 : 12, 0),
-                  child: Row(
-                    children: [
-                      if (!useBottomNav) ...[
-                        _buildNavigationRail(
-                          context,
-                          c,
-                          cs,
-                          layout: layout,
-                          narrowRail: narrowRail,
-                          reduced: reduced,
+            final key = event.logicalKey;
+            final digit = int.tryParse(key.keyLabel);
+            if (digit != null && digit >= 0 && digit < 10) {
+              c.seekToFraction(digit / 10);
+            } else {
+              switch (key) {
+                case LogicalKeyboardKey.space:
+                  c.togglePlay();
+                case LogicalKeyboardKey.arrowLeft:
+                  c.skipSeconds(-1);
+                case LogicalKeyboardKey.arrowRight:
+                  c.skipSeconds(1);
+                case LogicalKeyboardKey.keyM:
+                  c.toggleMute();
+                case LogicalKeyboardKey.keyN:
+                  c.send('next');
+                case LogicalKeyboardKey.keyP:
+                  c.send('previous');
+                case LogicalKeyboardKey.keyR:
+                  c.send('repeat');
+                case LogicalKeyboardKey.keyS:
+                  c.send('shuffle');
+                case LogicalKeyboardKey.keyT:
+                  c.route == 'now_playing'
+                      ? c.goBack()
+                      : c.open(
+                          'now_playing',
+                          c.label('now_playing', 'Now playing'),
+                        );
+                case LogicalKeyboardKey.keyL:
+                  c.toggleSheet('lyrics', compact: compact);
+                case LogicalKeyboardKey.keyQ:
+                  c.toggleSheet('queue', compact: compact);
+                case LogicalKeyboardKey.arrowUp:
+                case LogicalKeyboardKey.equal:
+                case LogicalKeyboardKey.numpadAdd:
+                  c.setVolume(c.volume + .1);
+                case LogicalKeyboardKey.arrowDown:
+                case LogicalKeyboardKey.minus:
+                case LogicalKeyboardKey.numpadSubtract:
+                  c.setVolume(c.volume - .1);
+                case LogicalKeyboardKey.slash:
+                  _focusSearch(layout);
+                default:
+                  return KeyEventResult.ignored;
+              }
+            }
+            return KeyEventResult.handled;
+          },
+          child: Scaffold(
+            backgroundColor: cs.surfaceContainer,
+            body: Column(
+              children: [
+                _buildTopBar(context, c, cs, layout, reduced),
+                if (c.topPlayer) player,
+                // Main body: optional left wide navigation rail + inset content + animated side sheet
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      8,
+                      4,
+                      useBottomNav ? 8 : 12,
+                      0,
+                    ),
+                    child: Row(
+                      children: [
+                        if (!useBottomNav) ...[
+                          _buildNavigationRail(
+                            context,
+                            c,
+                            cs,
+                            layout: layout,
+                            narrowRail: narrowRail,
+                            reduced: reduced,
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        // Primary workspace + docked or modal overlay side sheet
+                        Expanded(
+                          child: _buildWorkspace(
+                            context,
+                            c,
+                            cs,
+                            compact: compact,
+                            reduced: reduced,
+                          ),
                         ),
-                        const SizedBox(width: 8),
                       ],
-                      // Primary workspace + docked or modal overlay side sheet
-                      Expanded(
-                        child: _buildWorkspace(
-                          context,
-                          c,
-                          cs,
-                          compact: compact,
-                          reduced: reduced,
-                        ),
+                    ),
+                  ),
+                ),
+                if (c.error.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 2,
+                    ),
+                    child: Text(
+                      c.error,
+                      maxLines: 2,
+                      style: TextStyle(fontSize: 12, color: cs.error),
+                    ),
+                  ),
+                if (!c.topPlayer) player,
+                // Compact bottom navigation bar matching v14 ShortNavigationBarCompact
+                if (useBottomNav)
+                  NavigationBar(
+                    height: 64,
+                    backgroundColor: cs.surfaceContainer,
+                    indicatorColor: cs.secondaryContainer,
+                    selectedIndex: _selectedNavIndex(c),
+                    labelBehavior:
+                        NavigationDestinationLabelBehavior.alwaysShow,
+                    onDestinationSelected: (i) => _navigateTopDestination(c, i),
+                    destinations: [
+                      NavigationDestination(
+                        icon: const Icon(Icons.home_outlined),
+                        selectedIcon: const Icon(Icons.home_rounded),
+                        label: c.label('home', 'Home'),
+                      ),
+                      NavigationDestination(
+                        icon: const Icon(Icons.library_music_outlined),
+                        selectedIcon: const Icon(Icons.library_music_rounded),
+                        label: c.label('library', 'Library'),
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.history_rounded),
+                        selectedIcon: Icon(Icons.history_rounded),
+                        label: c.label('history', 'History'),
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.show_chart_rounded),
+                        selectedIcon: Icon(Icons.show_chart_rounded),
+                        label: c.label('statistics', 'Stats'),
                       ),
                     ],
                   ),
-                ),
-              ),
-              if (c.error.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 2,
-                  ),
-                  child: Text(
-                    c.error,
-                    maxLines: 2,
-                    style: TextStyle(fontSize: 12, color: cs.error),
-                  ),
-                ),
-              if (!c.topPlayer) player,
-              // Compact bottom navigation bar matching v14 ShortNavigationBarCompact
-              if (useBottomNav)
-                NavigationBar(
-                  height: 64,
-                  backgroundColor: cs.surfaceContainer,
-                  indicatorColor: cs.secondaryContainer,
-                  selectedIndex: _selectedNavIndex(c),
-                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-                  onDestinationSelected: (i) => _navigateTopDestination(c, i),
-                  destinations: [
-                    NavigationDestination(
-                      icon: const Icon(Icons.home_outlined),
-                      selectedIcon: const Icon(Icons.home_rounded),
-                      label: c.label('home', 'Home'),
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.library_music_outlined),
-                      selectedIcon: const Icon(Icons.library_music_rounded),
-                      label: c.label('library', 'Library'),
-                    ),
-                    NavigationDestination(
-                      icon: Icon(Icons.history_rounded),
-                      selectedIcon: Icon(Icons.history_rounded),
-                      label: c.label('history', 'History'),
-                    ),
-                    NavigationDestination(
-                      icon: Icon(Icons.show_chart_rounded),
-                      selectedIcon: Icon(Icons.show_chart_rounded),
-                      label: c.label('statistics', 'Stats'),
-                    ),
-                  ],
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -511,118 +568,158 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                         key: const ValueKey<String>('search_pill'),
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 480),
-                          child: Container(
-                            height: 38,
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            decoration: BoxDecoration(
-                              color: cs.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(19),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.search_rounded,
-                                  size: 18,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: TextField(
-                                    controller: _searchCtrl,
-                                    focusNode: _searchFocus,
-                                    onChanged: c.setQuery,
-                                    onSubmitted: c.submitSearch,
-                                    style: const TextStyle(fontSize: 14),
-                                    decoration: InputDecoration(
-                                      hintText: c.label(
-                                        'search_music',
-                                        'Search music...',
-                                      ),
-                                      hintStyle: TextStyle(
-                                        color: cs.onSurfaceVariant,
-                                      ),
-                                      isDense: true,
-                                      border: InputBorder.none,
-                                    ),
+                          child: SearchSuggestionsAnchor(
+                            suggestions: _suggestions,
+                            focusNode: _searchFocus,
+                            onSelected: _submitSearch,
+                            child: Container(
+                              height: 38,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              decoration: BoxDecoration(
+                                color: cs.surfaceContainerHigh,
+                                borderRadius: BorderRadius.circular(19),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.search_rounded,
+                                    size: 18,
+                                    color: cs.onSurfaceVariant,
                                   ),
-                                ),
-                                if (c.query.isEmpty &&
-                                    !c.hideRecent &&
-                                    c.searchHistory.isNotEmpty)
-                                  PopupMenuButton<int>(
-                                    tooltip: c.label(
-                                      'recent_searches',
-                                      'Recent searches',
-                                    ),
-                                    icon: const Icon(
-                                      Icons.history_rounded,
-                                      size: 18,
-                                    ),
-                                    onSelected: (index) {
-                                      if (index < 0) {
-                                        c.clearSearchHistory();
-                                      } else {
-                                        _searchFocus.unfocus();
-                                        c.submitSearch(c.searchHistory[index]);
-                                      }
-                                    },
-                                    itemBuilder: (_) => [
-                                      for (final (i, query)
-                                          in c.searchHistory.indexed)
-                                        PopupMenuItem(
-                                          value: i,
-                                          child: Text(
-                                            query,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: SearchKeys(
+                                      suggestions: _suggestions,
+                                      text: _searchCtrl,
+                                      onFill: _onSearchChanged,
+                                      child: TextField(
+                                        controller: _searchCtrl,
+                                        focusNode: _searchFocus,
+                                        onTap: () =>
+                                            _suggestions.open(_searchCtrl.text),
+                                        onChanged: _onSearchChanged,
+                                        onSubmitted: (value) => _submitSearch(
+                                          _suggestions.selectedText ?? value,
                                         ),
-                                      const PopupMenuDivider(),
-                                      const PopupMenuItem(
-                                        value: -1,
-                                        child: Text('Clear recent searches'),
-                                      ),
-                                    ],
-                                  ),
-                                if (c.query.isNotEmpty || _compactSearchOpen)
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    iconSize: 16,
-                                    onPressed: () {
-                                      if (c.query.isNotEmpty) {
-                                        _searchCtrl.clear();
-                                        c.setQuery('');
-                                        if (c.route.startsWith('search ')) {
-                                          c.openLibraryTab(c.libraryTab);
-                                        }
-                                      } else {
-                                        setState(
-                                          () => _compactSearchOpen = false,
-                                        );
-                                        _searchFocus.unfocus();
-                                      }
-                                    },
-                                    icon: const Icon(Icons.close_rounded),
-                                  )
-                                else if (!hideSearch)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: cs.surfaceContainer,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      'Ctrl+K',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: cs.onSurfaceVariant,
+                                        style: const TextStyle(fontSize: 14),
+                                        decoration: InputDecoration(
+                                          hintText: c.label(
+                                            'search_music',
+                                            'Search music...',
+                                          ),
+                                          hintStyle: TextStyle(
+                                            color: cs.onSurfaceVariant,
+                                          ),
+                                          isDense: true,
+                                          border: InputBorder.none,
+                                        ),
                                       ),
                                     ),
                                   ),
-                              ],
+                                  ListenableBuilder(
+                                    listenable: _searchCtrl,
+                                    builder: (context, _) => Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (_searchCtrl.text.isEmpty &&
+                                            !c.hideRecent &&
+                                            c.searchHistory.isNotEmpty)
+                                          PopupMenuButton<int>(
+                                            tooltip: c.label(
+                                              'recent_searches',
+                                              'Recent searches',
+                                            ),
+                                            icon: const Icon(
+                                              Icons.history_rounded,
+                                              size: 18,
+                                            ),
+                                            onSelected: (index) {
+                                              if (index < 0) {
+                                                c.clearSearchHistory();
+                                              } else {
+                                                _searchFocus.unfocus();
+                                                c.submitSearch(
+                                                  c.searchHistory[index],
+                                                );
+                                              }
+                                            },
+                                            itemBuilder: (_) => [
+                                              for (final (i, query)
+                                                  in c.searchHistory.indexed)
+                                                PopupMenuItem(
+                                                  value: i,
+                                                  child: Text(
+                                                    query,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              const PopupMenuDivider(),
+                                              const PopupMenuItem(
+                                                value: -1,
+                                                child: Text(
+                                                  'Clear recent searches',
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        if (_searchCtrl.text.isNotEmpty ||
+                                            _compactSearchOpen)
+                                          IconButton(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            iconSize: 16,
+                                            onPressed: () {
+                                              if (_searchCtrl.text.isNotEmpty) {
+                                                _searchCtrl.clear();
+                                                _suggestions.update('');
+                                                c.setQuery('');
+                                                if (c.route.startsWith(
+                                                  'search ',
+                                                )) {
+                                                  c.openLibraryTab(
+                                                    c.libraryTab,
+                                                  );
+                                                }
+                                              } else {
+                                                setState(
+                                                  () => _compactSearchOpen =
+                                                      false,
+                                                );
+                                                _searchFocus.unfocus();
+                                              }
+                                            },
+                                            icon: const Icon(
+                                              Icons.close_rounded,
+                                            ),
+                                          )
+                                        else if (!hideSearch)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: cs.surfaceContainer,
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                            ),
+                                            child: Text(
+                                              'Ctrl+K',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: cs.onSurfaceVariant,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),

@@ -15,7 +15,7 @@ Future<void> main() async {
     ..heading = 'Road trips'
     ..playlists = List.generate(
       100,
-      (i) => PlaylistInfo(index: i, id: "p$i", title: "Playlist $i"),
+      (i) => PlaylistInfo(index: i, id: 'p$i', title: 'Playlist $i'),
     )
     ..songs = List.generate(
       1500,
@@ -31,17 +31,26 @@ Future<void> main() async {
       ),
     );
   runApp(MetrolistApp(ctrl: ctrl));
-  final output = File(Platform.environment['MENU_TIMINGS']!);
-  output.writeAsStringSync('trial,first_frame_us,build_us,raster_us\n');
+  final outputPath = Platform.environment['MENU_TIMINGS'];
+  final output = outputPath != null && outputPath.isNotEmpty
+      ? File(outputPath)
+      : null;
+  output?.writeAsStringSync('trial,first_frame_us,build_us,raster_us\n');
   final frames = <FrameTiming>[];
   binding.addTimingsCallback(frames.addAll);
   Future<void> wait(int ms) => Future.delayed(Duration(milliseconds: ms));
   await wait(2200);
   final nav = binding.rootElement!.findNav();
+  final firstFrames = <int>[];
+  final warmBuilds = <int>[];
+  final warmRasters = <int>[];
+  var firstOpenBuilds = <int>[];
+  var firstOpenRasters = <int>[];
+
   for (var n = 1; n <= 12; n++) {
     frames.clear();
     final watch = Stopwatch()..start();
-    if (!nav.mounted) throw StateError("Navigator disposed");
+    if (!nav.mounted) throw StateError('Navigator disposed');
     final menu = showSongContextMenu(
       nav.overlay!.context,
       const Offset(830, 260),
@@ -52,9 +61,19 @@ Future<void> main() async {
     );
     await binding.endOfFrame;
     final first = watch.elapsedMicroseconds;
+    firstFrames.add(first);
     await wait(1250);
     if (frames.isEmpty) throw StateError('No frame timings');
-    output.writeAsStringSync(
+    if (n == 1) {
+      firstOpenBuilds = [for (final f in frames) f.buildDuration.inMicroseconds];
+      firstOpenRasters = [
+        for (final f in frames) f.rasterDuration.inMicroseconds,
+      ];
+    } else {
+      warmBuilds.addAll(frames.map((f) => f.buildDuration.inMicroseconds));
+      warmRasters.addAll(frames.map((f) => f.rasterDuration.inMicroseconds));
+    }
+    output?.writeAsStringSync(
       frames
           .map(
             (f) =>
@@ -67,6 +86,30 @@ Future<void> main() async {
     await menu;
     await wait(900);
   }
+
+  int median(List<int> values) {
+    if (values.isEmpty) return 0;
+    final sorted = List<int>.of(values)..sort();
+    return sorted[sorted.length ~/ 2];
+  }
+
+  int maximum(List<int> values) =>
+      values.isEmpty ? 0 : values.reduce((a, b) => a > b ? a : b);
+
+  final warmFirsts = firstFrames.skip(1).toList();
+  stdout.writeln(
+    'MENU_BENCHMARK '
+    'first_open_us=${firstFrames.first} '
+    'first_frames=${firstOpenBuilds.length} '
+    'first_max_build_us=${maximum(firstOpenBuilds)} '
+    'first_max_raster_us=${maximum(firstOpenRasters)} '
+    'warm_median_first_us=${median(warmFirsts)} '
+    'warm_frames=${warmBuilds.length} '
+    'warm_median_build_us=${median(warmBuilds)} '
+    'warm_max_build_us=${maximum(warmBuilds)} '
+    'warm_median_raster_us=${median(warmRasters)} '
+    'warm_max_raster_us=${maximum(warmRasters)}',
+  );
   exit(0);
 }
 

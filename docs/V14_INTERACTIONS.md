@@ -1,5 +1,7 @@
 # Metrolist+ v14 vs Flutter Desktop Interaction Audit
 
+This is the original audit. See [Phase 3](PHASE_3.md) for changes since the baseline.
+
 Source-level interaction audit comparing pinned Metrolist+ v14 (`../metrolist-plus-v14` at git revision `097d9b19962b348c916cba3de6d4ff961cb659dc`) against Flutter 14.2.16 (`9f23e91`). Paths and line references describe that baseline. See [the Windows comparison](WINDOWS_AUDIT.md) for evidence and changes in 14.2.17.
 
 The scope excludes additional UI languages, podcasts and device pairing.

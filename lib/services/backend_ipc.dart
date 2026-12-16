@@ -607,6 +607,69 @@ class MetrolistController extends ChangeNotifier {
     notifyListeners();
   }
 
+  int _candidateId = 0;
+  Completer<List<Song>>? _candidates;
+
+  Future<List<Song>> playlistCandidates(String text) {
+    final previous = _candidates;
+    if (previous != null && !previous.isCompleted) previous.complete(const []);
+    final pending = _candidates = Completer<List<Song>>();
+    send('playlistCandidates $requestId ${++_candidateId} ${text.trim()}');
+    return pending.future.timeout(
+      const Duration(seconds: 12),
+      onTimeout: () => const [],
+    );
+  }
+
+  void insertCandidate(Song song) {
+    final playlist = editablePlaylist;
+    if (playlist == null) return;
+    final payload = jsonEncode({'candidate': _candidateId, 'song': song.id});
+    send('playlistInsert $requestId ${playlist.id} $payload');
+  }
+
+  void editPlaylist(String name, String description) {
+    final playlist = editablePlaylist;
+    if (playlist == null || name.trim().isEmpty) return;
+    final payload = jsonEncode({
+      'name': name.trim(),
+      'description': description.trim(),
+    });
+    send('playlistEdit $requestId ${playlist.id} $payload');
+  }
+
+  int _suggestionId = 0;
+  Completer<List<String>>? _suggestions;
+
+  Future<List<String>> suggestSearch(String query) {
+    final previous = _suggestions;
+    if (previous != null && !previous.isCompleted) previous.complete(const []);
+    final q = query.trim();
+    final id = ++_suggestionId;
+    if (q.length < 2) return Future.value(const []);
+    final pending = _suggestions = Completer<List<String>>();
+    send('suggest $id $q');
+    return pending.future.timeout(
+      const Duration(seconds: 6),
+      onTimeout: () => const [],
+    );
+  }
+
+  void removeSearchHistory(String query) {
+    searchHistory = searchHistory.where((q) => q != query).toList();
+    _savePrefs();
+    notifyListeners();
+  }
+
+  void loadMoreSearch() {
+    if (pageLoading || !route.startsWith('search ') || page?.hasMore != true) {
+      return;
+    }
+    pageLoading = true;
+    send('searchMore $requestId');
+    notifyListeners();
+  }
+
   void clearSearchHistory() {
     searchHistory = [];
     _savePrefs();
@@ -885,6 +948,42 @@ class MetrolistController extends ChangeNotifier {
   void handleEvent(Map<String, dynamic> event) => _handleEvent(event);
 
   void _handleEvent(Map<String, dynamic> e) {
+    if (e.containsKey('candidateId')) {
+      final pending = _candidates;
+      if (e['candidateId'] == _candidateId &&
+          pending != null &&
+          !pending.isCompleted) {
+        final rows = e['choices'];
+        pending.complete(
+          rows is List
+              ? rows
+                    .whereType<Map<String, dynamic>>()
+                    .map(Song.fromJson)
+                    .toList()
+              : const [],
+        );
+      }
+      return;
+    }
+    if (e.containsKey('suggestionId')) {
+      final pending = _suggestions;
+      if (pending != null &&
+          !pending.isCompleted &&
+          e['suggestionId'] == _suggestionId) {
+        final items = e['suggestions'];
+        pending.complete(
+          items is List ? items.whereType<String>().toList() : const [],
+        );
+      }
+      return;
+    }
+    if (e.containsKey('collectionError')) {
+      if (e['request'] == requestId) {
+        status = 'Could not load playable tracks';
+        notifyListeners();
+      }
+      return;
+    }
     if (e['settings'] is Map<String, dynamic>) {
       _syncSettings(e['settings'] as Map<String, dynamic>);
       return;
@@ -1221,6 +1320,12 @@ class MetrolistController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     if (supportsTray) _tray.setMethodCallHandler(null);
+    final pending = _suggestions;
+    if (pending != null && !pending.isCompleted) pending.complete(const []);
+    final candidates = _candidates;
+    if (candidates != null && !candidates.isCompleted) {
+      candidates.complete(const []);
+    }
     activeLyric.dispose();
     progress.dispose();
     _stdinSub?.cancel();

@@ -1,10 +1,16 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:metrolist_flutter/ui/collection_menu.dart';
+import 'package:flutter/services.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
+import 'package:metrolist_flutter/ui/playlist_controls.dart';
+import 'package:metrolist_flutter/ui/playlist_editor.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
+
+part 'shelf_actions.dart';
 
 class HomeBrowseView extends StatelessWidget {
   const HomeBrowseView({super.key, required this.ctrl, required this.compact});
@@ -47,9 +53,20 @@ class HomeBrowseView extends StatelessWidget {
     final p = ctrl.page;
     if (p == null) {
       return Center(
-        child: Text(
-          ctrl.status.isNotEmpty ? ctrl.status : 'Loading...',
-          style: TextStyle(color: cs.onSurfaceVariant),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              ctrl.status.isNotEmpty ? ctrl.status : 'Loading...',
+              style: TextStyle(color: cs.onSurfaceVariant),
+            ),
+            if (!ctrl.pageLoading)
+              TextButton.icon(
+                onPressed: ctrl.refresh,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry'),
+              ),
+          ],
         ),
       );
     }
@@ -58,18 +75,32 @@ class HomeBrowseView extends StatelessWidget {
     final shelvesKey =
         '${ctrl.route}|${p.selected}|${shelves.map((s) => '${s.title}:${s.items.length}').join(',')}';
 
+    if (ctrl.route.startsWith('search ') && p.selected >= 0) {
+      return _FilteredSearch(ctrl: ctrl, page: p);
+    }
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
         if (ctrl.route.startsWith('artist ')) ...[
-          _DetailHeaderCard(
-            page: p,
-            onPlay: ctrl.songs.isNotEmpty
-                ? () => ctrl.playSong(ctrl.songs.first)
-                : null,
-            onShuffle: ctrl.songs.isNotEmpty
-                ? () => ctrl.send('shuffleAll ${ctrl.requestId}')
-                : null,
+          _withCardMenu(
+            context,
+            ctrl,
+            CardItem(
+              kind: 'artist',
+              id: ctrl.route.substring(7),
+              title: p.title,
+              artist: p.subtitle,
+              art: p.art,
+            ),
+            _DetailHeaderCard(
+              page: p,
+              onPlay: ctrl.songs.isNotEmpty
+                  ? () => ctrl.playSong(ctrl.songs.first)
+                  : null,
+              onShuffle: ctrl.songs.isNotEmpty
+                  ? () => ctrl.send('shuffleAll ${ctrl.requestId}')
+                  : null,
+            ),
           ),
           const SizedBox(height: 16),
         ],
@@ -151,7 +182,20 @@ class HomeBrowseView extends StatelessWidget {
             children: [
               for (final sh in shelves)
                 if (sh.items.isNotEmpty) ...[
-                  _ShelfSection(shelf: sh, ctrl: ctrl, compact: compact),
+                  if (ctrl.route.startsWith('search ') && sh.title.isEmpty)
+                    Material(
+                      borderRadius: BorderRadius.circular(24),
+                      color: cs.surfaceContainerHigh,
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        children: [
+                          for (final item in sh.items)
+                            _ResultRow(ctrl: ctrl, item: item),
+                        ],
+                      ),
+                    )
+                  else
+                    _ShelfSection(shelf: sh, ctrl: ctrl, compact: compact),
                   const SizedBox(height: 20),
                 ],
               if (ctrl.status.isNotEmpty)
@@ -270,24 +314,7 @@ class _ShelfSection extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  shelf.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w600,
-                    color: cs.primary,
-                  ),
-                ),
-              ),
-              _ExpressiveActionPill(
-                onTap: () => ctrl.playCard(shelf.items.first),
-                child: Icon(
-                  Icons.chevron_right_rounded,
-                  size: 20,
-                  color: cs.onPrimary,
-                ),
+                child: _ShelfHeading(ctrl: ctrl, shelf: shelf),
               ),
             ],
           ),
@@ -498,10 +525,35 @@ class _SpeedDialSectionState extends State<_SpeedDialSection>
         itemCount: total,
         itemBuilder: (context, idx) {
           if (idx == 0) {
-            return _SpeedDialDiceTile(
-              face: _diceFace,
-              rollAnimation: _rollCtrl,
-              onTap: _rollDice,
+            return MediaMenuTarget(
+              open: (pos) => showMediaMenu(
+                context,
+                pos,
+                title: 'Surprise me',
+                subtitle: 'Speed dial',
+                art: '',
+                primary: [
+                  (
+                    icon: Icons.casino_rounded,
+                    title: 'Roll dice',
+                    run: _rollDice,
+                  ),
+                ],
+                groups: [
+                  [
+                    (
+                      icon: Icons.grid_view_rounded,
+                      title: 'View all',
+                      run: () => _openShelf(context, widget.ctrl, widget.shelf),
+                    ),
+                  ],
+                ],
+              ),
+              child: _SpeedDialDiceTile(
+                face: _diceFace,
+                rollAnimation: _rollCtrl,
+                onTap: _rollDice,
+              ),
             );
           }
           final itemIdx = idx - 1;
@@ -1012,7 +1064,7 @@ class _DetailHeaderCard extends StatelessWidget {
   }
 }
 
-class DetailTracksView extends StatelessWidget {
+class DetailTracksView extends StatefulWidget {
   const DetailTracksView({
     super.key,
     required this.ctrl,
@@ -1023,24 +1075,102 @@ class DetailTracksView extends StatelessWidget {
   final bool compact;
 
   @override
+  State<DetailTracksView> createState() => _DetailTracksViewState();
+}
+
+class _DetailTracksViewState extends State<DetailTracksView> {
+  PlaylistSort _sort = PlaylistSort.original;
+  bool _descending = false;
+  bool _selecting = false;
+  // Identity, so two copies of one song are selected independently.
+  final Set<Song> _selected = Set.identity();
+  Song? _anchor;
+  String? _route;
+  List<Song>? _sortBase, _sorted;
+  (PlaylistSort, bool)? _sortKey;
+  final _focus = FocusNode();
+
+  MetrolistController get ctrl => widget.ctrl;
+  bool get compact => widget.compact;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  List<Song> _ordered(List<Song> base) {
+    final key = (_sort, _descending);
+    if (!identical(base, _sortBase) || key != _sortKey) {
+      _sortBase = base;
+      _sortKey = key;
+      _sorted = sortPlaylistSongs(base, _sort, _descending);
+    }
+    return _sorted!;
+  }
+
+  void _endSelection() => setState(() {
+    _selecting = false;
+    _selected.clear();
+    _anchor = null;
+  });
+
+  void _toggle(Song song, List<Song> tracks) {
+    final from = _anchor == null
+        ? -1
+        : tracks.indexWhere((s) => identical(s, _anchor));
+    final to = tracks.indexWhere((s) => identical(s, song));
+    setState(() {
+      _selecting = true;
+      if (HardwareKeyboard.instance.isShiftPressed && from >= 0 && to >= 0) {
+        _selected.addAll(tracks.sublist(min(from, to), max(from, to) + 1));
+      } else {
+        if (!_selected.remove(song)) _selected.add(song);
+        _anchor = song;
+      }
+    });
+    _focus.requestFocus();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
-    final tracks = ctrl.visibleSongs;
+    if (_route != ctrl.route) {
+      _route = ctrl.route;
+      _sort = PlaylistSort.original;
+      _descending = false;
+      _selecting = false;
+      _selected.clear();
+      _anchor = null;
+    }
     final isDownloads = ctrl.route == 'downloads';
     final isLocalPlaylist = ctrl.route.startsWith('playlist ');
     final plIdx = isLocalPlaylist
         ? ctrl.route.substring('playlist '.length)
         : null;
-    final hasDownloadable =
-        !isDownloads && tracks.any((t) => !t.cannotDownload);
 
     final detailPage = ctrl.page;
     final detail = ctrl.isDetailRoute() && detailPage != null;
+    final sortable = isLocalPlaylist || ctrl.route.startsWith('remote ');
+    final tracks = sortable ? _ordered(ctrl.visibleSongs) : ctrl.visibleSongs;
+    // A reload replaces every Song, which drops the old selection.
+    if (_selected.isNotEmpty) {
+      final loaded = Set<Song>.identity()..addAll(ctrl.songs);
+      _selected.removeWhere((s) => !loaded.contains(s));
+    }
+    final selected = [
+      for (final s in tracks)
+        if (_selected.contains(s)) s,
+    ];
+    final hasDownloadable =
+        !isDownloads && tracks.any((t) => !t.cannotDownload);
     final canMove =
         isLocalPlaylist &&
         ctrl.editablePlaylist != null &&
         ctrl.playlistQuery.trim().isEmpty &&
+        _sort == PlaylistSort.original &&
+        !_selecting &&
         tracks.length > 1;
     Widget trackRow(BuildContext context, int i, bool narrow) {
       final t = tracks[i];
@@ -1056,26 +1186,50 @@ class DetailTracksView extends StatelessWidget {
         t,
         inLocalPlaylist: isLocalPlaylist,
         playlistIndex: plIdx,
+        allowMove: canMove,
+        onPlay: sortable ? () => playSelection(ctrl, tracks, start: i) : null,
       );
+      final checked = _selected.contains(t);
+      final radius = current
+          ? BorderRadius.circular(28)
+          : detail
+          ? BorderRadius.vertical(
+              top: Radius.circular(i == 0 ? 20 : 4),
+              bottom: Radius.circular(i == tracks.length - 1 ? 20 : 4),
+            )
+          : BorderRadius.circular(12);
       return Padding(
         key: ObjectKey(t),
         padding: const EdgeInsets.only(bottom: 2),
         child: MediaMenuTarget(
-          open: menu,
+          open: _selecting ? (_) => _toggle(t, tracks) : menu,
           child: AnimatedContainer(
             duration: reducedMotion
                 ? Duration.zero
                 : MetrolistMotion.fastEffectsDuration,
             curve: MetrolistMotion.fastFadeCurve,
             decoration: BoxDecoration(
-              color: current ? cs.primaryContainer : Colors.transparent,
-              borderRadius: BorderRadius.circular(current ? 28 : 12),
+              color: checked
+                  ? cs.secondaryContainer
+                  : current
+                  ? cs.primaryContainer
+                  : detail
+                  ? cs.surfaceContainer
+                  : Colors.transparent,
+              borderRadius: radius,
             ),
             child: Material(
               color: Colors.transparent,
               child: InkWell(
-                borderRadius: BorderRadius.circular(current ? 28 : 12),
-                onTap: playable ? () => ctrl.playSong(t) : null,
+                borderRadius: radius,
+                onTap: _selecting
+                    ? () => _toggle(t, tracks)
+                    : playable
+                    ? () => sortable
+                          ? playSelection(ctrl, tracks, start: i)
+                          : ctrl.playSong(t)
+                    : null,
+                onLongPress: detail ? () => _toggle(t, tracks) : null,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -1158,7 +1312,13 @@ class DetailTracksView extends StatelessWidget {
                           color: cs.primary,
                           size: 18,
                         ),
-                      MenuOverflow(open: menu),
+                      if (_selecting)
+                        Checkbox(
+                          value: checked,
+                          onChanged: (_) => _toggle(t, tracks),
+                        )
+                      else
+                        MenuOverflow(open: menu),
                       if (canMove)
                         ReorderableDragStartListener(
                           enabled: !ctrl.movingSong,
@@ -1193,12 +1353,62 @@ class DetailTracksView extends StatelessWidget {
             child: TextField(
               key: ValueKey(ctrl.route),
               onChanged: ctrl.setPlaylistQuery,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
                 hintText: 'Search in playlist',
-                prefixIcon: Icon(Icons.search_rounded),
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: ctrl.editablePlaylist == null
+                    ? null
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Add song',
+                            onPressed: () => addPlaylistSong(context, ctrl),
+                            icon: const Icon(Icons.playlist_add_rounded),
+                          ),
+                          IconButton(
+                            tooltip: 'Edit playlist',
+                            onPressed: () => editPlaylistDetails(context, ctrl),
+                            icon: const Icon(Icons.edit_outlined),
+                          ),
+                        ],
+                      ),
               ),
             ),
+          ),
+        if (detail)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _selecting
+                ? SongSelectionBar(
+                    ctrl: ctrl,
+                    selected: selected,
+                    allSelected:
+                        tracks.isNotEmpty && selected.length == tracks.length,
+                    onSelectAll: () => setState(() {
+                      if (selected.length == tracks.length) {
+                        _selected.clear();
+                      } else {
+                        _selected.addAll(tracks);
+                      }
+                    }),
+                    onDone: _endSelection,
+                  )
+                : PlaylistSortBar(
+                    sort: _sort,
+                    descending: _descending,
+                    sortable: sortable,
+                    onSort: (value) => setState(() => _sort = value),
+                    onDirection: () =>
+                        setState(() => _descending = !_descending),
+                    onSelect: tracks.isEmpty
+                        ? null
+                        : () {
+                            setState(() => _selecting = true);
+                            _focus.requestFocus();
+                          },
+                  ),
           ),
         if (!detail) ...[
           Row(
@@ -1253,7 +1463,7 @@ class DetailTracksView extends StatelessWidget {
     );
 
     if (!detail) return list(compact);
-    return LayoutBuilder(
+    final body = LayoutBuilder(
       builder: (context, c) {
         final wide = c.maxWidth >= 840 && !ctrl.route.startsWith('album ');
         final header = _PlaylistHeader(
@@ -1290,6 +1500,13 @@ class DetailTracksView extends StatelessWidget {
           ],
         );
       },
+    );
+    return CallbackShortcuts(
+      bindings: {
+        if (_selecting)
+          const SingleActivator(LogicalKeyboardKey.escape): _endSelection,
+      },
+      child: Focus(focusNode: _focus, child: body),
     );
   }
 
@@ -1337,28 +1554,10 @@ Widget _withCardMenu(
   CardItem item,
   Widget child,
 ) {
-  if (item.kind == 'playlist' && item.id.isNotEmpty) {
+  if (const {'playlist', 'album', 'artist', 'browse'}.contains(item.kind) &&
+      item.id.isNotEmpty) {
     return MediaMenuTarget(
-      open: (pos) => showMediaMenu(
-        context,
-        pos,
-        title: item.title,
-        subtitle: item.artist,
-        art: item.art,
-        primary: [
-          (
-            icon: Icons.library_music_outlined,
-            title: 'Open playlist',
-            run: () => ctrl.playCard(item),
-          ),
-          (
-            icon: Icons.link_rounded,
-            title: 'Copy link',
-            run: () => copyPlaylistLink(item.id),
-          ),
-        ],
-        groups: const [],
-      ),
+      open: (pos) => showCollectionMenu(context, pos, ctrl, item),
       child: child,
     );
   }
@@ -1421,12 +1620,12 @@ class _PlaylistHeader extends StatelessWidget {
             (
               icon: Icons.play_arrow_rounded,
               title: 'Play',
-              run: () => ctrl.playSong(tracks.first),
+              run: () => playSelection(ctrl, tracks),
             ),
             (
               icon: Icons.shuffle_rounded,
               title: 'Shuffle',
-              run: () => ctrl.send('shuffleAll ${ctrl.requestId}'),
+              run: () => playSelection(ctrl, tracks, shuffle: true),
             ),
           ],
         ],
@@ -1508,7 +1707,7 @@ class _PlaylistHeader extends StatelessWidget {
                 ),
                 onPressed: tracks.isEmpty
                     ? null
-                    : () => ctrl.playSong(tracks.first),
+                    : () => playSelection(ctrl, tracks),
                 icon: const Icon(Icons.play_arrow_rounded),
                 label: const Text('Play'),
               ),
@@ -1529,7 +1728,7 @@ class _PlaylistHeader extends StatelessWidget {
                 ),
                 onPressed: tracks.isEmpty
                     ? null
-                    : () => ctrl.send('shuffleAll ${ctrl.requestId}'),
+                    : () => playSelection(ctrl, tracks, shuffle: true),
                 icon: const Icon(Icons.shuffle_rounded),
                 label: const Text('Shuffle'),
               ),
@@ -1564,6 +1763,13 @@ class _PlaylistHeader extends StatelessWidget {
             ),
           const SizedBox(height: 12),
           actions,
+          if (page.description.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            PlaylistDescription(
+              key: ValueKey(ctrl.route),
+              text: page.description,
+            ),
+          ],
         ],
       ),
     );

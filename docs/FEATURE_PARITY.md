@@ -1,13 +1,14 @@
 # Flutter desktop and Metrolist+ v14
 
 This document tracks the Flutter client separately from the Go client. The engine uses the repository revision pinned in scripts/prepare.
-See the [Windows captures and shortcut checks](WINDOWS_AUDIT.md), [interaction inventory](V14_INTERACTIONS.md) and [performance measurements](PLAYBACK_PERFORMANCE.md). The audit uses 14.2.16 as the baseline.
+See the [Windows captures and shortcut checks](WINDOWS_AUDIT.md), [interaction inventory](V14_INTERACTIONS.md) and [performance measurements](PLAYBACK_PERFORMANCE.md). The audit uses 14.2.16 as the baseline. See [Phase 3](PHASE_3.md) for the 14.2.19 changes.
 
 
 | Area | Available | Limits and checks |
 | --- | --- | --- |
-| Playlists | List and grid, create, rename, delete, add, remove, search, Play, Shuffle, drag handles | Dragging requires an editable, unfiltered playlist. The backend moves a specific occurrence before its successor. Remote edits require a signed-in account with edit access. |
+| Playlists | List and grid, create, rename, delete, add, remove, search, Play, Shuffle, drag handles, sorting, selection, description editing and song search | Dragging requires an editable playlist in original order with no filter or selection. The backend moves a specific occurrence before its successor. Remote edits require a signed-in account with edit access. |
 | Context menus | Secondary mouse button, overflow, keyboard access and searchable playlist picker | Actions depend on the item and available metadata. Cold frame times still vary on the Windows VM. |
+| Search | Recent queries, live text suggestions, keyboard selection, filtered results and pagination | Rich media recommendations are still missing. |
 | Quick settings | Appearance, motion, tray, playback, layout, library, search privacy, lyrics, account and shortcuts | Advanced settings and integrations open the original desktop screens in the engine. |
 | Windows | Notification icon, tray playback, taskbar progress and thumbnail playback controls | Progress is optional. Thumbnail controls use the playback state independently of the progress preference. |
 | Backups | Account import from Quick settings and full profile restore in Settings | Use an isolated profile when testing restoration. Account import does not restore playlists. |
