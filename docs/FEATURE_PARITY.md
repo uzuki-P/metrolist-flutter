@@ -1,6 +1,8 @@
 # Flutter desktop and Metrolist+ v14
 
 This document tracks the Flutter client separately from the Go client. The engine uses the repository revision pinned in scripts/prepare.
+See the [Windows captures and shortcut checks](WINDOWS_AUDIT.md), [interaction inventory](V14_INTERACTIONS.md) and [performance measurements](PLAYBACK_PERFORMANCE.md). The audit uses 14.2.16 as the baseline.
+
 
 | Area | Available | Limits and checks |
 | --- | --- | --- |

@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.16
+# Metrolist Flutter 14.2.18
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -87,6 +87,6 @@ engine alongside Flutter. Earlier engines only expose Quick settings.
 ## Desktop parity
 
 See [feature parity and Windows checks](docs/FEATURE_PARITY.md) and the
-[Flutter roadmap](docs/ROADMAP.md). With a song loaded, hover over the
+[Flutter roadmap](docs/ROADMAP.md). See the [Windows audit](docs/WINDOWS_AUDIT.md) and [menu and playback benchmarks](docs/PLAYBACK_PERFORMANCE.md). With a song loaded, hover over the
 Windows taskbar icon for Previous, Play/Pause and Next. Quick settings
 includes layout, library, search privacy, lyrics and seek controls.
