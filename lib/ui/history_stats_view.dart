@@ -45,10 +45,10 @@ class _HistoryViewState extends State<HistoryView> {
     final t = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
     final day = DateTime(t.year, t.month, t.day);
     final diffDays = today.difference(day).inDays;
-    if (diffDays <= 0) return 'Today';
-    if (diffDays == 1) return 'Yesterday';
-    if (diffDays < 7) return 'This week';
-    if (diffDays < 14) return 'Last week';
+    if (diffDays <= 0) return widget.ctrl.label('today', 'Today');
+    if (diffDays == 1) return widget.ctrl.label('yesterday', 'Yesterday');
+    if (diffDays < 7) return widget.ctrl.label('this_week', 'This week');
+    if (diffDays < 14) return widget.ctrl.label('last_week', 'Last week');
     return formatLocalDate(ms);
   }
 
@@ -514,7 +514,7 @@ class StatsView extends StatelessWidget {
                             ? null
                             : () => ctrl.send('shuffleAll ${ctrl.requestId}'),
                         icon: const Icon(Icons.shuffle_rounded),
-                        label: const Text('Shuffle'),
+                        label: Text(ctrl.label('shuffle', 'Shuffle')),
                       ),
                     ),
                   const SizedBox(height: 14),

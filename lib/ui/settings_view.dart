@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 
 class SettingsView extends StatefulWidget {
-  const SettingsView({super.key, required this.ctrl});
+  const SettingsView({super.key, required this.ctrl, this.shortcuts = false});
+  final bool shortcuts;
   final MetrolistController ctrl;
 
   @override
@@ -12,7 +13,7 @@ class SettingsView extends StatefulWidget {
 }
 
 class _SettingsViewState extends State<SettingsView> {
-  String _section = 'appearance';
+  late String _section = widget.shortcuts ? 'about' : 'appearance';
   String _query = '';
 
   static const _sections = [
@@ -506,7 +507,15 @@ class _SettingsViewState extends State<SettingsView> {
       ('Focus search', 'Ctrl+K'),
       ('Play / Pause', 'Ctrl+P'),
       ('Previous / Next track', 'Ctrl+Left / Ctrl+Right'),
-      ('Mute / Unmute', 'Ctrl+M'),
+      ('Mute / Unmute', 'M'),
+      ('Settings', 'Ctrl+,'),
+      ('Application logs', 'Ctrl+Shift+L'),
+      ('Seek backward / forward', 'Left / Right'),
+      ('Jump to percentage', '0 to 9'),
+      ('Volume', 'Up / Down'),
+      ('Shuffle / Repeat', 'S / R'),
+      ('Queue / Lyrics', 'Q / L'),
+      ('Now playing', 'T'),
     ];
 
     return ListView(
@@ -516,7 +525,7 @@ class _SettingsViewState extends State<SettingsView> {
         const _SettingsGroupedRow(
           isFirst: true,
           isLast: true,
-          title: 'Metrolist Flutter 14.2.10',
+          title: 'Metrolist Flutter 14.2.12',
           subtitle:
               'Flutter 3.38.10 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
         ),

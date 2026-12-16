@@ -26,6 +26,7 @@ import com.metrolist.shared.settings.PortableSettings
 import java.util.zip.ZipFile
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.settings.desktopDefaultOpenTab
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.SongLikeState
 import java.io.File
@@ -78,7 +79,35 @@ private suspend fun restoreAccount(path: String) {
 // The child owns the window. Only display metadata and transport commands cross the pipes.
 internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers.Main) {
     val labels = buildJsonObject {
+        put("startupTab", Settings.shared.desktopDefaultOpenTab())
+        put("locale", java.util.Locale.getDefault().toLanguageTag())
         put("desktopSettings", true)
+        put("history", getString(Res.string.history))
+        put("statistics", getString(Res.string.statistics))
+        put("settings", getString(Res.string.settings))
+        put("integrations", getString(Res.string.integrations))
+        put("recent_searches", getString(Res.string.recent_searches))
+        put("search_music", getString(Res.string.search_music))
+        put("refresh", getString(Res.string.refresh))
+        put("artists", getString(Res.string.artists))
+        put("albums", getString(Res.string.albums))
+        put("tracks", getString(Res.string.tracks))
+        put("new_playlist", getString(Res.string.new_playlist))
+        put("lyrics_auto_scroll", getString(Res.string.lyrics_auto_scroll))
+        put("delete", getString(Res.string.delete))
+        put("remove", getString(Res.string.remove))
+        put("rename", getString(Res.string.rename))
+        put("more_options", getString(Res.string.more_options))
+        put("expand_sidebar", getString(Res.string.expand_sidebar))
+        put("today", getString(Res.string.today))
+        put("yesterday", getString(Res.string.yesterday))
+        put("this_week", getString(Res.string.this_week))
+        put("last_week", getString(Res.string.last_week))
+        put("theme_mode", getString(Res.string.theme_mode))
+        put("about", getString(Res.string.about))
+        put("settings_playback", getString(Res.string.settings_playback))
+        put("liked", getString(Res.string.liked))
+        put("speed_dial", getString(Res.string.speed_dial))
         put("enginePid", ProcessHandle.current().pid())
         put("playlists", getString(Res.string.playlists))
         put("library", getString(Res.string.library))
@@ -373,7 +402,10 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                 val arg = line.substringAfter(' ', "").trim()
                 val command = line.substringBefore(' ')
                 when (command) {
-                    "settings" -> settingsWindow.show(arg == "integrations")
+                    "settings" -> {
+                        settingsWindow.show(arg == "integrations")
+                        if (arg == "logs") com.metrolist.desktop.state.app.UiState.showLogViewer = true
+                    }
                     "preference" -> settingsWindow.update(arg)
                     "preferencesReady" -> settingsReady = true
                     "view" -> {

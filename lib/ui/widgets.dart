@@ -983,6 +983,7 @@ class SyncedLyricsList extends StatefulWidget {
     this.autoScrollLabel = 'Sync lyrics',
     this.autoScroll = true,
     this.tapSeek = true,
+    this.neutral = false,
     this.lineSpacing = 1.3,
     this.textScale = 1.0,
     this.textAlign = TextAlign.center,
@@ -996,7 +997,7 @@ class SyncedLyricsList extends StatefulWidget {
   final String loadingLabel;
   final String emptyLabel;
   final String autoScrollLabel;
-  final bool autoScroll, tapSeek;
+  final bool autoScroll, tapSeek, neutral;
   final double lineSpacing;
   final ValueChanged<int> onSeek;
   final double textScale;
@@ -1344,7 +1345,7 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
     final baseSize = (widget.compact ? 15.5 : 16.5) * widget.textScale;
     final activeSize = (widget.compact ? 18.0 : 19.5) * widget.textScale;
     final textColor = isActive
-        ? cs.primary
+        ? (widget.neutral ? cs.onSurface : cs.primary)
         : cs.onSurface.withValues(alpha: textAlpha);
 
     return Padding(
@@ -1376,7 +1377,7 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
               vertical: widget.compact ? 10 : 12,
             ),
             decoration: BoxDecoration(
-              color: isActive
+              color: isActive && !widget.neutral
                   ? cs.secondaryContainer.withValues(alpha: 0.48)
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(14),
@@ -1426,11 +1427,14 @@ class ActiveLyricCaption extends StatelessWidget {
     required this.lines,
     required this.activeIndex,
     this.overArtwork = false,
+    this.top = false,
+    this.textAlign = TextAlign.center,
   });
 
   final List<LyricLine> lines;
   final int activeIndex;
-  final bool overArtwork;
+  final bool overArtwork, top;
+  final TextAlign textAlign;
 
   @override
   Widget build(BuildContext context) {
@@ -1466,8 +1470,10 @@ class ActiveLyricCaption extends StatelessWidget {
               decoration: overArtwork
                   ? BoxDecoration(
                       gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
+                        begin: top
+                            ? Alignment.bottomCenter
+                            : Alignment.topCenter,
+                        end: top ? Alignment.topCenter : Alignment.bottomCenter,
                         colors: [
                           Colors.transparent,
                           Colors.black.withValues(alpha: 0.68),
@@ -1479,6 +1485,14 @@ class ActiveLyricCaption extends StatelessWidget {
                   ? const EdgeInsets.fromLTRB(16, 36, 16, 14)
                   : const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               child: AnimatedSwitcher(
+                layoutBuilder: (current, previous) => Stack(
+                  alignment: textAlign == TextAlign.start
+                      ? Alignment.centerLeft
+                      : textAlign == TextAlign.end
+                      ? Alignment.centerRight
+                      : Alignment.center,
+                  children: [...previous, if (current != null) current],
+                ),
                 duration: MetrolistMotion.duration(
                   context,
                   const Duration(milliseconds: 350),
@@ -1494,7 +1508,7 @@ class ActiveLyricCaption extends StatelessWidget {
                   key: ValueKey<String>('${current.index}:${current.text}'),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
+                  textAlign: textAlign,
                   style: TextStyle(
                     fontSize: overArtwork ? 17 : 15,
                     fontWeight: FontWeight.w700,

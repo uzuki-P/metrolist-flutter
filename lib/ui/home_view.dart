@@ -1139,7 +1139,7 @@ class DetailTracksView extends StatelessWidget {
                                   children: [
                                     Text(
                                       t.title,
-                                      maxLines: 1,
+                                      maxLines: ctrl.multiline ? 2 : 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontSize: 14,

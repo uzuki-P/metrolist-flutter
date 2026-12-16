@@ -3,10 +3,11 @@ import 'package:flutter/material.dart';
 class MetrolistTheme {
   static const Color defaultSeed = Color(0xFF425F89);
 
-  static ThemeData build(ColorScheme scheme) {
+  static ThemeData build(ColorScheme scheme, [String? fontFamily]) {
     final isDark = scheme.brightness == Brightness.dark;
     return ThemeData(
       useMaterial3: true,
+      fontFamily: fontFamily,
       colorScheme: scheme,
       scaffoldBackgroundColor: scheme.surfaceContainer,
       cardColor: scheme.surfaceContainer,
@@ -16,8 +17,14 @@ class MetrolistTheme {
         backgroundColor: Colors.transparent,
         indicatorColor: scheme.secondaryContainer,
         indicatorShape: const StadiumBorder(),
-        selectedIconTheme: IconThemeData(color: scheme.onSecondaryContainer, size: 22),
-        unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant, size: 22),
+        selectedIconTheme: IconThemeData(
+          color: scheme.onSecondaryContainer,
+          size: 22,
+        ),
+        unselectedIconTheme: IconThemeData(
+          color: scheme.onSurfaceVariant,
+          size: 22,
+        ),
         selectedLabelTextStyle: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w600,
@@ -37,7 +44,9 @@ class MetrolistTheme {
       ),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
-          color: isDark ? scheme.surfaceContainerHighest : scheme.inverseSurface,
+          color: isDark
+              ? scheme.surfaceContainerHighest
+              : scheme.inverseSurface,
           borderRadius: BorderRadius.circular(10),
         ),
       ),

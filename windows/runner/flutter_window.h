@@ -8,6 +8,8 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
+#include <shobjidl.h>
+#include <wrl/client.h>
 
 #include "win32_window.h"
 
@@ -29,6 +31,7 @@ class FlutterWindow : public Win32Window {
   void RegisterTray();
   void RestoreWindow();
   void TrayMenu();
+  Microsoft::WRL::ComPtr<ITaskbarList3> taskbar_;
   NOTIFYICONDATAW tray_{};
   bool tray_ready_ = false;
   int tray_options_ = 0;

@@ -28,6 +28,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.awt.EventQueue
 import java.awt.Frame
+import com.metrolist.desktop.utils.DesktopFontManager
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import javax.swing.JFrame
@@ -117,6 +118,9 @@ internal class FlutterSettings(private val emit: (String) -> Unit) {
     fun update(arg: String) = with(Settings.shared) {
         val value = arg.substringAfter(' ')
         when (arg.substringBefore(' ')) {
+            "queueWidth" -> value.toFloatOrNull()?.let { desktopQueuePaneWidth = it.coerceIn(280f, 1200f) }
+            "lyricsWidth" -> value.toFloatOrNull()?.let { desktopLyricsPaneWidth = it.coerceIn(280f, 1200f) }
+            "density" -> value.toFloatOrNull()?.let { densityScaleFactor = it.coerceIn(0.75f, 2f) }
             "theme" -> themeMode = when (value) {
                 "dark" -> ThemeMode.DARK
                 "light" -> ThemeMode.LIGHT
@@ -133,6 +137,22 @@ internal class FlutterSettings(private val emit: (String) -> Unit) {
     fun publish() = with(Settings.shared) {
         if (window == null && UiState.showSettings) show(false)
         val state = buildJsonObject {
+            put("density", densityScaleFactor)
+            put("topPlayer", appLayout.name in setOf("FOCUSED", "DYNAMIC"))
+            put("bottomNav", forceBottomNavBar)
+            put("floatingSearch", floatingSearch)
+            put("multiline", multilineSongTitles)
+            put("showLiked", showLikedPlaylist)
+            put("showDownloads", showDownloadedPlaylist)
+            put("queueWidth", desktopQueuePaneWidth)
+            put("lyricsWidth", desktopLyricsPaneWidth)
+            put("taskbar", showTaskbarProgress)
+            put("font", appFont.name)
+            put("fontRevision", DesktopFontManager.revision)
+            put("fontPath", DesktopFontManager.flutterFontPath(appFont))
+            put("neutralLyrics", lyricsNeutralColor)
+            put("captionTop", activeLyricsAboveArtwork)
+            put("captionPosition", activeLyricsTextPosition)
             put("theme", themeMode.name)
             put("dynamic", dynamicTheme)
             put("close", minimizeToTrayOnClose)

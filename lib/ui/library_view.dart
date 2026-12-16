@@ -80,7 +80,7 @@ class LibraryView extends StatelessWidget {
             itemBuilder: (context, i) {
               final (id, label) = _libraryTabs[i];
               return _LibraryFilterChip(
-                label: label,
+                label: ctrl.label(id, label),
                 selected: ctrl.libraryTab == id,
                 onTap: () => ctrl.openLibraryTab(id),
               );
@@ -101,12 +101,12 @@ class LibraryView extends StatelessWidget {
               FilledButton.tonalIcon(
                 onPressed: () => _showPlaylistDialog(
                   context,
-                  title: 'New playlist',
+                  title: ctrl.label('new_playlist', 'New playlist'),
                   confirmLabel: 'Create',
                   onConfirm: ctrl.createPlaylist,
                 ),
                 icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('New playlist'),
+                label: Text(ctrl.label('new_playlist', 'New playlist')),
               ),
             if (isDownloads && ctrl.hasActiveDownloads) ...[
               FilledButton.tonalIcon(
@@ -181,43 +181,45 @@ class LibraryView extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        if (q.isEmpty) ...[
-          _ExpressiveGroupedRow(
-            isFirst: true,
-            isLast: false,
-            onTap: () => ctrl.openLibraryTab('liked'),
-            leading: Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: const Color(0xFFEC407A),
-                borderRadius: BorderRadius.circular(12),
+        if (q.isEmpty && (ctrl.showLiked || ctrl.showDownloads)) ...[
+          if (ctrl.showLiked)
+            _ExpressiveGroupedRow(
+              isFirst: true,
+              isLast: !ctrl.showDownloads,
+              onTap: () => ctrl.openLibraryTab('liked'),
+              leading: Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEC407A),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.favorite_rounded, color: Colors.white),
               ),
-              child: const Icon(Icons.favorite_rounded, color: Colors.white),
+              title: ctrl.label('liked_songs', 'Liked'),
+              subtitle: 'Favorite songs',
             ),
-            title: ctrl.label('liked_songs', 'Liked'),
-            subtitle: 'Favorite songs',
-          ),
-          const SizedBox(height: 3),
-          _ExpressiveGroupedRow(
-            isFirst: false,
-            isLast: true,
-            onTap: () => ctrl.openLibraryTab('downloads'),
-            leading: Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFB74D),
-                borderRadius: BorderRadius.circular(12),
+          if (ctrl.showLiked && ctrl.showDownloads) const SizedBox(height: 3),
+          if (ctrl.showDownloads)
+            _ExpressiveGroupedRow(
+              isFirst: !ctrl.showLiked,
+              isLast: true,
+              onTap: () => ctrl.openLibraryTab('downloads'),
+              leading: Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFB74D),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.download_rounded,
+                  color: Color(0xFF3E2723),
+                ),
               ),
-              child: const Icon(
-                Icons.download_rounded,
-                color: Color(0xFF3E2723),
-              ),
+              title: ctrl.label('downloads', 'Downloaded'),
+              subtitle: 'Offline songs',
             ),
-            title: ctrl.label('downloads', 'Downloaded'),
-            subtitle: 'Offline songs',
-          ),
           if (items.isNotEmpty) const SizedBox(height: 14),
         ],
         for (var i = 0; i < items.length; i++) ...[
@@ -246,14 +248,14 @@ class LibraryView extends StatelessWidget {
                         ctrl.deletePlaylist(pl.index);
                       }
                     },
-                    itemBuilder: (_) => const [
+                    itemBuilder: (_) => [
                       PopupMenuItem(
                         value: 'rename',
-                        child: Text('Rename playlist'),
+                        child: Text(ctrl.label('rename', 'Rename playlist')),
                       ),
                       PopupMenuItem(
                         value: 'delete',
-                        child: Text('Delete playlist'),
+                        child: Text(ctrl.label('delete', 'Delete playlist')),
                       ),
                     ],
                   )

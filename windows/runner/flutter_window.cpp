@@ -40,6 +40,17 @@ bool FlutterWindow::OnCreate() {
       tray_options_ = std::get<int32_t>(*call.arguments());
       if (!tray_ready_) RegisterTray();
       result->Success(flutter::EncodableValue(tray_ready_));
+    } else if (call.method_name() == "progress" && call.arguments()) {
+      const int progress = std::get<int32_t>(*call.arguments());
+      if (!taskbar_ && SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr,
+              CLSCTX_INPROC_SERVER, IID_PPV_ARGS(taskbar_.GetAddressOf())))) {
+        if (FAILED(taskbar_->HrInit())) taskbar_.Reset();
+      }
+      if (taskbar_) {
+        taskbar_->SetProgressState(GetHandle(), progress < 0 ? TBPF_NOPROGRESS : TBPF_NORMAL);
+        if (progress >= 0) taskbar_->SetProgressValue(GetHandle(), static_cast<ULONGLONG>(progress), 100);
+      }
+      result->Success();
     } else if (call.method_name() == "allowForeground" && call.arguments()) {
       AllowSetForegroundWindow(static_cast<DWORD>(std::get<int32_t>(*call.arguments())));
       result->Success();
@@ -114,6 +125,7 @@ void FlutterWindow::TrayMenu() {
 void FlutterWindow::OnDestroy() {
   if (tray_ready_) Shell_NotifyIconW(NIM_DELETE, &tray_);
   tray_ready_ = false;
+  taskbar_.Reset();
   tray_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;

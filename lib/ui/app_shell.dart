@@ -32,7 +32,20 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   late final CurvedAnimation _bottomPlayerAnim;
 
   String _lastSheetKind = 'queue';
-  double _preferredSidePaneWidth = AdaptiveLayoutMetrics.defaultSidePaneWidth;
+  double get _preferredSidePaneWidth => _lastSheetKind == 'lyrics'
+      ? widget.ctrl.lyricsWidth
+      : widget.ctrl.queueWidth;
+  set _preferredSidePaneWidth(double width) {
+    if (_lastSheetKind == 'lyrics') {
+      widget.ctrl.lyricsWidth = width;
+    } else {
+      widget.ctrl.queueWidth = width;
+    }
+  }
+
+  void _savePaneWidth() => widget.ctrl.send(
+    'preference ${_lastSheetKind}Width $_preferredSidePaneWidth',
+  );
   bool _compactSearchOpen = false;
 
   @override
@@ -109,7 +122,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
         ? AdaptiveLayoutMetrics.railCollapsedWidth
         : AdaptiveLayoutMetrics.railExpandedWidth;
     final overlay = AdaptiveLayoutMetrics.sideSheetOverlaysContent(
-      layout.width - (layout.useBottomNavBar ? 16 : rail + 28),
+      layout.width - ((layout.useBottomNavBar || c.bottomNav) ? 16 : rail + 28),
     );
     _sideSheetCtrl.duration = overlay
         ? MetrolistMotion.overlayDrawerDuration
@@ -173,13 +186,38 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
       case 1:
         c.openLibraryTab(c.libraryTab);
       case 2:
-        c.open('history', 'History');
+        c.open('history', c.label('history', 'History'));
       case 3:
-        c.open('stats week', 'Statistics');
+        c.open('stats week', c.label('statistics', 'Statistics'));
     }
   }
 
   void _focusSearch(AdaptiveLayoutMetrics layout) {
+    final c = widget.ctrl;
+    if (c.floatingSearch) {
+      showDialog<String>(
+        context: context,
+        builder: (ctx) => Dialog(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 540),
+            child: TextFormField(
+              initialValue: c.query,
+              autofocus: true,
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                prefixIcon: const Icon(Icons.search),
+                hintText: c.label('search_music', 'Search music'),
+              ),
+              onFieldSubmitted: (value) => Navigator.pop(ctx, value),
+            ),
+          ),
+        ),
+      ).then((value) {
+        if (mounted && value != null) c.submitSearch(value);
+      });
+      return;
+    }
     if (layout.hideTopBarSearch && !_compactSearchOpen) {
       setState(() => _compactSearchOpen = true);
     }
@@ -195,13 +233,39 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     final layout = AdaptiveLayoutMetrics.of(context);
     final reduced = MetrolistMotion.isReducedMotion(context);
     final compact = layout.width < 900.0;
-    final useBottomNav = layout.useBottomNavBar;
+    final useBottomNav = layout.useBottomNavBar || c.bottomNav;
+    if (c.focusStartupSearch) {
+      c.focusStartupSearch = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusSearch(layout);
+      });
+    }
     final narrowRail = layout.isMedium || c.railCollapsed;
 
     if (_searchCtrl.text != c.query && !_searchFocus.hasFocus) {
       _searchCtrl.text = c.query;
     }
 
+    final player = AnimatedBuilder(
+      animation: _bottomPlayerCtrl,
+      builder: (context, child) {
+        if (_bottomPlayerCtrl.isDismissed && c.route == 'now_playing') {
+          return const SizedBox.shrink();
+        }
+        return IgnorePointer(
+          ignoring: c.route == 'now_playing',
+          child: FadeTransition(
+            opacity: _bottomPlayerAnim,
+            child: SizeTransition(
+              sizeFactor: _bottomPlayerAnim,
+              axisAlignment: -1.0,
+              child: child,
+            ),
+          ),
+        );
+      },
+      child: BottomPlayer(ctrl: c, compact: layout.isCompact),
+    );
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
@@ -218,12 +282,19 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
           control: true,
         ): () =>
             c.send('next'),
-        if (!_searchFocus.hasFocus && c.route != 'settings') ...{
-          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-              c.skipSeconds(-1),
-          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-              c.skipSeconds(1),
-        },
+        const SingleActivator(LogicalKeyboardKey.comma, control: true): () =>
+            _openSettings(context, c),
+        const SingleActivator(
+          LogicalKeyboardKey.keyL,
+          control: true,
+          shift: true,
+        ): () =>
+            c.showDesktopSettings('logs'),
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true):
+            c.refresh,
+        const SingleActivator(LogicalKeyboardKey.f5): c.refresh,
+        const SingleActivator(LogicalKeyboardKey.slash, control: true): () =>
+            _showSettings(context, c, shortcuts: true),
         const SingleActivator(LogicalKeyboardKey.keyM, control: true):
             c.toggleMute,
         const SingleActivator(LogicalKeyboardKey.escape): () {
@@ -239,11 +310,73 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
       },
       child: Focus(
         autofocus: true,
+        onKeyEvent: (_, event) {
+          final focus = FocusManager.instance.primaryFocus?.context;
+          final kb = HardwareKeyboard.instance;
+          if (event is KeyUpEvent ||
+              kb.isControlPressed ||
+              kb.isMetaPressed ||
+              kb.isAltPressed ||
+              _searchFocus.hasFocus ||
+              focus?.findAncestorWidgetOfExactType<EditableText>() != null ||
+              c.route == 'settings') {
+            return KeyEventResult.ignored;
+          }
+          final key = event.logicalKey;
+          final digit = int.tryParse(key.keyLabel);
+          if (digit != null && digit >= 0 && digit < 10) {
+            c.seekToFraction(digit / 10);
+          } else {
+            switch (key) {
+              case LogicalKeyboardKey.space:
+                c.togglePlay();
+              case LogicalKeyboardKey.arrowLeft:
+                c.skipSeconds(-1);
+              case LogicalKeyboardKey.arrowRight:
+                c.skipSeconds(1);
+              case LogicalKeyboardKey.keyM:
+                c.toggleMute();
+              case LogicalKeyboardKey.keyN:
+                c.send('next');
+              case LogicalKeyboardKey.keyP:
+                c.send('previous');
+              case LogicalKeyboardKey.keyR:
+                c.send('repeat');
+              case LogicalKeyboardKey.keyS:
+                c.send('shuffle');
+              case LogicalKeyboardKey.keyT:
+                c.route == 'now_playing'
+                    ? c.goBack()
+                    : c.open(
+                        'now_playing',
+                        c.label('now_playing', 'Now playing'),
+                      );
+              case LogicalKeyboardKey.keyL:
+                c.toggleSheet('lyrics', compact: compact);
+              case LogicalKeyboardKey.keyQ:
+                c.toggleSheet('queue', compact: compact);
+              case LogicalKeyboardKey.arrowUp:
+              case LogicalKeyboardKey.equal:
+              case LogicalKeyboardKey.numpadAdd:
+                c.setVolume(c.volume + .1);
+              case LogicalKeyboardKey.arrowDown:
+              case LogicalKeyboardKey.minus:
+              case LogicalKeyboardKey.numpadSubtract:
+                c.setVolume(c.volume - .1);
+              case LogicalKeyboardKey.slash:
+                _focusSearch(layout);
+              default:
+                return KeyEventResult.ignored;
+            }
+          }
+          return KeyEventResult.handled;
+        },
         child: Scaffold(
           backgroundColor: cs.surfaceContainer,
           body: Column(
             children: [
               _buildTopBar(context, c, cs, layout, reduced),
+              if (c.topPlayer) player,
               // Main body: optional left wide navigation rail + inset content + animated side sheet
               Expanded(
                 child: Padding(
@@ -287,28 +420,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                     style: TextStyle(fontSize: 12, color: cs.error),
                   ),
                 ),
-              // Bottom player with v14 DesktopPlayerVisibility transition
-              AnimatedBuilder(
-                animation: _bottomPlayerCtrl,
-                builder: (context, child) {
-                  if (_bottomPlayerCtrl.isDismissed &&
-                      c.route == 'now_playing') {
-                    return const SizedBox.shrink();
-                  }
-                  return IgnorePointer(
-                    ignoring: c.route == 'now_playing',
-                    child: FadeTransition(
-                      opacity: _bottomPlayerAnim,
-                      child: SizeTransition(
-                        sizeFactor: _bottomPlayerAnim,
-                        axisAlignment: -1.0,
-                        child: child,
-                      ),
-                    ),
-                  );
-                },
-                child: BottomPlayer(ctrl: c, compact: layout.isCompact),
-              ),
+              if (!c.topPlayer) player,
               // Compact bottom navigation bar matching v14 ShortNavigationBarCompact
               if (useBottomNav)
                 NavigationBar(
@@ -329,15 +441,15 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                       selectedIcon: const Icon(Icons.library_music_rounded),
                       label: c.label('library', 'Library'),
                     ),
-                    const NavigationDestination(
+                    NavigationDestination(
                       icon: Icon(Icons.history_rounded),
                       selectedIcon: Icon(Icons.history_rounded),
-                      label: 'History',
+                      label: c.label('history', 'History'),
                     ),
-                    const NavigationDestination(
+                    NavigationDestination(
                       icon: Icon(Icons.show_chart_rounded),
                       selectedIcon: Icon(Icons.show_chart_rounded),
-                      label: 'Stats',
+                      label: c.label('statistics', 'Stats'),
                     ),
                   ],
                 ),
@@ -355,7 +467,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     AdaptiveLayoutMetrics layout,
     bool reduced,
   ) {
-    final hideSearch = layout.hideTopBarSearch;
+    final hideSearch = layout.hideTopBarSearch || c.floatingSearch;
     final showInlineSearch = !hideSearch || _compactSearchOpen;
 
     return SizedBox(
@@ -378,7 +490,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
               IconButton(
                 onPressed: c.refresh,
                 icon: const Icon(Icons.refresh_rounded, size: 20),
-                tooltip: c.label('retry', 'Refresh'),
+                tooltip: c.label('refresh', 'Refresh'),
               ),
             ],
             Expanded(
@@ -421,7 +533,10 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                                     onSubmitted: c.submitSearch,
                                     style: const TextStyle(fontSize: 14),
                                     decoration: InputDecoration(
-                                      hintText: 'Search music...',
+                                      hintText: c.label(
+                                        'search_music',
+                                        'Search music...',
+                                      ),
                                       hintStyle: TextStyle(
                                         color: cs.onSurfaceVariant,
                                       ),
@@ -434,7 +549,10 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                                     !c.hideRecent &&
                                     c.searchHistory.isNotEmpty)
                                   PopupMenuButton<int>(
-                                    tooltip: 'Recent searches',
+                                    tooltip: c.label(
+                                      'recent_searches',
+                                      'Recent searches',
+                                    ),
                                     icon: const Icon(
                                       Icons.history_rounded,
                                       size: 18,
@@ -557,7 +675,9 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                 PopupMenuItem(
                   enabled: false,
                   child: Text(
-                    c.account.isNotEmpty ? c.account : 'Account',
+                    c.account.isNotEmpty
+                        ? c.account
+                        : c.label('account', 'Account'),
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
                       color: cs.onSurface,
@@ -565,13 +685,13 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                   ),
                 ),
                 const PopupMenuDivider(),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'settings',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.settings_rounded, size: 20),
-                    title: Text('Settings'),
+                    title: Text(c.label('settings', 'Settings')),
                   ),
                 ),
                 if (c.hasDesktopSettings) ...[
@@ -584,13 +704,13 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                       title: Text('Quick settings'),
                     ),
                   ),
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'integrations',
                     child: ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(Icons.extension_outlined, size: 20),
-                      title: Text('Integrations'),
+                      title: Text(c.label('integrations', 'Integrations')),
                     ),
                   ),
                 ],
@@ -712,15 +832,15 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                     selectedIcon: const Icon(Icons.library_music_rounded),
                     label: Text(c.label('library', 'Library')),
                   ),
-                  const NavigationRailDestination(
+                  NavigationRailDestination(
                     icon: Icon(Icons.history_rounded),
                     selectedIcon: Icon(Icons.history_rounded),
-                    label: Text('History'),
+                    label: Text(c.label('history', 'History')),
                   ),
-                  const NavigationRailDestination(
+                  NavigationRailDestination(
                     icon: Icon(Icons.show_chart_rounded),
                     selectedIcon: Icon(Icons.show_chart_rounded),
-                    label: Text('Statistics'),
+                    label: Text(c.label('statistics', 'Statistics')),
                   ),
                 ],
               ),
@@ -748,16 +868,20 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                   _drawerTile(
                     context,
                     icon: Icons.history_rounded,
-                    title: 'History',
+                    title: c.label('history', 'History'),
                     active: c.route == 'history',
-                    onTap: () => c.open('history', 'History'),
+                    onTap: () =>
+                        c.open('history', c.label('history', 'History')),
                   ),
                   _drawerTile(
                     context,
                     icon: Icons.show_chart_rounded,
-                    title: 'Statistics',
+                    title: c.label('statistics', 'Statistics'),
                     active: c.route.startsWith('stats'),
-                    onTap: () => c.open('stats week', 'Statistics'),
+                    onTap: () => c.open(
+                      'stats week',
+                      c.label('statistics', 'Statistics'),
+                    ),
                   ),
                   const Divider(height: 18),
                   for (final pl in c.playlists)
@@ -773,7 +897,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                   _drawerTile(
                     context,
                     icon: Icons.settings_rounded,
-                    title: 'Settings',
+                    title: c.label('settings', 'Settings'),
                     active: c.route == 'settings',
                     onTap: () => _openSettings(context, c),
                   ),
@@ -897,6 +1021,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _PaneResizeHandle(
+                          onEnd: _savePaneWidth,
                           onDragDelta: (dx) {
                             setState(() {
                               _preferredSidePaneWidth =
@@ -910,6 +1035,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                             setState(() {
                               _preferredSidePaneWidth =
                                   AdaptiveLayoutMetrics.defaultSidePaneWidth;
+                              _savePaneWidth();
                             });
                           },
                         ),
@@ -1068,7 +1194,11 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     }
   }
 
-  void _showSettings(BuildContext context, MetrolistController c) {
+  void _showSettings(
+    BuildContext context,
+    MetrolistController c, {
+    bool shortcuts = false,
+  }) {
     showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -1097,7 +1227,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
           padding: const EdgeInsets.all(16),
           child: ListenableBuilder(
             listenable: c,
-            builder: (_, _) => SettingsView(ctrl: c),
+            builder: (_, _) => SettingsView(ctrl: c, shortcuts: shortcuts),
           ),
         ),
       ),
@@ -1125,8 +1255,13 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
 
 /// Interactive vertical drag handle mirroring v14 PaneResizeHandle (AppLayouts.kt).
 class _PaneResizeHandle extends StatefulWidget {
-  const _PaneResizeHandle({required this.onDragDelta, required this.onReset});
+  const _PaneResizeHandle({
+    required this.onDragDelta,
+    required this.onEnd,
+    required this.onReset,
+  });
 
+  final VoidCallback onEnd;
   final ValueChanged<double> onDragDelta;
   final VoidCallback onReset;
 
@@ -1155,7 +1290,10 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
           onDoubleTap: widget.onReset,
           onHorizontalDragStart: (_) => setState(() => _dragging = true),
           onHorizontalDragUpdate: (d) => widget.onDragDelta(d.delta.dx),
-          onHorizontalDragEnd: (_) => setState(() => _dragging = false),
+          onHorizontalDragEnd: (_) {
+            setState(() => _dragging = false);
+            widget.onEnd();
+          },
           onHorizontalDragCancel: () => setState(() => _dragging = false),
           child: SizedBox(
             width: AdaptiveLayoutMetrics.resizeHandleWidth,
@@ -1293,6 +1431,7 @@ class _RightSideSheet extends StatelessWidget {
                   ? KeyedSubtree(
                       key: const ValueKey<String>('sheet_lyrics'),
                       child: SyncedLyricsList(
+                        neutral: ctrl.neutralLyrics,
                         autoScroll: ctrl.lyricsAutoScroll,
                         tapSeek: ctrl.tapSeek,
                         textAlign: ctrl.lyricsAlign,
@@ -1484,6 +1623,7 @@ class _FullPaneLyricsView extends StatelessWidget {
         const SizedBox(height: 10),
         Expanded(
           child: SyncedLyricsList(
+            neutral: ctrl.neutralLyrics,
             autoScroll: ctrl.lyricsAutoScroll,
             tapSeek: ctrl.tapSeek,
             textAlign: ctrl.lyricsAlign,

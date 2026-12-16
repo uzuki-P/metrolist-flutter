@@ -226,6 +226,7 @@ class _NowPlayingViewState extends State<NowPlayingView>
                         0.0,
                       ),
                       child: SyncedLyricsList(
+                        neutral: c.neutralLyrics,
                         autoScroll: c.lyricsAutoScroll,
                         tapSeek: c.tapSeek,
                         textAlign: c.lyricsAlign,
@@ -259,6 +260,7 @@ class _NowPlayingViewState extends State<NowPlayingView>
               width: artSize,
               height: artSize,
               child: _NowPlayingArtworkCard(
+                ctrl: c,
                 artUrl: c.track.art,
                 size: artSize,
                 radius: lerpDouble(22.0, 16.0, liftT)!,
@@ -329,6 +331,7 @@ class _NowPlayingViewState extends State<NowPlayingView>
                   MetrolistMotion.emphasizedDecelerate,
                 ),
                 builder: (context, size, _) => _NowPlayingArtworkCard(
+                  ctrl: c,
                   artUrl: c.track.art,
                   size: size,
                   radius: 20,
@@ -378,6 +381,7 @@ class _NowPlayingViewState extends State<NowPlayingView>
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: SyncedLyricsList(
+                            neutral: c.neutralLyrics,
                             autoScroll: c.lyricsAutoScroll,
                             tapSeek: c.tapSeek,
                             textAlign: c.lyricsAlign,
@@ -420,6 +424,7 @@ class _NowPlayingArtworkCard extends StatelessWidget {
     required this.lines,
     required this.activeLyricIndex,
     required this.captionAlpha,
+    required this.ctrl,
   });
 
   final String artUrl;
@@ -428,6 +433,7 @@ class _NowPlayingArtworkCard extends StatelessWidget {
   final List<LyricLine> lines;
   final int activeLyricIndex;
   final double captionAlpha;
+  final MetrolistController ctrl;
 
   @override
   Widget build(BuildContext context) {
@@ -459,13 +465,17 @@ class _NowPlayingArtworkCard extends StatelessWidget {
               ),
               if (captionAlpha > 0.01)
                 Align(
-                  alignment: Alignment.bottomCenter,
+                  alignment: ctrl.captionTop
+                      ? Alignment.topCenter
+                      : Alignment.bottomCenter,
                   child: Opacity(
                     opacity: captionAlpha,
                     child: ActiveLyricCaption(
                       lines: lines,
                       activeIndex: activeLyricIndex,
                       overArtwork: true,
+                      top: ctrl.captionTop,
+                      textAlign: ctrl.captionAlign,
                     ),
                   ),
                 ),

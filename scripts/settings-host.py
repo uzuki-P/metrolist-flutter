@@ -46,3 +46,22 @@ replace(screens / 'UpdatesSettingsScreen.kt',
 # APPIMAGE marks the portable profile here. It is not an executable.
 replace(root / 'utils/DesktopRelaunch.kt', 'appImage = System.getenv("APPIMAGE"),',
         'appImage = System.getenv("APPIMAGE").takeIf { System.getenv("METROLIST_MYGO").isNullOrBlank() },')
+replace(root / 'utils/DesktopFontManager.kt', '    fun installedOptions(): Set<FontOption>',
+        '''    fun flutterFontPath(option: FontOption): String =
+        if (option == FontOption.SYSTEM) "" else fontDirectory(option).absolutePath
+
+    fun installedOptions(): Set<FontOption>''')
+# Only the startup importer uses the restricted profile migration policy.
+# The interactive Restore command validates and imports the full v14 archive.
+backup = root / 'backup/DesktopBackupRestoreManager.kt'
+replace(backup,
+        'val portable = sourceSettings.copy(entries = sourceSettings.entries.filter { entry -> entry.key in keys })',
+        '''val portable = if (System.getenv("METROLIST_BACKUP").isNullOrBlank()) {
+                    sourceSettings
+                } else {
+                    sourceSettings.copy(entries = sourceSettings.entries.filter { entry -> entry.key in keys })
+                }''')
+replace(backup, '                beforeExit()\n                exitProcess(0)',
+        '''                beforeExit()
+                com.metrolist.desktop.utils.DesktopNativeCrashRecovery.cleanExit()
+                exitProcess(0)''')

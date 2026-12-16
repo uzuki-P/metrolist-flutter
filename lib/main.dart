@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/theme/metrolist_theme.dart';
 import 'package:metrolist_flutter/ui/app_shell.dart';
@@ -75,10 +76,25 @@ class MetrolistApp extends StatelessWidget {
       animation: ctrl,
       builder: (context, _) {
         return MaterialApp(
-          title: 'Metrolist+ · Flutter 14.2.10',
+          title: 'Metrolist+ · Flutter 14.2.12',
           debugShowCheckedModeBanner: false,
           themeMode: _themeMode(ctrl.themeMode),
-          theme: MetrolistTheme.build(ctrl.lightScheme),
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          supportedLocales: [
+            const Locale('en'),
+            ...kMaterialSupportedLanguages
+                .where((tag) => tag != 'en')
+                .map(Locale.new),
+          ],
+          locale: ctrl.labels['locale'] == null
+              ? null
+              : Locale.fromSubtags(
+                  languageCode: ctrl.labels['locale']!.split('-').first,
+                  countryCode: ctrl.labels['locale']!.split('-').length > 1
+                      ? ctrl.labels['locale']!.split('-').last
+                      : null,
+                ),
+          theme: MetrolistTheme.build(ctrl.lightScheme, ctrl.fontFamily),
           darkTheme: MetrolistTheme.build(
             ctrl.pureBlack
                 ? ctrl.darkScheme.copyWith(
@@ -86,15 +102,27 @@ class MetrolistApp extends StatelessWidget {
                     surfaceContainer: Colors.black,
                   )
                 : ctrl.darkScheme,
+            ctrl.fontFamily,
           ),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              disableAnimations:
-                  ctrl.prefs.reduceMotion ||
-                  MediaQuery.disableAnimationsOf(context),
-            ),
-            child: child!,
-          ),
+          builder: (context, child) {
+            final media = MediaQuery.of(context);
+            return FittedBox(
+              fit: BoxFit.fill,
+              child: SizedBox.fromSize(
+                size: media.size / ctrl.density,
+                child: MediaQuery(
+                  data: media.copyWith(
+                    size: media.size / ctrl.density,
+                    devicePixelRatio: media.devicePixelRatio * ctrl.density,
+                    disableAnimations:
+                        ctrl.prefs.reduceMotion ||
+                        MediaQuery.disableAnimationsOf(context),
+                  ),
+                  child: child!,
+                ),
+              ),
+            );
+          },
           home: AppShell(ctrl: ctrl),
         );
       },

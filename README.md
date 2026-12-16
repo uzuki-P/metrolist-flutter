@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.10
+# Metrolist Flutter 14.2.12
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -66,8 +66,19 @@ full profile backups. The two interfaces share the same engine and profile.
 Flutter applies the engine's theme, tray behavior, search privacy, seek
 interval and seek bar settings. It also reads lyric alignment, relative size,
 line spacing, automatic scrolling, tap to seek and active line visibility.
-The original Compose shell's layout, language, font imports and custom
-shortcuts do not automatically apply to the Flutter shell.
+The Stage layout moves playback above the workspace. Canvas puts it
+below. Display density, bottom navigation, floating search, playlist
+visibility, imported fonts, Windows taskbar progress and the two pane
+widths are shared. The engine restarts after an app language change.
+Flutter reads the localized navigation and playback labels at startup.
+Some Flutter-only labels still use English. The Podcasts startup choice
+has no corresponding Flutter route and falls back to Home.
+
+Use Ctrl+, for Settings, Ctrl+/ for shortcut help, Ctrl+Shift+L for logs,
+and / for search. With text input unfocused, Space toggles playback,
+P and N change track, Q and L open queue and lyrics, T expands the player,
+S and R control shuffle and repeat, and 0 through 9 seek by tenths.
+The arrow keys seek and adjust volume. These are fixed shortcuts.
 
 Run `scripts/prepare` before rebuilding the engine. The script applies
 `scripts/settings-host.py` to the disposable checkout. Package the updated

@@ -215,7 +215,72 @@ class MetrolistController extends ChangeNotifier {
   }
 
   bool get hasDesktopSettings => labels['desktopSettings'] == 'true';
+  bool topPlayer = false, bottomNav = false, floatingSearch = false;
+  bool multiline = false, showLiked = true, showDownloads = true;
+  bool focusStartupSearch = false, neutralLyrics = false, captionTop = false;
+  TextAlign captionAlign = TextAlign.center;
+  double density = 1, queueWidth = 360, lyricsWidth = 360;
+  String? fontFamily;
+  String _fontKey = '';
+  bool _taskbar = false;
+  int _lastProgress = -1;
   bool pauseSearch = false;
+
+  void _publishProgress() {
+    if (!supportsTray) return;
+    final percent = _taskbar && durationMs > 0
+        ? (positionMs * 100 ~/ durationMs).clamp(0, 100)
+        : -1;
+    if (percent == _lastProgress) return;
+    _lastProgress = percent;
+    unawaited(_tray.invokeMethod<void>('progress', percent));
+  }
+
+  Future<void> _loadFont(Map<String, dynamic> settings) async {
+    final path = settings['fontPath'] as String? ?? '';
+    final key = '${settings['font']}-${settings['fontRevision']}';
+    if (_fontKey == key) return;
+    _fontKey = key;
+    fontFamily = null;
+    if (path.isEmpty) return;
+    try {
+      final loader = FontLoader(key);
+      for (final style in ['Regular', 'Bold']) {
+        final file = File('$path/$style.ttf');
+        if (style == 'Bold' && !await file.exists()) continue;
+        loader.addFont(
+          file.readAsBytes().then((bytes) => ByteData.sublistView(bytes)),
+        );
+      }
+      await loader.load();
+      if (!_disposed && key == _fontKey) {
+        fontFamily = key;
+        notifyListeners();
+      }
+    } on Exception catch (e) {
+      debugPrint('Font unavailable: $e');
+    }
+  }
+
+  void openStartupTab() {
+    final tab = labels['startupTab']?.toLowerCase();
+    switch (tab) {
+      case 'favorites':
+        openLibraryTab('liked');
+      case 'library':
+        openLibraryTab(libraryTab);
+      case 'tracks':
+      case 'playlists':
+      case 'artists':
+      case 'albums':
+      case 'downloads':
+        openLibraryTab(tab!);
+      default:
+        focusStartupSearch = tab == 'search';
+        open('home', label('home', 'Home'));
+    }
+  }
+
   bool hideRecent = false;
   int seekSeconds = 10;
   bool lyricsAutoScroll = true, tapSeek = true, showCaption = true;
@@ -257,6 +322,25 @@ class MetrolistController extends ChangeNotifier {
     prefs.minimizeToTray = settings['minimize'] == true;
     prefs.trayToggle = settings['toggle'] == true;
     if (trayChanged && supportsTray) unawaited(_configureTray());
+    density = (settings['density'] as num? ?? 1).toDouble().clamp(0.65, 2);
+    topPlayer = settings['topPlayer'] == true;
+    bottomNav = settings['bottomNav'] == true;
+    floatingSearch = settings['floatingSearch'] == true;
+    multiline = settings['multiline'] == true;
+    showLiked = settings['showLiked'] != false;
+    showDownloads = settings['showDownloads'] != false;
+    neutralLyrics = settings['neutralLyrics'] == true;
+    captionTop = settings['captionTop'] == true;
+    captionAlign = switch (settings['captionPosition']) {
+      'LEFT' || 'START' => TextAlign.start,
+      'RIGHT' || 'END' => TextAlign.end,
+      _ => TextAlign.center,
+    };
+    queueWidth = (settings['queueWidth'] as num? ?? 360).toDouble();
+    lyricsWidth = (settings['lyricsWidth'] as num? ?? 360).toDouble();
+    _taskbar = settings['taskbar'] == true;
+    _publishProgress();
+    unawaited(_loadFont(settings));
     pauseSearch = settings['pauseSearch'] == true;
     hideRecent = settings['hideRecent'] == true;
     seekSeconds = settings['seekSeconds'] as int? ?? 10;
@@ -329,7 +413,7 @@ class MetrolistController extends ChangeNotifier {
               if (firstLine) {
                 firstLine = false;
                 labels = decoded.map((k, v) => MapEntry(k, v.toString()));
-                open('home', label('home', 'Home'));
+                openStartupTab();
                 if (hasDesktopSettings) {
                   if (prefs.migrateSettings) {
                     send('preference theme $themeMode');
@@ -522,9 +606,9 @@ class MetrolistController extends ChangeNotifier {
       case 'playlists':
         open('playlists', label('playlists', 'Playlists'));
       case 'artists':
-        open('library_artists', 'Artists');
+        open('library_artists', label('artists', 'Artists'));
       case 'albums':
-        open('library_albums', 'Albums');
+        open('library_albums', label('albums', 'Albums'));
       case 'downloads':
         open('downloads', label('downloads', 'Downloads'));
       case 'liked':
@@ -923,6 +1007,7 @@ class MetrolistController extends ChangeNotifier {
           ? (positionMs / durationMs).clamp(0.0, 1.0)
           : 0.0;
     }
+    _publishProgress();
     _updateActiveLyric();
   }
 
