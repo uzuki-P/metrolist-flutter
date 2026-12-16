@@ -3,6 +3,11 @@ import 'dart:io';
 
 class UserPrefs {
   UserPrefs({
+    this.closeToTray = false,
+    this.minimizeToTray = true,
+    this.trayToggle = true,
+    this.wavySeek = true,
+    this.reduceMotion = false,
     this.themeMode = 'system',
     this.dynamicColor = true,
     this.railCollapsed = true,
@@ -10,6 +15,11 @@ class UserPrefs {
     this.searchHistory = const [],
   });
 
+  bool closeToTray;
+  bool minimizeToTray;
+  bool trayToggle;
+  bool wavySeek;
+  bool reduceMotion;
   String themeMode;
   bool dynamicColor;
   bool railCollapsed;
@@ -19,6 +29,11 @@ class UserPrefs {
   factory UserPrefs.fromJson(Map<String, dynamic> j) {
     final mode = (j['themeMode'] ?? 'system').toString();
     return UserPrefs(
+      closeToTray: j['closeToTray'] == true,
+      minimizeToTray: j['minimizeToTray'] != false,
+      trayToggle: j['trayToggle'] != false,
+      wavySeek: j['wavySeek'] != false,
+      reduceMotion: j['reduceMotion'] == true,
       themeMode: (mode == 'light' || mode == 'dark') ? mode : 'system',
       dynamicColor: j['dynamicColor'] != false,
       railCollapsed: j['railCollapsed'] != false,
@@ -30,12 +45,17 @@ class UserPrefs {
   }
 
   Map<String, dynamic> toJson() => {
-        'themeMode': themeMode,
-        'dynamicColor': dynamicColor,
-        'railCollapsed': railCollapsed,
-        'libraryTab': libraryTab,
-        'searchHistory': searchHistory,
-      };
+    'closeToTray': closeToTray,
+    'minimizeToTray': minimizeToTray,
+    'trayToggle': trayToggle,
+    'wavySeek': wavySeek,
+    'reduceMotion': reduceMotion,
+    'themeMode': themeMode,
+    'dynamicColor': dynamicColor,
+    'railCollapsed': railCollapsed,
+    'libraryTab': libraryTab,
+    'searchHistory': searchHistory,
+  };
 }
 
 class PrefsStore {
@@ -71,7 +91,9 @@ class PrefsStore {
       final f = _file();
       if (f == null) return;
       f.parent.createSync(recursive: true);
-      f.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(prefs.toJson()));
+      f.writeAsStringSync(
+        const JsonEncoder.withIndent('  ').convert(prefs.toJson()),
+      );
     } catch (_) {}
   }
 }

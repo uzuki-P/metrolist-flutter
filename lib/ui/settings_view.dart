@@ -110,9 +110,12 @@ class _SettingsViewState extends State<SettingsView> {
     final cs = Theme.of(context).colorScheme;
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
 
-    final matches = _sections
-        .where((item) => '${item.$3} ${item.$4}'.toLowerCase().contains(_query))
-        .toList();
+    final matches = _sections.where((item) {
+      final extra = item.$1 == 'appearance'
+          ? 'motion animations wavy seek bar slider ${c.supportsTray ? "tray close minimize window click" : ""}'
+          : '';
+      return '${item.$3} ${item.$4} $extra'.toLowerCase().contains(_query);
+    }).toList();
     final selected = matches.any((item) => item.$1 == _section)
         ? _section
         : matches.firstOrNull?.$1;
@@ -332,6 +335,51 @@ class _SettingsViewState extends State<SettingsView> {
               onChanged: c.setDynamicColor,
             ),
           ),
+          const SizedBox(height: 22),
+          _groupHeader(cs, 'Motion'),
+          _option(
+            'Reduce motion',
+            'Limit transitions and animated effects',
+            c.prefs.reduceMotion,
+            (v) => c.updateAppearance((p) => p.reduceMotion = v),
+            first: true,
+          ),
+          _option(
+            'Wavy seek bar',
+            'Animate the progress line during playback',
+            c.prefs.wavySeek,
+            (v) => c.updateAppearance((p) => p.wavySeek = v),
+            last: true,
+          ),
+          if (c.supportsTray) ...[
+            const SizedBox(height: 22),
+            _groupHeader(cs, 'System tray'),
+            if (!c.trayAvailable)
+              const Text(
+                'Tray unavailable. Closing the window will quit the app.',
+              ),
+            _option(
+              'Close to tray',
+              'Keep playing when you close the window. Use Quit in the tray menu to exit.',
+              c.prefs.closeToTray,
+              (v) => c.updateAppearance((p) => p.closeToTray = v, tray: true),
+              first: true,
+            ),
+            _option(
+              'Minimize to tray',
+              'Hide the taskbar button when minimized',
+              c.prefs.minimizeToTray,
+              (v) =>
+                  c.updateAppearance((p) => p.minimizeToTray = v, tray: true),
+            ),
+            _option(
+              'Toggle window on tray click',
+              'Click the tray icon to hide or show Metrolist',
+              c.prefs.trayToggle,
+              (v) => c.updateAppearance((p) => p.trayToggle = v, tray: true),
+              last: true,
+            ),
+          ],
         ],
       );
     }
@@ -468,7 +516,7 @@ class _SettingsViewState extends State<SettingsView> {
         const _SettingsGroupedRow(
           isFirst: true,
           isLast: true,
-          title: 'Metrolist Flutter 14.2.7',
+          title: 'Metrolist Flutter 14.2.8',
           subtitle:
               'Flutter 3.38.10 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
         ),
@@ -500,6 +548,25 @@ class _SettingsViewState extends State<SettingsView> {
       ],
     );
   }
+
+  Widget _option(
+    String title,
+    String subtitle,
+    bool value,
+    ValueChanged<bool> change, {
+    bool first = false,
+    bool last = false,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: _SettingsGroupedRow(
+      isFirst: first,
+      isLast: last,
+      title: title,
+      subtitle: subtitle,
+      onTap: () => change(!value),
+      trailing: _expressiveSwitch(value: value, onChanged: change),
+    ),
+  );
 
   Widget _groupHeader(ColorScheme cs, String title) {
     return Padding(

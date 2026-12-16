@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/prefs_store.dart';
 import 'package:metrolist_flutter/theme/metrolist_theme.dart';
@@ -187,7 +188,43 @@ class MetrolistController extends ChangeNotifier {
     return list;
   }
 
+  static const _tray = MethodChannel('metrolist/tray');
+  bool get supportsTray => Platform.isWindows;
+  bool trayAvailable = true;
+
+  Future<void> _configureTray() async {
+    final flags =
+        (prefs.closeToTray ? 1 : 0) |
+        (prefs.minimizeToTray ? 2 : 0) |
+        (prefs.trayToggle ? 4 : 0);
+    final ready = await _tray.invokeMethod<bool>('configure', flags) ?? false;
+    if (trayAvailable != ready && !_disposed) {
+      trayAvailable = ready;
+      notifyListeners();
+    }
+  }
+
+  void updateAppearance(void Function(UserPrefs) update, {bool tray = false}) {
+    update(prefs);
+    _savePrefs();
+    if (tray && supportsTray) unawaited(_configureTray());
+    notifyListeners();
+  }
+
+  bool _disposed = false;
   void startIpc() {
+    if (supportsTray) {
+      _tray.setMethodCallHandler((call) async {
+        switch (call.method) {
+          case 'toggle':
+            togglePlay();
+          case 'previous':
+          case 'next':
+            send(call.method);
+        }
+      });
+      unawaited(_configureTray());
+    }
     if (Platform.environment['METROLIST_MYGO'] == null ||
         Platform.environment['METROLIST_MYGO']!.isEmpty) {
       status = 'Start via `just dev` or the Metrolist backend launcher.';
@@ -565,6 +602,7 @@ class MetrolistController extends ChangeNotifier {
 
   void _handleEvent(Map<String, dynamic> e) {
     if (e['raise'] == true) {
+      if (supportsTray) unawaited(_tray.invokeMethod<void>('show'));
       return;
     }
     if (e['authFailed'] == true) {
@@ -809,6 +847,8 @@ class MetrolistController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    if (supportsTray) _tray.setMethodCallHandler(null);
     progress.dispose();
     _stdinSub?.cancel();
     super.dispose();

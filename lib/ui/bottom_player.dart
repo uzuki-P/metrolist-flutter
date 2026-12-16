@@ -64,7 +64,7 @@ class BottomPlayer extends StatelessWidget {
                             child: ExpressiveSeekBar(
                               value: ctrl.seekFraction,
                               isPlaying: ctrl.playing,
-                              wavy: hasTrack,
+                              wavy: ctrl.prefs.wavySeek && hasTrack,
                               onChangeStart: () => ctrl.draggingSeek = true,
                               onChanged: ctrl.previewSeekFraction,
                               onChangeEnd: (v) {

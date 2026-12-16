@@ -1,6 +1,13 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include "resource.h"
+
+namespace {
+constexpr UINT kTrayMessage = WM_APP + 21;
+const UINT kTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+constexpr int kClose = 1, kMinimize = 2, kToggle = 4;
+}  // namespace
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -25,6 +32,21 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  tray_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "metrolist/tray",
+      &flutter::StandardMethodCodec::GetInstance());
+  tray_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "configure" && call.arguments()) {
+      tray_options_ = std::get<int32_t>(*call.arguments());
+      if (!tray_ready_) RegisterTray();
+      result->Success(flutter::EncodableValue(tray_ready_));
+    } else if (call.method_name() == "show") {
+      RestoreWindow();
+      result->Success();
+    } else {
+      result->NotImplemented();
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -39,7 +61,57 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+void FlutterWindow::RegisterTray() {
+  tray_.cbSize = sizeof(tray_);
+  tray_.hWnd = GetHandle();
+  tray_.uID = 1;
+  tray_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  tray_.uCallbackMessage = kTrayMessage;
+  tray_.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  wcscpy_s(tray_.szTip, L"Metrolist Flutter");
+  tray_ready_ = Shell_NotifyIconW(NIM_ADD, &tray_) != FALSE;
+  if (!tray_ready_ && !IsWindowVisible(GetHandle())) RestoreWindow();
+}
+
+void FlutterWindow::RestoreWindow() {
+  HWND window = GetHandle();
+  ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
+  SetForegroundWindow(window);
+}
+
+void FlutterWindow::TrayMenu() {
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return;
+  AppendMenuW(menu, MF_STRING, 1, L"Show Metrolist");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, 2, L"Previous");
+  AppendMenuW(menu, MF_STRING, 3, L"Play / Pause");
+  AppendMenuW(menu, MF_STRING, 4, L"Next");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, 5, L"Quit Metrolist");
+  POINT point{};
+  GetCursorPos(&point);
+  HWND window = GetHandle();
+  SetForegroundWindow(window);
+  const int action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                   point.x, point.y, 0, window, nullptr);
+  DestroyMenu(menu);
+  PostMessageW(window, WM_NULL, 0, 0);
+  if (action == 1) RestoreWindow();
+  if (action >= 2 && action <= 4 && tray_channel_) {
+    const char* commands[] = {"previous", "toggle", "next"};
+    tray_channel_->InvokeMethod(commands[action - 2], nullptr);
+  }
+  if (action == 5) {
+    tray_options_ = 0;
+    PostMessageW(window, WM_CLOSE, 0, 0);
+  }
+}
+
 void FlutterWindow::OnDestroy() {
+  if (tray_ready_) Shell_NotifyIconW(NIM_DELETE, &tray_);
+  tray_ready_ = false;
+  tray_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -51,6 +123,28 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == kTaskbarCreated && tray_.hWnd) RegisterTray();
+  if (tray_ready_) {
+    if (message == WM_CLOSE && (tray_options_ & kClose)) {
+      ShowWindow(hwnd, SW_HIDE);
+      return 0;
+    }
+    if (message == WM_SIZE && wparam == SIZE_MINIMIZED && (tray_options_ & kMinimize)) {
+      ShowWindow(hwnd, SW_HIDE);
+    }
+    if (message == kTrayMessage) {
+      if (lparam == WM_LBUTTONUP) {
+        if ((tray_options_ & kToggle) && IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+          ShowWindow(hwnd, SW_HIDE);
+        } else {
+          RestoreWindow();
+        }
+      } else if (lparam == WM_RBUTTONUP) {
+        TrayMenu();
+      }
+      return 0;
+    }
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

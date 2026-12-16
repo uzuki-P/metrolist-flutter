@@ -49,6 +49,7 @@ Future<void> main() async {
     }
   }
 
+  WidgetsFlutterBinding.ensureInitialized();
   final ctrl = MetrolistController()..startIpc();
   runApp(MetrolistApp(ctrl: ctrl));
 }
@@ -74,11 +75,19 @@ class MetrolistApp extends StatelessWidget {
       animation: ctrl,
       builder: (context, _) {
         return MaterialApp(
-          title: 'Metrolist+ · Flutter 14.2.7',
+          title: 'Metrolist+ · Flutter 14.2.8',
           debugShowCheckedModeBanner: false,
           themeMode: _themeMode(ctrl.themeMode),
           theme: MetrolistTheme.build(ctrl.lightScheme),
           darkTheme: MetrolistTheme.build(ctrl.darkScheme),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations:
+                  ctrl.prefs.reduceMotion ||
+                  MediaQuery.disableAnimationsOf(context),
+            ),
+            child: child!,
+          ),
           home: AppShell(ctrl: ctrl),
         );
       },

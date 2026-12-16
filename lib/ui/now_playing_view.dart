@@ -584,7 +584,7 @@ class _NowPlayingControls extends StatelessWidget {
                 ExpressiveSeekBar(
                   value: ctrl.seekFraction,
                   isPlaying: ctrl.playing,
-                  wavy: ctrl.track.id.isNotEmpty,
+                  wavy: ctrl.prefs.wavySeek && ctrl.track.id.isNotEmpty,
                   onChangeStart: () => ctrl.draggingSeek = true,
                   onChanged: ctrl.previewSeekFraction,
                   onChangeEnd: (v) {

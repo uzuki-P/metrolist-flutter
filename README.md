@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.7
+# Metrolist Flutter 14.2.8
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -48,3 +48,18 @@ For a local Windows VM build, run the flutter-kvm helper, then run
 The helper's standalone package contains only the UI. Distribute the hyphenated
 `metrolist-flutter-*.exe` printed by the packaging script. It uses the same
 Welcome, folder selection, progress and launch pages as MyGo.
+
+## Windows tray and settings coverage
+
+Open Settings > Appearance > System tray. As in v14 on Windows, **Minimize to tray**
+starts on and **Close to tray** starts off. Turn on Close to tray to keep the
+player running after clicking X. Click the notification icon to restore the player.
+Right-click for playback controls and Quit Metrolist. Windows may put the icon
+in the hidden icons menu. Quit before updating.
+
+Flutter starts the v14 engine without its Compose interface. The Flutter settings
+screen currently covers theme, artwork colors, motion, Windows tray behavior,
+basic playback controls, account access and keyboard shortcut information.
+Restore imports a YouTube session only. Additional v14 content, privacy, lyrics,
+audio and backup settings have not been ported. Settings that affect the engine
+need explicit support in the Kotlin adapter and the Flutter IPC client.

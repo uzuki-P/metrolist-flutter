@@ -5,6 +5,9 @@
 #include <flutter/flutter_view_controller.h>
 
 #include <memory>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+#include <shellapi.h>
 
 #include "win32_window.h"
 
@@ -23,6 +26,14 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  void RegisterTray();
+  void RestoreWindow();
+  void TrayMenu();
+  NOTIFYICONDATAW tray_{};
+  bool tray_ready_ = false;
+  int tray_options_ = 0;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> tray_channel_;
+
   // The project to run.
   flutter::DartProject project_;
 
