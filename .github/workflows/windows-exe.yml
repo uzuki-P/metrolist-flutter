@@ -79,8 +79,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Analysis failed' }
           flutter test
           if ($LASTEXITCODE) { throw 'Widget tests failed' }
-          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
-            choco install innosetup -y --no-progress
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
           }
       - name: Build and stage EXE
         working-directory: client

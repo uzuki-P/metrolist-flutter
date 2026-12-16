@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Package a fresh flutter-kvm release with an existing Windows engine.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version=$(awk '/^version:/ {print $2}' pubspec.yaml)
+release="build/windows/$version/Release"
+engine=${1:?Pass the Windows backend directory}
+for file in "$release/metrolist_flutter.exe" "$release/flutter_windows.dll" "$release/data/app.so" "$engine/Metrolist.exe" "$engine/install-manifest.json"; do
+    test -f "$file" || { echo "Missing $file" >&2; exit 1; }
+done
+version=${version%+*}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work"/{build,scripts,windows/runner/resources}
+cp LICENSE PLUS_NOTICES.md README.md "$work/"
+cp windows/runner/resources/app_icon.ico "$work/windows/runner/resources/"
+cp scripts/installer.nsi "$work/scripts/"
+cp -a "$release" "$work/release"
+cp -a "$engine" "$work/release/backend"
+podman run --rm --network=none -v "$work:/work:Z" -w /work localhost/makensis \
+    -V2 "-DAppVersion=$version" -DBundle=/work/release scripts/installer.nsi
+name="metrolist-flutter-$version"
+mkdir -p _apk
+cp "$work/build/$name.exe" build/
+stage="_apk/${name}_$(LC_ALL=C date +%d-%b_%H-%M | tr A-Z a-z).exe"
+cp "build/$name.exe" "$stage"
+echo "$stage"

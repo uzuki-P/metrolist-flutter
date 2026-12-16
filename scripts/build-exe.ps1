@@ -18,11 +18,11 @@ Copy-Item "$engine/desktopApp/build/windows-portable/Release/install-manifest.js
 foreach ($required in 'backend/Metrolist.exe','metrolist_flutter.exe','flutter_windows.dll','data/app.so') {
     if (!(Test-Path "$bundle/$required")) { throw "Missing $required" }
 }
-$compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+$compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
 if (!(Test-Path $compiler)) {
-    $compiler = (Get-Command ISCC.exe -ErrorAction Stop).Source
+    $compiler = (Get-Command makensis.exe -ErrorAction Stop).Source
 }
-& $compiler "/DAppVersion=$version" scripts/installer.iss
+& $compiler "/DAppVersion=$version" scripts/installer.nsi
 if ($LASTEXITCODE) { throw 'Installer build failed' }
 New-Item -ItemType Directory -Force _apk | Out-Null
 $stamp = (Get-Date).ToString('dd-MMM_HH-mm', [cultureinfo]::InvariantCulture).ToLowerInvariant()
@@ -30,7 +30,7 @@ $target = "_apk/metrolist-flutter-${version}_$stamp.exe"
 Copy-Item "build/metrolist-flutter-$version.exe" $target
 if ($env:GITHUB_ACTIONS -eq 'true') {
     $destination = Join-Path $env:RUNNER_TEMP 'Metrolist Flutter test'
-    $install = Start-Process -FilePath (Resolve-Path $target).Path -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`"" -Wait -PassThru
+    $install = Start-Process -FilePath (Resolve-Path $target).Path -ArgumentList "/S /D=$destination" -Wait -PassThru
     if ($install.ExitCode -ne 0) { throw "Setup failed with code $($install.ExitCode)" }
     if (!(Test-Path "$destination/backend/Metrolist.exe")) { throw 'Installed engine missing' }
     python scripts/smoke-ipc.py "$destination/metrolist_flutter.exe"
