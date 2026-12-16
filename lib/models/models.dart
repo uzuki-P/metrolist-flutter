@@ -11,6 +11,7 @@ class Song {
     this.albumId = '',
     this.seconds = 0,
     this.cannotDownload = false,
+    this.liked = false,
   });
 
   final String id;
@@ -24,6 +25,7 @@ class Song {
   final String albumId;
   final int seconds;
   final bool cannotDownload;
+  final bool liked;
 
   factory Song.fromJson(Map<String, dynamic> j, {int? fallbackKey}) {
     return Song(
@@ -38,6 +40,7 @@ class Song {
       albumId: (j['albumId'] ?? '').toString(),
       seconds: (j['seconds'] is num) ? (j['seconds'] as num).toInt() : 0,
       cannotDownload: j['cannotDownload'] == true,
+      liked: j['liked'] == true,
     );
   }
 }

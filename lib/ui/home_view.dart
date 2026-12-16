@@ -314,13 +314,18 @@ class _ShelfSection extends StatelessWidget {
           final c = shelf.items[i];
           final isArtist = c.kind == 'artist';
           final isCurrent = c.id.isNotEmpty && c.id == ctrl.track.id;
-          return _InteractiveCarouselCard(
-            item: c,
-            width: cardW,
-            artSize: artSize,
-            isArtist: isArtist,
-            isCurrent: isCurrent,
-            onTap: () => ctrl.playCard(c),
+          return _withCardMenu(
+            context,
+            ctrl,
+            c,
+            _InteractiveCarouselCard(
+              item: c,
+              width: cardW,
+              artSize: artSize,
+              isArtist: isArtist,
+              isCurrent: isCurrent,
+              onTap: () => ctrl.playCard(c),
+            ),
           );
         },
       ),
@@ -508,23 +513,28 @@ class _SpeedDialSectionState extends State<_SpeedDialSection>
               final highlight = _highlightedIndex == itemIdx
                   ? _highlightCtrl.value
                   : 0.0;
-              return _SpeedDialMediaTile(
-                item: c,
-                tileSize: tileSize,
-                isCurrent: isCurrent,
-                rollHighlight: highlight,
-                primaryColor: cs.primary,
-                onTap: () {
-                  if (_rolling) {
-                    _rollCtrl.stop();
-                    _highlightCtrl.stop();
-                    setState(() {
-                      _rolling = false;
-                      _highlightedIndex = null;
-                    });
-                  }
-                  widget.ctrl.playCard(c);
-                },
+              return _withCardMenu(
+                context,
+                widget.ctrl,
+                c,
+                _SpeedDialMediaTile(
+                  item: c,
+                  tileSize: tileSize,
+                  isCurrent: isCurrent,
+                  rollHighlight: highlight,
+                  primaryColor: cs.primary,
+                  onTap: () {
+                    if (_rolling) {
+                      _rollCtrl.stop();
+                      _highlightCtrl.stop();
+                      setState(() {
+                        _rolling = false;
+                        _highlightedIndex = null;
+                      });
+                    }
+                    widget.ctrl.playCard(c);
+                  },
+                ),
               );
             },
           );
@@ -934,17 +944,11 @@ class _InteractiveCarouselCardState extends State<_InteractiveCarouselCard> {
 }
 
 class _DetailHeaderCard extends StatelessWidget {
-  const _DetailHeaderCard({
-    required this.page,
-    this.onPlay,
-    this.onShuffle,
-    this.onDownloadAll,
-  });
+  const _DetailHeaderCard({required this.page, this.onPlay, this.onShuffle});
 
   final PageData page;
   final VoidCallback? onPlay;
   final VoidCallback? onShuffle;
-  final VoidCallback? onDownloadAll;
 
   @override
   Widget build(BuildContext context) {
@@ -997,12 +1001,6 @@ class _DetailHeaderCard extends StatelessWidget {
                         icon: const Icon(Icons.shuffle_rounded),
                         label: const Text('Shuffle'),
                       ),
-                    if (onDownloadAll != null)
-                      FilledButton.tonalIcon(
-                        onPressed: onDownloadAll,
-                        icon: const Icon(Icons.download_rounded),
-                        label: const Text('Download all'),
-                      ),
                   ],
                 ),
               ],
@@ -1037,22 +1035,25 @@ class DetailTracksView extends StatelessWidget {
     final hasDownloadable =
         !isDownloads && tracks.any((t) => !t.cannotDownload);
 
-    return Column(
+    final detailPage = ctrl.page;
+    final detail = ctrl.isDetailRoute() && detailPage != null;
+    Widget list(bool narrow) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (ctrl.isDetailRoute() && ctrl.page != null) ...[
-          _DetailHeaderCard(
-            page: ctrl.page!,
-            onPlay: tracks.isNotEmpty
-                ? () => ctrl.playSong(tracks.first)
-                : null,
-            onShuffle: tracks.isNotEmpty
-                ? () => ctrl.send('shuffleAll ${ctrl.requestId}')
-                : null,
-            onDownloadAll: hasDownloadable ? ctrl.downloadAll : null,
+        if (detail && (isLocalPlaylist || ctrl.route.startsWith('remote ')))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: TextField(
+              key: ValueKey(ctrl.route),
+              onChanged: ctrl.setQuery,
+              decoration: const InputDecoration(
+                isDense: true,
+                hintText: 'Search in playlist',
+                prefixIcon: Icon(Icons.search_rounded),
+              ),
+            ),
           ),
-          const SizedBox(height: 12),
-        ] else ...[
+        if (!detail) ...[
           Row(
             children: [
               Expanded(
@@ -1073,7 +1074,12 @@ class DetailTracksView extends StatelessWidget {
           ),
           const SizedBox(height: 10),
         ],
-        if (ctrl.status.isNotEmpty)
+        if (detail && ctrl.query.trim().isNotEmpty && tracks.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(12),
+            child: Text('No matching songs'),
+          )
+        else if (ctrl.status.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Text(
@@ -1094,17 +1100,18 @@ class DetailTracksView extends StatelessWidget {
               final dlPct = ctrl.downloadProgress[t.id];
               final playable = !isDownloads || t.state == 'DOWNLOADED';
 
+              void menu(Offset pos) => showSongContextMenu(
+                context,
+                pos,
+                ctrl,
+                t,
+                inLocalPlaylist: isLocalPlaylist,
+                playlistIndex: plIdx,
+              );
               return Padding(
                 padding: const EdgeInsets.only(bottom: 2),
-                child: GestureDetector(
-                  onSecondaryTapDown: (d) => showSongContextMenu(
-                    context,
-                    d.globalPosition,
-                    ctrl,
-                    t,
-                    inLocalPlaylist: isLocalPlaylist,
-                    playlistIndex: plIdx,
-                  ),
+                child: MediaMenuTarget(
+                  open: menu,
                   child: AnimatedContainer(
                     duration: reducedMotion
                         ? Duration.zero
@@ -1169,7 +1176,7 @@ class DetailTracksView extends StatelessWidget {
                                   ],
                                 ),
                               ),
-                              if (!compact && t.album.isNotEmpty)
+                              if (!narrow && t.album.isNotEmpty)
                                 SizedBox(
                                   width: 160,
                                   child: Text(
@@ -1197,61 +1204,15 @@ class DetailTracksView extends StatelessWidget {
                                 ),
                               ],
                               const SizedBox(width: 4),
-                              if (isDownloads)
+                              if (isDownloads && !playable)
                                 _buildDownloadRowAction(cs, t, dlPct)
-                              else ...[
-                                if (dlState == 'DOWNLOADED')
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    iconSize: 18,
-                                    onPressed: () => ctrl.deleteDownload(t.id),
-                                    icon: Icon(
-                                      Icons.download_done_rounded,
-                                      color: current
-                                          ? cs.onPrimaryContainer
-                                          : cs.primary,
-                                    ),
-                                    tooltip: ctrl.label(
-                                      'remove_download',
-                                      'Remove download',
-                                    ),
-                                  )
-                                else if (!t.cannotDownload &&
-                                    dlState.isEmpty &&
-                                    t.key >= 0)
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    iconSize: 18,
-                                    onPressed: () => ctrl.downloadSong(t),
-                                    icon: Icon(
-                                      Icons.download_outlined,
-                                      color: current
-                                          ? cs.onPrimaryContainer
-                                          : cs.onSurfaceVariant,
-                                    ),
-                                    tooltip: ctrl.label(
-                                      'action_download',
-                                      'Download',
-                                    ),
-                                  ),
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  iconSize: 18,
-                                  onPressed: () => ctrl.send(
-                                    'add ${ctrl.requestId} ${t.key}',
-                                  ),
-                                  icon: Icon(
-                                    Icons.playlist_add_rounded,
-                                    color: current
-                                        ? cs.onPrimaryContainer
-                                        : cs.onSurfaceVariant,
-                                  ),
-                                  tooltip: ctrl.label(
-                                    'add_to_queue',
-                                    'Add to queue',
-                                  ),
+                              else if (dlState == 'DOWNLOADED')
+                                Icon(
+                                  Icons.download_done_rounded,
+                                  color: cs.primary,
+                                  size: 18,
                                 ),
-                              ],
+                              MenuOverflow(open: menu),
                             ],
                           ),
                         ),
@@ -1264,6 +1225,46 @@ class DetailTracksView extends StatelessWidget {
           ),
         ),
       ],
+    );
+
+    if (!detail) return list(compact);
+    return LayoutBuilder(
+      builder: (context, c) {
+        final wide = c.maxWidth >= 840 && !ctrl.route.startsWith('album ');
+        final header = _PlaylistHeader(
+          page: detailPage,
+          availableHeight: c.maxHeight,
+          ctrl: ctrl,
+          wide: wide,
+          tracks: tracks,
+          downloadable: hasDownloadable,
+        );
+        if (wide) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 384,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: header,
+                ),
+              ),
+              Expanded(child: list(c.maxWidth < 1080)),
+            ],
+          );
+        }
+        return Column(
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: c.maxHeight * .48),
+              child: SingleChildScrollView(child: header),
+            ),
+            const SizedBox(height: 12),
+            Expanded(child: list(c.maxWidth < 660)),
+          ],
+        );
+      },
     );
   }
 
@@ -1291,15 +1292,6 @@ class DetailTracksView extends StatelessWidget {
         tooltip: ctrl.label('retry', 'Retry'),
       );
     }
-    if (t.state == 'DOWNLOADED') {
-      return IconButton(
-        visualDensity: VisualDensity.compact,
-        iconSize: 18,
-        onPressed: () => ctrl.deleteDownload(t.id),
-        icon: Icon(Icons.delete_outline_rounded, color: cs.onSurfaceVariant),
-        tooltip: ctrl.label('remove_download', 'Remove download'),
-      );
-    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: SizedBox(
@@ -1309,6 +1301,245 @@ class DetailTracksView extends StatelessWidget {
           strokeWidth: 2,
           value: pct != null ? (pct / 100.0).clamp(0.0, 1.0) : null,
         ),
+      ),
+    );
+  }
+}
+
+Widget _withCardMenu(
+  BuildContext context,
+  MetrolistController ctrl,
+  CardItem item,
+  Widget child,
+) {
+  if (item.kind == 'playlist' && item.id.isNotEmpty) {
+    return MediaMenuTarget(
+      open: (pos) => showMediaMenu(
+        context,
+        pos,
+        title: item.title,
+        subtitle: item.artist,
+        art: item.art,
+        primary: [
+          (
+            icon: Icons.library_music_outlined,
+            title: 'Open playlist',
+            run: () => ctrl.playCard(item),
+          ),
+          (
+            icon: Icons.link_rounded,
+            title: 'Copy link',
+            run: () => copyPlaylistLink(item.id),
+          ),
+        ],
+        groups: const [],
+      ),
+      child: child,
+    );
+  }
+  if (item.key < 0 || item.key >= ctrl.songs.length) return child;
+  final song = ctrl.songs[item.key];
+  if (song.id != item.id) return child;
+  return MediaMenuTarget(
+    open: (pos) => showSongContextMenu(context, pos, ctrl, song),
+    child: child,
+  );
+}
+
+class _PlaylistHeader extends StatelessWidget {
+  const _PlaylistHeader({
+    required this.availableHeight,
+    required this.page,
+    required this.ctrl,
+    required this.wide,
+    required this.tracks,
+    required this.downloadable,
+  });
+  final MetrolistController ctrl;
+  final PageData page;
+  final double availableHeight;
+  final bool wide, downloadable;
+  final List<Song> tracks;
+  @override
+  Widget build(BuildContext context) {
+    final pl = ctrl.playlists
+        .where((p) => ctrl.route == 'playlist ${p.index}')
+        .firstOrNull;
+    final seconds = ctrl.songs.fold<int>(0, (sum, s) => sum + s.seconds);
+    final subtitle = [
+      if (pl != null)
+        '${pl.count} ${pl.count == 1 ? 'song' : 'songs'}'
+      else if (page.subtitle.isNotEmpty)
+        page.subtitle,
+      if (seconds > 0) formatClock(seconds * 1000),
+    ].join('  ·  ');
+    final cover = MetrolistArtwork(
+      url: page.art,
+      size: wide
+          ? (availableHeight - 182).clamp(84.0, 336.0)
+          : (availableHeight * .48 - 64).clamp(60.0, 108.0),
+      radius: wide ? 28 : 18,
+    );
+    void menu(Offset point) {
+      if (pl != null) {
+        showPlaylistMenu(context, point, ctrl, pl);
+        return;
+      }
+      showMediaMenu(
+        context,
+        point,
+        title: page.title,
+        subtitle: subtitle,
+        art: page.art,
+        primary: [
+          if (tracks.isNotEmpty) ...[
+            (
+              icon: Icons.play_arrow_rounded,
+              title: 'Play',
+              run: () => ctrl.playSong(tracks.first),
+            ),
+            (
+              icon: Icons.shuffle_rounded,
+              title: 'Shuffle',
+              run: () => ctrl.send('shuffleAll ${ctrl.requestId}'),
+            ),
+          ],
+        ],
+        groups: [
+          if (downloadable)
+            [
+              (
+                icon: Icons.download_rounded,
+                title: 'Download all',
+                run: ctrl.downloadAll,
+              ),
+            ],
+          if (ctrl.route.startsWith('remote '))
+            [
+              (
+                icon: Icons.link,
+                title: 'Copy link',
+                run: () => copyPlaylistLink(ctrl.route.substring(7)),
+              ),
+            ],
+        ],
+      );
+    }
+
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                pl?.title ?? page.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: wide ? 30 : 22,
+                  fontWeight: FontWeight.w700,
+                  height: 1.15,
+                ),
+              ),
+            ),
+            if (downloadable && wide)
+              IconButton(
+                tooltip: 'Download all',
+                onPressed: ctrl.downloadAll,
+                icon: const Icon(Icons.download_rounded),
+              ),
+            MenuOverflow(open: menu),
+          ],
+        ),
+        if (subtitle.isNotEmpty)
+          Text(
+            subtitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+      ],
+    );
+    final actions = SizedBox(
+      height: 48,
+      child: Row(
+        children: [
+          Expanded(
+            child: SizedBox.expand(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.horizontal(
+                      left: Radius.circular(24),
+                      right: Radius.circular(6),
+                    ),
+                  ),
+                ),
+                onPressed: tracks.isEmpty
+                    ? null
+                    : () => ctrl.playSong(tracks.first),
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text('Play'),
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: SizedBox.expand(
+              child: FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.horizontal(
+                      left: Radius.circular(6),
+                      right: Radius.circular(24),
+                    ),
+                  ),
+                ),
+                onPressed: tracks.isEmpty
+                    ? null
+                    : () => ctrl.send('shuffleAll ${ctrl.requestId}'),
+                icon: const Icon(Icons.shuffle_rounded),
+                label: const Text('Shuffle'),
+              ),
+            ),
+          ),
+          if (!wide && downloadable)
+            IconButton(
+              tooltip: 'Download all',
+              onPressed: ctrl.downloadAll,
+              icon: const Icon(Icons.download_rounded),
+            ),
+        ],
+      ),
+    );
+    return MediaMenuTarget(
+      open: menu,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (wide) ...[
+            Center(child: cover),
+            const SizedBox(height: 16),
+            info,
+          ] else
+            Row(
+              children: [
+                cover,
+                const SizedBox(width: 16),
+                Expanded(child: info),
+              ],
+            ),
+          const SizedBox(height: 12),
+          actions,
+        ],
       ),
     );
   }

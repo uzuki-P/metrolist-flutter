@@ -490,6 +490,12 @@ class MetrolistController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void togglePlaylistGrid() {
+    prefs.playlistGrid = !prefs.playlistGrid;
+    _savePrefs();
+    notifyListeners();
+  }
+
   void toggleLibrarySort() {
     librarySortDesc = !librarySortDesc;
     notifyListeners();
@@ -844,13 +850,40 @@ class MetrolistController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    if (e['playlistChanged'] is String) {
+      if (e['request'] != requestId) return;
+      if (e['success'] != true) {
+        status =
+            'Could not update playlist. Check for duplicates or sign in to edit online playlists.';
+        notifyListeners();
+      } else if (route.startsWith('playlist ') &&
+          playlists.any(
+            (p) =>
+                p.id == e['playlistChanged'] && route == 'playlist ${p.index}',
+          )) {
+        refresh();
+      }
+      return;
+    }
     if (e['playlists'] is List) {
+      final active = playlists
+          .where((p) => route == 'playlist ${p.index}')
+          .firstOrNull;
       final raw = e['playlists'] as List;
       playlists = [
         for (var i = 0; i < raw.length; i++)
           if (raw[i] is Map<String, dynamic>)
             PlaylistInfo.fromJson(raw[i] as Map<String, dynamic>, i),
       ];
+      if (active != null) {
+        final current = playlists.where((p) => p.id == active.id).firstOrNull;
+        if (current == null) {
+          openLibraryTab('playlists');
+          return;
+        }
+        route = 'playlist ${current.index}';
+        heading = current.title;
+      }
       notifyListeners();
       return;
     }

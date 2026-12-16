@@ -12,6 +12,7 @@ class UserPrefs {
     this.themeMode = 'system',
     this.dynamicColor = true,
     this.railCollapsed = true,
+    this.playlistGrid = false,
     this.libraryTab = 'playlists',
     this.searchHistory = const [],
   });
@@ -25,6 +26,7 @@ class UserPrefs {
   String themeMode;
   bool dynamicColor;
   bool railCollapsed;
+  bool playlistGrid;
   String libraryTab;
   List<String> searchHistory;
 
@@ -40,6 +42,7 @@ class UserPrefs {
       themeMode: (mode == 'light' || mode == 'dark') ? mode : 'system',
       dynamicColor: j['dynamicColor'] != false,
       railCollapsed: j['railCollapsed'] != false,
+      playlistGrid: j['playlistGrid'] == true,
       libraryTab: (j['libraryTab'] ?? 'playlists').toString(),
       searchHistory: (j['searchHistory'] is List)
           ? (j['searchHistory'] as List).map((e) => e.toString()).toList()
@@ -57,6 +60,7 @@ class UserPrefs {
     'themeMode': themeMode,
     'dynamicColor': dynamicColor,
     'railCollapsed': railCollapsed,
+    'playlistGrid': playlistGrid,
     'libraryTab': libraryTab,
     'searchHistory': searchHistory,
   };

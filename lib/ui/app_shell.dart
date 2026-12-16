@@ -885,13 +885,16 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                   ),
                   const Divider(height: 18),
                   for (final pl in c.playlists)
-                    _drawerTile(
-                      context,
-                      art: pl.art,
-                      title: pl.title,
-                      trailing: '${pl.count}',
-                      active: c.route == 'playlist ${pl.index}',
-                      onTap: () => c.open('playlist ${pl.index}', pl.title),
+                    MediaMenuTarget(
+                      open: (pos) => showPlaylistMenu(context, pos, c, pl),
+                      child: _drawerTile(
+                        context,
+                        art: pl.art,
+                        title: pl.title,
+                        trailing: '${pl.count}',
+                        active: c.route == 'playlist ${pl.index}',
+                        onTap: () => c.open('playlist ${pl.index}', pl.title),
+                      ),
                     ),
                   const Divider(height: 18),
                   _drawerTile(
@@ -1495,83 +1498,122 @@ class _QueueListBody extends StatelessWidget {
       itemBuilder: (context, i) {
         final t = ctrl.queueItems[i];
         final current = t.id == ctrl.track.id && t.key == ctrl.track.key;
-        return Padding(
+        return MediaMenuTarget(
           key: ValueKey(t.key),
-          padding: const EdgeInsets.only(bottom: 2),
-          child: AnimatedContainer(
-            duration: MetrolistMotion.duration(
-              context,
-              MetrolistMotion.fastEffectsIn,
-            ),
-            curve: MetrolistMotion.fastEffectsCurve,
-            decoration: BoxDecoration(
-              color: current
-                  ? cs.primaryContainer.withValues(alpha: 0.55)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(14),
-              child: InkWell(
+          open: (pos) => showMediaMenu(
+            context,
+            pos,
+            title: t.title,
+            subtitle: t.artist,
+            art: t.art,
+            primary: [
+              (
+                icon: Icons.play_arrow_rounded,
+                title: 'Play',
+                run: () => ctrl.send('queuePlay ${t.key}'),
+              ),
+              if (!ctrl.queueLocked)
+                (
+                  icon: Icons.playlist_remove_rounded,
+                  title: 'Remove from queue',
+                  run: () => ctrl.send('queueRemove ${t.key}'),
+                ),
+            ],
+            groups: [
+              if (t.artistId.isNotEmpty || t.albumId.isNotEmpty)
+                [
+                  if (t.artistId.isNotEmpty)
+                    (
+                      icon: Icons.person_outline_rounded,
+                      title: 'View artist',
+                      run: () => ctrl.open('artist ${t.artistId}', t.artist),
+                    ),
+                  if (t.albumId.isNotEmpty)
+                    (
+                      icon: Icons.album_outlined,
+                      title: 'View album',
+                      run: () => ctrl.open('album ${t.albumId}', t.album),
+                    ),
+                ],
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: AnimatedContainer(
+              duration: MetrolistMotion.duration(
+                context,
+                MetrolistMotion.fastEffectsIn,
+              ),
+              curve: MetrolistMotion.fastEffectsCurve,
+              decoration: BoxDecoration(
+                color: current
+                    ? cs.primaryContainer.withValues(alpha: 0.55)
+                    : Colors.transparent,
                 borderRadius: BorderRadius.circular(14),
-                onTap: () => ctrl.send('queuePlay ${t.key}'),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  child: Row(
-                    children: [
-                      MetrolistArtwork(url: t.art, size: 40, radius: 8),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              t.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: current ? cs.primary : cs.onSurface,
+              ),
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => ctrl.send('queuePlay ${t.key}'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      children: [
+                        MetrolistArtwork(url: t.art, size: 40, radius: 8),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                t.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: current ? cs.primary : cs.onSurface,
+                                ),
                               ),
-                            ),
-                            Text(
-                              t.seconds > 0
-                                  ? '${t.artist} · ${formatClock(t.seconds * 1000)}'
-                                  : t.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: cs.onSurfaceVariant,
+                              Text(
+                                t.seconds > 0
+                                    ? '${t.artist} · ${formatClock(t.seconds * 1000)}'
+                                    : t.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: cs.onSurfaceVariant,
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (current)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 4),
-                          child: Icon(
-                            ctrl.playing
-                                ? Icons.graphic_eq_rounded
-                                : Icons.pause_rounded,
-                            size: 16,
-                            color: cs.primary,
+                            ],
                           ),
                         ),
-                      if (!ctrl.queueLocked)
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          iconSize: 18,
-                          onPressed: () => ctrl.send('queueRemove ${t.key}'),
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                    ],
+                        if (current)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: Icon(
+                              ctrl.playing
+                                  ? Icons.graphic_eq_rounded
+                                  : Icons.pause_rounded,
+                              size: 16,
+                              color: cs.primary,
+                            ),
+                          ),
+                        if (!ctrl.queueLocked)
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 18,
+                            onPressed: () => ctrl.send('queueRemove ${t.key}'),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),

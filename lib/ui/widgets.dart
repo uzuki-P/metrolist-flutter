@@ -8,6 +8,8 @@ import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
 
+part 'media_menu.dart';
+
 class MetrolistArtwork extends StatelessWidget {
   const MetrolistArtwork({
     super.key,
@@ -1526,76 +1528,6 @@ class ActiveLyricCaption extends StatelessWidget {
               ),
             )
           : const SizedBox.shrink(),
-    );
-  }
-}
-
-Future<void> showSongContextMenu(
-  BuildContext context,
-  Offset globalPos,
-  MetrolistController ctrl,
-  Song song, {
-  bool inLocalPlaylist = false,
-  String? playlistIndex,
-}) async {
-  final items = <PopupMenuEntry<String>>[
-    if (song.artistId.isNotEmpty)
-      PopupMenuItem(value: 'artist', child: Text('Go to ${song.artist}')),
-    if (song.albumId.isNotEmpty)
-      PopupMenuItem(value: 'album', child: Text('Go to ${song.album}')),
-    if (ctrl.route != 'downloads') ...[
-      PopupMenuItem(
-        value: 'play_next',
-        child: Text(ctrl.label('play_next', 'Play next')),
-      ),
-      PopupMenuItem(
-        value: 'add_queue',
-        child: Text(ctrl.label('add_to_queue', 'Add to queue')),
-      ),
-    ],
-    if (inLocalPlaylist && playlistIndex != null && song.id.isNotEmpty)
-      const PopupMenuItem(
-        value: 'remove_pl',
-        child: Text('Remove from playlist'),
-      ),
-    if (song.id.isNotEmpty)
-      for (final pl in ctrl.playlists)
-        PopupMenuItem(
-          value: 'add_pl:${pl.index}',
-          child: Text('Add to ${pl.title}'),
-        ),
-    if (song.id.isNotEmpty)
-      const PopupMenuItem(value: 'copy_link', child: Text('Copy YouTube link')),
-  ];
-  if (items.isEmpty) return;
-  final chosen = await showMenu<String>(
-    context: context,
-    position: RelativeRect.fromLTRB(
-      globalPos.dx,
-      globalPos.dy,
-      globalPos.dx + 1,
-      globalPos.dy + 1,
-    ),
-    items: items,
-  );
-  if (chosen == null) return;
-  if (chosen == 'artist') {
-    ctrl.open('artist ${song.artistId}', song.artist);
-  } else if (chosen == 'album') {
-    ctrl.open('album ${song.albumId}', song.album);
-  } else if (chosen == 'play_next') {
-    ctrl.send('playNext ${ctrl.requestId} ${song.key}');
-  } else if (chosen == 'add_queue') {
-    ctrl.send('add ${ctrl.requestId} ${song.key}');
-  } else if (chosen == 'remove_pl' && playlistIndex != null) {
-    ctrl.send('removeFromPlaylist $playlistIndex ${song.id}');
-    ctrl.refresh();
-  } else if (chosen.startsWith('add_pl:')) {
-    final idx = chosen.substring('add_pl:'.length);
-    ctrl.send('addToPlaylist $idx ${song.id}');
-  } else if (chosen == 'copy_link') {
-    await Clipboard.setData(
-      ClipboardData(text: 'https://music.youtube.com/watch?v=${song.id}'),
     );
   }
 }

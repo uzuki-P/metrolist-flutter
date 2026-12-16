@@ -98,6 +98,16 @@ class LibraryView extends StatelessWidget {
             ),
             const Spacer(),
             if (isPlaylists)
+              IconButton(
+                tooltip: ctrl.prefs.playlistGrid ? 'List view' : 'Grid view',
+                icon: Icon(
+                  ctrl.prefs.playlistGrid
+                      ? Icons.view_list_rounded
+                      : Icons.grid_view_rounded,
+                ),
+                onPressed: ctrl.togglePlaylistGrid,
+              ),
+            if (isPlaylists)
               FilledButton.tonalIcon(
                 onPressed: () => _showPlaylistDialog(
                   context,
@@ -178,92 +188,147 @@ class LibraryView extends StatelessWidget {
             return ctrl.librarySortDesc ? -cmp : cmp;
           });
 
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 24),
-      children: [
-        if (q.isEmpty && (ctrl.showLiked || ctrl.showDownloads)) ...[
-          if (ctrl.showLiked)
-            _ExpressiveGroupedRow(
-              isFirst: true,
-              isLast: !ctrl.showDownloads,
-              onTap: () => ctrl.openLibraryTab('liked'),
-              leading: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEC407A),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(Icons.favorite_rounded, color: Colors.white),
-              ),
-              title: ctrl.label('liked_songs', 'Liked'),
-              subtitle: 'Favorite songs',
-            ),
-          if (ctrl.showLiked && ctrl.showDownloads) const SizedBox(height: 3),
-          if (ctrl.showDownloads)
-            _ExpressiveGroupedRow(
-              isFirst: !ctrl.showLiked,
-              isLast: true,
-              onTap: () => ctrl.openLibraryTab('downloads'),
-              leading: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFB74D),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(
-                  Icons.download_rounded,
-                  color: Color(0xFF3E2723),
-                ),
-              ),
-              title: ctrl.label('downloads', 'Downloaded'),
-              subtitle: 'Offline songs',
-            ),
-          if (items.isNotEmpty) const SizedBox(height: 14),
-        ],
-        for (var i = 0; i < items.length; i++) ...[
-          _ExpressiveGroupedRow(
-            isFirst: i == 0,
-            isLast: i == items.length - 1,
-            onTap: () =>
-                ctrl.open('playlist ${items[i].index}', items[i].title),
-            leading: MetrolistArtwork(url: items[i].art, size: 48, radius: 10),
-            title: items[i].title,
-            subtitle: '${items[i].count} ${ctrl.label('songs', 'songs')}',
-            trailing: items[i].editable
-                ? PopupMenuButton<String>(
-                    onSelected: (v) async {
-                      final pl = items[i];
-                      if (v == 'rename') {
-                        await _showPlaylistDialog(
-                          context,
-                          title: 'Rename playlist',
-                          confirmLabel: 'Save',
-                          initial: pl.title,
-                          onConfirm: (name) =>
-                              ctrl.renamePlaylist(pl.index, name),
-                        );
-                      } else if (v == 'delete') {
-                        ctrl.deletePlaylist(pl.index);
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'rename',
-                        child: Text(ctrl.label('rename', 'Rename playlist')),
-                      ),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text(ctrl.label('delete', 'Delete playlist')),
-                      ),
-                    ],
-                  )
-                : null,
+    final grid = ctrl.prefs.playlistGrid;
+    final entries = <(String, String, Widget, VoidCallback, PlaylistInfo?)>[];
+    void special(
+      String label,
+      String subtitle,
+      String tab,
+      IconData icon,
+      Color bg,
+      Color fg,
+    ) {
+      entries.add((
+        label,
+        subtitle,
+        ColoredBox(
+          color: bg,
+          child: Center(
+            child: Icon(icon, color: fg, size: grid ? 52 : 26),
           ),
-          if (i < items.length - 1) const SizedBox(height: 3),
-        ],
-      ],
+        ),
+        () => ctrl.openLibraryTab(tab),
+        null,
+      ));
+    }
+
+    if (q.isEmpty && ctrl.showLiked) {
+      special(
+        'Liked songs',
+        'Favorites',
+        'liked',
+        Icons.favorite_rounded,
+        cs.primaryContainer,
+        cs.onPrimaryContainer,
+      );
+    }
+    if (q.isEmpty && ctrl.showDownloads) {
+      special(
+        'Downloads',
+        'Offline songs',
+        'downloads',
+        Icons.download_rounded,
+        cs.tertiaryContainer,
+        cs.onTertiaryContainer,
+      );
+    }
+    for (final pl in items) {
+      entries.add((
+        pl.title,
+        '${pl.count} ${pl.count == 1 ? 'song' : 'songs'}',
+        MetrolistArtwork(url: pl.art, size: grid ? 196 : 52, radius: 12),
+        () => ctrl.open('playlist ${pl.index}', pl.title),
+        pl,
+      ));
+    }
+    Widget tile(BuildContext context, int i) {
+      final (title, subtitle, art, open, pl) = entries[i];
+      void menu(Offset pos) => showPlaylistMenu(context, pos, ctrl, pl!);
+      final overflow = pl == null ? null : MenuOverflow(open: menu);
+      final cover = ClipRRect(
+        borderRadius: BorderRadius.circular(grid ? 20 : 12),
+        child: art,
+      );
+      final child = grid
+          ? InkWell(
+              onTap: open,
+              borderRadius: BorderRadius.circular(20),
+              child: Column(
+                children: [
+                  Expanded(child: SizedBox.expand(child: cover)),
+                  SizedBox(
+                    height: 60,
+                    child: Row(
+                      children: [
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                subtitle,
+                                style: TextStyle(
+                                  color: cs.onSurfaceVariant,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (overflow != null) overflow,
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            )
+          : _ExpressiveGroupedRow(
+              isFirst: i == 0,
+              isLast: i == entries.length - 1,
+              onTap: open,
+              leading: SizedBox.square(dimension: 52, child: cover),
+              title: title,
+              subtitle: subtitle,
+              trailing: overflow,
+            );
+      return pl == null ? child : MediaMenuTarget(open: menu, child: child);
+    }
+
+    if (!grid) {
+      return ListView.separated(
+        itemCount: entries.length,
+        itemBuilder: tile,
+        separatorBuilder: (_, _) => const SizedBox(height: 3),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, c) {
+        final targetWidth = (c.maxHeight - 60).clamp(132.0, 184.0);
+        final columns = ((c.maxWidth + 16) / (targetWidth + 16)).ceil().clamp(
+          1,
+          12,
+        );
+        final size = (c.maxWidth - (columns - 1) * 16) / columns;
+        return GridView.builder(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisExtent: size + 60,
+            crossAxisSpacing: 16,
+            mainAxisSpacing: 12,
+          ),
+          itemCount: entries.length,
+          itemBuilder: tile,
+        );
+      },
     );
   }
 }

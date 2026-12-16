@@ -12,7 +12,8 @@ import com.metrolist.desktop.utils.SystemMediaManager
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.PlaylistEntity
-import com.metrolist.shared.db.entities.PlaylistSongMap
+import com.metrolist.shared.playlist.addSongToStoredPlaylist
+import com.metrolist.shared.playlist.removeSongsFromStoredPlaylist
 import com.metrolist.shared.db.entities.toSongItem
 import com.metrolist.shared.model.AlbumTiny
 import com.metrolist.shared.model.ArtistTiny
@@ -48,6 +49,7 @@ private fun SongItem.summary(key: Long = -1) =
     buildJsonObject {
         put("id", id)
         put("key", key)
+        put("liked", SongLikeState.isLiked(id))
         put("cannotDownload", !DownloadManager.isDownloadableSong(this@summary))
         put("art", thumbnail.orEmpty())
         put("album", album?.name.orEmpty())
@@ -192,7 +194,8 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
         SystemMediaManager.onQuit = { child.destroy() }
         val _ = runCatching { SystemMediaManager.initialize() }
     }
-    val dao = GlobalContext.get().get<MusicDatabase>().dao()
+    val database = GlobalContext.get().get<MusicDatabase>()
+    val dao = database.dao()
     val library = withContext(Dispatchers.IO) { dao.allSongs().first().map { it.toSongItem() } }
     var playlists = withContext(Dispatchers.IO) { dao.allPlaylists().first() }
     suspend fun publishPlaylists() {
@@ -705,35 +708,49 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                             }
                         }
                     }
-                    "addToPlaylist" -> {
-                        val idx = arg.substringBefore(' ').toIntOrNull()
-                        val songId = arg.substringAfter(' ', "").trim()
-                        if (idx != null && songId.isNotBlank() && idx in playlists.indices) {
-                            launch {
-                                runCatching {
-                                    val p = playlists[idx]
-                                    withContext(Dispatchers.IO) {
-                                        val pos = dao.localPlaylistSongCount(p.id)
-                                        dao.insert(PlaylistSongMap(songId = songId, playlistId = p.id, position = pos))
-                                        dao.updatePlaylistLastUpdated(p.id)
-                                    }
-                                    publishPlaylists()
-                                }
+                    "playlistPlay", "playlistShuffle" -> {
+                        val playlist = playlists.firstOrNull { it.id == arg } ?: continue
+                        launch {
+                            val tracks = withContext(Dispatchers.IO) {
+                                dao.playlistSongs(playlist.id).first().filter { it.songs.isNotEmpty() }.map { it.toSongItem() }
+                            }
+                            if (tracks.isNotEmpty()) {
+                                if (command == "playlistShuffle") PlayerState.shuffleQueue(tracks)
+                                else PlayerState.playTrack(tracks.first(), tracks, startIndex = 0, startPlayingOverride = true)
                             }
                         }
                     }
-                    "removeFromPlaylist" -> {
-                        val idx = arg.substringBefore(' ').toIntOrNull()
-                        val songId = arg.substringAfter(' ', "").trim()
-                        if (idx != null && songId.isNotBlank() && idx in playlists.indices) {
-                            launch {
-                                runCatching {
-                                    val p = playlists[idx]
-                                    withContext(Dispatchers.IO) {
-                                        dao.playlistSongMaps(songId).firstOrNull { it.playlistId == p.id }?.let { dao.delete(it) }
-                                        dao.updatePlaylistLastUpdated(p.id)
+                    "songAction" -> {
+                        val parts = arg.split(' ', limit = 4)
+                        if (parts.size < 3 || parts[0].toIntOrNull() != request) continue
+                        val source = if (mode == "downloads") downloads else songs
+                        val song = source.firstOrNull { it.id == parts[1] } ?: continue
+                        when (parts[2]) {
+                            "like" -> {
+                                PlayerState.toggleLike(song)
+                                if (mode == "liked") songs = SongLikeState.likedSongsForDisplay
+                                if (mode != "downloads") output.send(results())
+                            }
+                            "radio" -> PlayerState.playSongRadio(song)
+                            "next" -> PlayerState.playNext(song)
+                            "queue" -> PlayerState.addToQueue(song)
+                            "add", "remove" -> {
+                                val playlist = playlists.firstOrNull { it.id == parts.getOrNull(3) && it.isEditable } ?: continue
+                                val remove = parts[2] == "remove"
+                                val originalRequest = request
+                                launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        val repository = GlobalYouTubeRepository.instance
+                                        if (remove) removeSongsFromStoredPlaylist(database, repository, playlist.id, listOf(song))
+                                        else addSongToStoredPlaylist(database, repository, playlist.id, song)
                                     }
-                                    publishPlaylists()
+                                    if (result.isSuccess) publishPlaylists()
+                                    output.send(buildJsonObject {
+                                        put("playlistChanged", playlist.id)
+                                        put("success", result.isSuccess)
+                                        put("request", originalRequest)
+                                        put("removed", remove)
+                                    }.toString())
                                 }
                             }
                         }

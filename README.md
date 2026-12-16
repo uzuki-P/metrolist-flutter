@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.13
+# Metrolist Flutter 14.2.15
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -12,7 +12,8 @@ Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ 
   - `app_shell.dart`: Top bar (Back/Forward/Refresh, `Ctrl+K` search pill, Account/Settings menu), 4-destination nav rail, inset rounded content sheet, and right-side Queue/Lyrics side sheets.
   - `bottom_player.dart`: M3 Expressive thick seek bar with vertical pill thumb, morphing Play/Pause pill, connected toggle cluster, and Volume popover.
   - `home_view.dart`: Home shelves, mood chips, Speed Dial with Random tile and gradient scrims, carousels, and detail track lists.
-  - `library_view.dart`: Unified Library filter tabs (`Playlists`, `Artists`, `Albums`, `Downloaded`, `Liked`, `Tracks`), sorting, and playlist Create/Rename/Delete CRUD.
+  - `library_view.dart`: Unified Library filter tabs (`Playlists`, `Artists`, `Albums`, `Downloaded`, `Liked`, `Tracks`), sorting, playlist list and grid views, and playlist management.
+  - `media_menu.dart` provides the shared cursor menu, grouped actions and searchable playlist picker.
   - `history_stats_view.dart`: Date-grouped History and 6-period Statistics screens.
   - `now_playing_view.dart`: Split artwork + expressive seek bar + large pill transport view.
   - `settings_view.dart`: Quick settings and account actions.

@@ -187,24 +187,29 @@ class _HistoryViewState extends State<HistoryView> {
                                 ),
                               ),
                               for (var i = 0; i < list.length; i++) ...[
-                                _HistoryGroupedCard(
-                                  entry: list[i],
-                                  isFirst: i == 0,
-                                  isLast: i == list.length - 1,
-                                  isCurrent:
-                                      list[i].id.isNotEmpty &&
-                                      list[i].id == widget.ctrl.track.id,
-                                  relativeTime: _relative(list[i].playedAt),
-                                  exactTime: list[i].playedAt > 0
-                                      ? formatLocalDateTime(list[i].playedAt)
-                                      : '',
-                                  onTap: () {
-                                    if (list[i].key >= 0) {
-                                      widget.ctrl.send(
-                                        'play ${widget.ctrl.requestId} ${list[i].key}',
-                                      );
-                                    }
-                                  },
+                                _songMenu(
+                                  widget.ctrl,
+                                  context,
+                                  list[i].key,
+                                  _HistoryGroupedCard(
+                                    entry: list[i],
+                                    isFirst: i == 0,
+                                    isLast: i == list.length - 1,
+                                    isCurrent:
+                                        list[i].id.isNotEmpty &&
+                                        list[i].id == widget.ctrl.track.id,
+                                    relativeTime: _relative(list[i].playedAt),
+                                    exactTime: list[i].playedAt > 0
+                                        ? formatLocalDateTime(list[i].playedAt)
+                                        : '',
+                                    onTap: () {
+                                      if (list[i].key >= 0) {
+                                        widget.ctrl.send(
+                                          'play ${widget.ctrl.requestId} ${list[i].key}',
+                                        );
+                                      }
+                                    },
+                                  ),
                                 ),
                                 const SizedBox(height: 3),
                               ],
@@ -572,43 +577,48 @@ class StatsView extends StatelessWidget {
                         separatorBuilder: (_, __) => const SizedBox(width: 12),
                         itemBuilder: (context, i) {
                           final s = st.songs[i];
-                          return _StatsCardTile(
-                            width: 148,
-                            onTap: s.key >= 0
-                                ? () => ctrl.send(
-                                    'play ${ctrl.requestId} ${s.key}',
-                                  )
-                                : null,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                MetrolistArtwork(
-                                  url: s.art,
-                                  size: 148,
-                                  radius: 16,
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  '${i + 1}. ${s.title}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
+                          return _songMenu(
+                            ctrl,
+                            context,
+                            s.key,
+                            _StatsCardTile(
+                              width: 148,
+                              onTap: s.key >= 0
+                                  ? () => ctrl.send(
+                                      'play ${ctrl.requestId} ${s.key}',
+                                    )
+                                  : null,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  MetrolistArtwork(
+                                    url: s.art,
+                                    size: 148,
+                                    radius: 16,
                                   ),
-                                ),
-                                Text(
-                                  s.playTimeMs > 0
-                                      ? '${s.playCount} times · ${formatStatsDuration(s.playTimeMs)}'
-                                      : '${s.playCount} times',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: cs.onSurfaceVariant,
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '${i + 1}. ${s.title}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                  Text(
+                                    s.playTimeMs > 0
+                                        ? '${s.playCount} times · ${formatStatsDuration(s.playTimeMs)}'
+                                        : '${s.playCount} times',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           );
                         },
@@ -1030,4 +1040,18 @@ class _StatsSummaryGridState extends State<_StatsSummaryGrid>
       ),
     );
   }
+}
+
+Widget _songMenu(
+  MetrolistController ctrl,
+  BuildContext context,
+  int key,
+  Widget child,
+) {
+  if (key < 0 || key >= ctrl.songs.length) return child;
+  final song = ctrl.songs[key];
+  return MediaMenuTarget(
+    open: (pos) => showSongContextMenu(context, pos, ctrl, song),
+    child: child,
+  );
 }
