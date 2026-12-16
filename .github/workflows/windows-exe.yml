@@ -34,6 +34,7 @@ jobs:
           git apply --ignore-space-change client/backend/backend.patch
           git apply --ignore-space-change --directory="$dest/storage" client/backend/download.patch
           cp client/backend/*.kt "$dest/"
+          python client/scripts/settings-host.py "$dest"
           version=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' client/pubspec.yaml)
           sed -i "s/^appVersion=.*/appVersion=$version/;s/-Xmx4g/-Xmx8g/" gradle.properties
 

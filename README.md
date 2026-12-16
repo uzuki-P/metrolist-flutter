@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.8
+# Metrolist Flutter 14.2.10
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -15,7 +15,7 @@ Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ 
   - `library_view.dart`: Unified Library filter tabs (`Playlists`, `Artists`, `Albums`, `Downloaded`, `Liked`, `Tracks`), sorting, and playlist Create/Rename/Delete CRUD.
   - `history_stats_view.dart`: Date-grouped History and 6-period Statistics screens.
   - `now_playing_view.dart`: Split artwork + expressive seek bar + large pill transport view.
-  - `settings_view.dart`: 2-pane Settings screen.
+  - `settings_view.dart`: Quick settings and account actions.
 - `backend/`: Isolated Kotlin v14 adapter (`MyGoPlayer.kt`, `MyGoBrowse.kt`) and patches (`backend.patch`, `download.patch`).
 - `scripts/prepare`: Exports pinned Metrolist+ v14 backend into `build/backend`.
 
@@ -51,15 +51,24 @@ Welcome, folder selection, progress and launch pages as MyGo.
 
 ## Windows tray and settings coverage
 
-Open Settings > Appearance > System tray. As in v14 on Windows, **Minimize to tray**
+Open Quick settings > Appearance > System tray. As in v14 on Windows, **Minimize to tray**
 starts on and **Close to tray** starts off. Turn on Close to tray to keep the
 player running after clicking X. Click the notification icon to restore the player.
 Right-click for playback controls and Quit Metrolist. Windows may put the icon
 in the hidden icons menu. Quit before updating.
 
-Flutter starts the v14 engine without its Compose interface. The Flutter settings
-screen currently covers theme, artwork colors, motion, Windows tray behavior,
-basic playback controls, account access and keyboard shortcut information.
-Restore imports a YouTube session only. Additional v14 content, privacy, lyrics,
-audio and backup settings have not been ported. Settings that affect the engine
-need explicit support in the Kotlin adapter and the Flutter IPC client.
+The account menu opens **Settings** and **Integrations** in separate windows
+using the pinned v14 desktop screens inside the running Kotlin engine.
+**Quick settings** stays in Flutter and includes the Windows account picker.
+Its restore action imports a YouTube session. Use the v14 backup screen for
+full profile backups. The two interfaces share the same engine and profile.
+
+Flutter applies the engine's theme, tray behavior, search privacy, seek
+interval and seek bar settings. It also reads lyric alignment, relative size,
+line spacing, automatic scrolling, tap to seek and active line visibility.
+The original Compose shell's layout, language, font imports and custom
+shortcuts do not automatically apply to the Flutter shell.
+
+Run `scripts/prepare` before rebuilding the engine. The script applies
+`scripts/settings-host.py` to the disposable checkout. Package the updated
+engine alongside Flutter. Earlier engines only expose Quick settings.

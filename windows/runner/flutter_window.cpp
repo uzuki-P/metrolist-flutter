@@ -40,6 +40,9 @@ bool FlutterWindow::OnCreate() {
       tray_options_ = std::get<int32_t>(*call.arguments());
       if (!tray_ready_) RegisterTray();
       result->Success(flutter::EncodableValue(tray_ready_));
+    } else if (call.method_name() == "allowForeground" && call.arguments()) {
+      AllowSetForegroundWindow(static_cast<DWORD>(std::get<int32_t>(*call.arguments())));
+      result->Success();
     } else if (call.method_name() == "show") {
       RestoreWindow();
       result->Success();

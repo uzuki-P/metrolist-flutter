@@ -1,6 +1,8 @@
 package com.metrolist.desktop
 
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.window.awaitApplication
+import com.metrolist.desktop.floating.FloatingLyricsWindow
 import com.metrolist.desktop.auth.readWindowsLoginHelperOutput
 import com.metrolist.desktop.history.HistoryRepository
 import com.metrolist.desktop.state.auth.AuthState
@@ -76,6 +78,8 @@ private suspend fun restoreAccount(path: String) {
 // The child owns the window. Only display metadata and transport commands cross the pipes.
 internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers.Main) {
     val labels = buildJsonObject {
+        put("desktopSettings", true)
+        put("enginePid", ProcessHandle.current().pid())
         put("playlists", getString(Res.string.playlists))
         put("library", getString(Res.string.library))
         put("shuffle", getString(Res.string.shuffle))
@@ -227,6 +231,9 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
         put("results", buildJsonArray { songs.forEachIndexed { i, song -> add(song.summary(i.toLong())) } })
     }.toString()
     output.send(results())
+    val settingsWindow = FlutterSettings { output.trySend(it) }
+    var settingsReady = false
+    var floatingLyrics: Job? = null
     val updates = launch {
         var previous = ""
         var lastStates: Any? = null
@@ -325,6 +332,13 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                 lastLyrics = null
                 requestedLyrics = null
             }
+            if (settingsReady) settingsWindow.publish()
+            if (Settings.shared.floatingLyricsEnabled && floatingLyrics == null) {
+                floatingLyrics = launch { awaitApplication { FloatingLyricsWindow() } }
+            } else if (!Settings.shared.floatingLyricsEnabled && floatingLyrics != null) {
+                floatingLyrics?.cancel()
+                floatingLyrics = null
+            }
             val state = buildJsonObject {
                 track?.let { put("track", it.summary(queue.entries.getOrNull(queue.currentIndex)?.key ?: -1)) }
                 put("liked", track != null && SongLikeState.isLiked(track.id))
@@ -359,6 +373,9 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                 val arg = line.substringAfter(' ', "").trim()
                 val command = line.substringBefore(' ')
                 when (command) {
+                    "settings" -> settingsWindow.show(arg == "integrations")
+                    "preference" -> settingsWindow.update(arg)
+                    "preferencesReady" -> settingsReady = true
                     "view" -> {
                         search?.cancel()
                         request = arg.substringBefore(' ').toInt()
@@ -736,6 +753,8 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
             }
         }
     } finally {
+        floatingLyrics?.cancel()
+        settingsWindow.close()
         observer.dispose()
         notifier.cancel()
         search?.cancel()

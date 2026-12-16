@@ -18,7 +18,8 @@ if [[ "$(cat "$base/.prepared")" != "$stamp" ]]; then
     echo 'Backend patch changed. Move build/backend aside and run again.' >&2
     exit 1
 fi
-cp backend/MyGoPlayer.kt backend/MyGoBrowse.kt "$base/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/"
+cp backend/*.kt "$base/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/"
+python3 scripts/settings-host.py "$base/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop"
 download=desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/storage/DownloadManager.kt
 tmp=$(mktemp build/download.XXXXXXXX)
 trap 'rm -f "$tmp"' EXIT

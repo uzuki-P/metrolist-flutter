@@ -205,10 +205,94 @@ class MetrolistController extends ChangeNotifier {
   }
 
   void updateAppearance(void Function(UserPrefs) update, {bool tray = false}) {
+    final oldWave = prefs.wavySeek;
     update(prefs);
+    if (oldWave != prefs.wavySeek) send('preference wave ${prefs.wavySeek}');
+    if (tray) _sendTrayPreferences();
     _savePrefs();
     if (tray && supportsTray) unawaited(_configureTray());
     notifyListeners();
+  }
+
+  bool get hasDesktopSettings => labels['desktopSettings'] == 'true';
+  bool pauseSearch = false;
+  bool hideRecent = false;
+  int seekSeconds = 10;
+  bool lyricsAutoScroll = true, tapSeek = true, showCaption = true;
+  double lyricsScale = 1, lyricsSpacing = 1.3;
+  TextAlign lyricsAlign = TextAlign.center;
+
+  Future<void> showDesktopSettings(String kind) async {
+    final pid = int.tryParse(labels['enginePid'] ?? '');
+    if (supportsTray && pid != null) {
+      await _tray.invokeMethod<void>('allowForeground', pid);
+    }
+    send('settings $kind');
+  }
+
+  void skipSeconds(int direction) {
+    if (durationMs > 0) {
+      send(
+        'seek ${(positionMs + direction * seekSeconds * 1000).clamp(0, durationMs)}',
+      );
+    }
+  }
+
+  double trackThickness = 5;
+  bool pureBlack = false;
+  Color _seed = MetrolistTheme.defaultSeed;
+
+  void _sendTrayPreferences() {
+    send('preference close ${prefs.closeToTray}');
+    send('preference minimize ${prefs.minimizeToTray}');
+    send('preference toggle ${prefs.trayToggle}');
+  }
+
+  void _syncSettings(Map<String, dynamic> settings) {
+    final trayChanged =
+        prefs.closeToTray != settings['close'] ||
+        prefs.minimizeToTray != settings['minimize'] ||
+        prefs.trayToggle != settings['toggle'];
+    prefs.closeToTray = settings['close'] == true;
+    prefs.minimizeToTray = settings['minimize'] == true;
+    prefs.trayToggle = settings['toggle'] == true;
+    if (trayChanged && supportsTray) unawaited(_configureTray());
+    pauseSearch = settings['pauseSearch'] == true;
+    hideRecent = settings['hideRecent'] == true;
+    seekSeconds = settings['seekSeconds'] as int? ?? 10;
+    lyricsAutoScroll = settings['autoScroll'] != false;
+    tapSeek = settings['tapSeek'] != false;
+    showCaption = settings['caption'] != false;
+    lyricsScale = ((settings['lyricsSize'] as num? ?? 36) / 36).clamp(0.4, 3);
+    lyricsSpacing = (settings['lineSpacing'] as num? ?? 1.3).toDouble().clamp(
+      0.8,
+      3,
+    );
+    lyricsAlign = switch (settings['lyricsPosition']) {
+      'LEFT' || 'START' => TextAlign.start,
+      'RIGHT' || 'END' => TextAlign.end,
+      _ => TextAlign.center,
+    };
+    pureBlack = settings['theme'] == 'PURE_BLACK';
+    themeMode = switch (settings['theme']) {
+      'LIGHT' => 'light',
+      'DARK' || 'PURE_BLACK' => 'dark',
+      _ => 'system',
+    };
+    prefs.wavySeek = const [
+      'SQUIGGLY',
+      'WAVY',
+      'LINEAR_WAVY',
+    ].contains(settings['slider']);
+    trackThickness = settings['slider'] == 'SLIM'
+        ? 2
+        : (settings['thickness'] as num).toDouble().clamp(2, 10);
+    final seed = settings['seed'] as int;
+    _seed = settings['material'] == true || seed == 0
+        ? MetrolistTheme.defaultSeed
+        : Color(seed);
+    prefs.migrateSettings = false;
+    setDynamicColor(settings['dynamic'] == true, fromEngine: true);
   }
 
   bool _disposed = false;
@@ -246,6 +330,15 @@ class MetrolistController extends ChangeNotifier {
                 firstLine = false;
                 labels = decoded.map((k, v) => MapEntry(k, v.toString()));
                 open('home', label('home', 'Home'));
+                if (hasDesktopSettings) {
+                  if (prefs.migrateSettings) {
+                    send('preference theme $themeMode');
+                    send('preference dynamic $dynamicColor');
+                    send('preference wave ${prefs.wavySeek}');
+                    _sendTrayPreferences();
+                  }
+                  send('preferencesReady');
+                }
                 return;
               }
               _handleEvent(decoded);
@@ -275,21 +368,23 @@ class MetrolistController extends ChangeNotifier {
   }
 
   void setThemeMode(String mode) {
+    send('preference theme $mode');
     themeMode = mode;
     _savePrefs();
     notifyListeners();
   }
 
-  void setDynamicColor(bool on) {
+  void setDynamicColor(bool on, {bool fromEngine = false}) {
+    if (!fromEngine) send('preference dynamic $on');
     dynamicColor = on;
     _savePrefs();
-    if (!on) {
+    if (!on || _lastArtUrl.isEmpty) {
       lightScheme = ColorScheme.fromSeed(
-        seedColor: MetrolistTheme.defaultSeed,
+        seedColor: _seed,
         brightness: Brightness.light,
       );
       darkScheme = ColorScheme.fromSeed(
-        seedColor: MetrolistTheme.defaultSeed,
+        seedColor: _seed,
         brightness: Brightness.dark,
       );
       notifyListeners();
@@ -318,10 +413,12 @@ class MetrolistController extends ChangeNotifier {
   void submitSearch(String raw) {
     final q = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (q.isEmpty) return;
-    searchHistory = [
-      q,
-      ...searchHistory.where((e) => e.toLowerCase() != q.toLowerCase()),
-    ].take(12).toList();
+    if (!pauseSearch) {
+      searchHistory = [
+        q,
+        ...searchHistory.where((e) => e.toLowerCase() != q.toLowerCase()),
+      ].take(12).toList();
+    }
     _savePrefs();
     open('search -1 $q', q);
     query = q;
@@ -601,6 +698,26 @@ class MetrolistController extends ChangeNotifier {
   }
 
   void _handleEvent(Map<String, dynamic> e) {
+    if (e['settings'] is Map<String, dynamic>) {
+      _syncSettings(e['settings'] as Map<String, dynamic>);
+      return;
+    }
+    if (e['settingsArtist'] is String) {
+      open("artist ${e['settingsArtist']}", label('artist', 'Artist'));
+      return;
+    }
+    if (e['settingsDownloads'] == true) {
+      open('downloads', label('downloads', 'Downloads'));
+      return;
+    }
+    if (e['clearSearch'] == true) {
+      clearSearchHistory();
+      return;
+    }
+    if (e['settingsClosed'] == true) {
+      if (route == 'home') open('home', heading, fromHistory: true);
+      return;
+    }
     if (e['raise'] == true) {
       if (supportsTray) unawaited(_tray.invokeMethod<void>('show'));
       return;
@@ -763,11 +880,11 @@ class MetrolistController extends ChangeNotifier {
       _lastArtUrl = '';
       if (dynamicColor) {
         lightScheme = ColorScheme.fromSeed(
-          seedColor: MetrolistTheme.defaultSeed,
+          seedColor: _seed,
           brightness: Brightness.light,
         );
         darkScheme = ColorScheme.fromSeed(
-          seedColor: MetrolistTheme.defaultSeed,
+          seedColor: _seed,
           brightness: Brightness.dark,
         );
       }

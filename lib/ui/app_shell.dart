@@ -218,6 +218,12 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
           control: true,
         ): () =>
             c.send('next'),
+        if (!_searchFocus.hasFocus && c.route != 'settings') ...{
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              c.skipSeconds(-1),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              c.skipSeconds(1),
+        },
         const SingleActivator(LogicalKeyboardKey.keyM, control: true):
             c.toggleMute,
         const SingleActivator(LogicalKeyboardKey.escape): () {
@@ -425,6 +431,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                                   ),
                                 ),
                                 if (c.query.isEmpty &&
+                                    !c.hideRecent &&
                                     c.searchHistory.isNotEmpty)
                                   PopupMenuButton<int>(
                                     tooltip: 'Recent searches',
@@ -532,8 +539,12 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                 borderRadius: BorderRadius.circular(18),
               ),
               onSelected: (v) {
-                if (v == 'settings') {
+                if (v == 'integrations') {
+                  c.showDesktopSettings('integrations');
+                } else if (v == 'quick') {
                   _showSettings(context, c);
+                } else if (v == 'settings') {
+                  _openSettings(context, c);
                 } else if (v == 'login') {
                   c.signIn();
                 } else if (v == 'validate') {
@@ -563,6 +574,26 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                     title: Text('Settings'),
                   ),
                 ),
+                if (c.hasDesktopSettings) ...[
+                  const PopupMenuItem(
+                    value: 'quick',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.tune_rounded, size: 20),
+                      title: Text('Quick settings'),
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'integrations',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.extension_outlined, size: 20),
+                      title: Text('Integrations'),
+                    ),
+                  ),
+                ],
                 if (!c.signedIn && c.supportsInteractiveAuth)
                   PopupMenuItem(
                     value: 'login',
@@ -744,7 +775,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                     icon: Icons.settings_rounded,
                     title: 'Settings',
                     active: c.route == 'settings',
-                    onTap: () => _showSettings(context, c),
+                    onTap: () => _openSettings(context, c),
                   ),
                 ],
               ),
@@ -1029,6 +1060,14 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     );
   }
 
+  void _openSettings(BuildContext context, MetrolistController c) {
+    if (c.hasDesktopSettings) {
+      c.showDesktopSettings('desktop');
+    } else {
+      _showSettings(context, c);
+    }
+  }
+
   void _showSettings(BuildContext context, MetrolistController c) {
     showGeneralDialog<void>(
       context: context,
@@ -1254,6 +1293,11 @@ class _RightSideSheet extends StatelessWidget {
                   ? KeyedSubtree(
                       key: const ValueKey<String>('sheet_lyrics'),
                       child: SyncedLyricsList(
+                        autoScroll: ctrl.lyricsAutoScroll,
+                        tapSeek: ctrl.tapSeek,
+                        textAlign: ctrl.lyricsAlign,
+                        lineSpacing: ctrl.lyricsSpacing,
+                        textScale: ctrl.lyricsScale,
                         lines: ctrl.sheetLyrics,
                         activeIndex: ctrl.activeLyricIndex,
                         waiting: ctrl.sheetLyricsWaiting,
@@ -1440,6 +1484,11 @@ class _FullPaneLyricsView extends StatelessWidget {
         const SizedBox(height: 10),
         Expanded(
           child: SyncedLyricsList(
+            autoScroll: ctrl.lyricsAutoScroll,
+            tapSeek: ctrl.tapSeek,
+            textAlign: ctrl.lyricsAlign,
+            lineSpacing: ctrl.lyricsSpacing,
+            textScale: ctrl.lyricsScale,
             lines: lines,
             activeIndex: ctrl.activeLyricIndex,
             waiting: waiting,

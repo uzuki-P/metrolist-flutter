@@ -8,6 +8,7 @@ void main() {
     expect(prefs.minimizeToTray, isTrue);
     expect(prefs.trayToggle, isTrue);
     expect(prefs.themeMode, 'dark');
+    expect(prefs.migrateSettings, isTrue);
   });
 
   test('Window behavior and motion preferences survive a restart', () {
@@ -20,6 +21,7 @@ void main() {
     );
     final saved = UserPrefs.fromJson(prefs.toJson());
     expect(saved.closeToTray, isTrue);
+    expect(saved.migrateSettings, isFalse);
     expect(saved.minimizeToTray, isFalse);
     expect(saved.trayToggle, isFalse);
     expect(saved.reduceMotion, isTrue);

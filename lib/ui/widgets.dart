@@ -93,6 +93,7 @@ class ExpressiveSeekBar extends StatefulWidget {
     this.onChangeStart,
     this.onChangeEnd,
     this.isPlaying = false,
+    this.thickness = 5,
     this.wavy = false,
   });
 
@@ -101,6 +102,7 @@ class ExpressiveSeekBar extends StatefulWidget {
   final VoidCallback? onChangeStart;
   final ValueChanged<double>? onChangeEnd;
   final bool isPlaying;
+  final double thickness;
   final bool wavy;
 
   @override
@@ -261,6 +263,7 @@ class _ExpressiveSeekBarState extends State<ExpressiveSeekBar>
               width: double.infinity,
               child: CustomPaint(
                 painter: _ExpressiveSeekPainter(
+                  thickness: widget.thickness,
                   value: widget.value.clamp(0.0, 1.0),
                   activeColor: cs.primary,
                   inactiveColor: cs.primary.withValues(alpha: 0.24),
@@ -280,7 +283,9 @@ class _ExpressiveSeekBarState extends State<ExpressiveSeekBar>
 }
 
 class _ExpressiveSeekPainter extends CustomPainter {
+  final double thickness;
   _ExpressiveSeekPainter({
+    required this.thickness,
     required this.value,
     required this.activeColor,
     required this.inactiveColor,
@@ -307,7 +312,7 @@ class _ExpressiveSeekPainter extends CustomPainter {
     final waveAmp = amplitudeListenable.value;
     final phase = phaseListenable.value * math.pi * 2.0;
 
-    final trackH = 10.0 + 2.0 * activeExpand;
+    final trackH = thickness + 2.0 * activeExpand;
     final trackY = (size.height - trackH) / 2.0;
     final thumbW = 4.0 - 1.0 * dragT;
     final thumbH = 24.0 + 2.0 * dragT;
@@ -323,7 +328,7 @@ class _ExpressiveSeekPainter extends CustomPainter {
     if (activeEnd > 2.0) {
       if (waveAmp > 0.01 && activeEnd > 16.0) {
         // Material 3 Expressive wavy active track matching v14 WavyProgress.
-        final strokeW = 4.5 + 1.0 * activeExpand;
+        final strokeW = thickness + 1.0 * activeExpand;
         final maxAmp = 2.6 * waveAmp;
         const wavelength = 24.0;
         final centerY = size.height / 2.0;
@@ -409,6 +414,7 @@ class _ExpressiveSeekPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ExpressiveSeekPainter old) =>
+      old.thickness != thickness ||
       old.value != value ||
       old.activeColor != activeColor ||
       old.inactiveColor != inactiveColor;
@@ -975,6 +981,9 @@ class SyncedLyricsList extends StatefulWidget {
     required this.emptyLabel,
     required this.onSeek,
     this.autoScrollLabel = 'Sync lyrics',
+    this.autoScroll = true,
+    this.tapSeek = true,
+    this.lineSpacing = 1.3,
     this.textScale = 1.0,
     this.textAlign = TextAlign.center,
     this.compact = false,
@@ -987,6 +996,8 @@ class SyncedLyricsList extends StatefulWidget {
   final String loadingLabel;
   final String emptyLabel;
   final String autoScrollLabel;
+  final bool autoScroll, tapSeek;
+  final double lineSpacing;
   final ValueChanged<int> onSeek;
   final double textScale;
   final TextAlign textAlign;
@@ -1000,7 +1011,7 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
   final ScrollController _scrollCtrl = ScrollController();
   final Map<int, GlobalKey> _lineKeys = {};
 
-  bool _autoScrollEnabled = true;
+  late bool _autoScrollEnabled = widget.autoScroll;
   bool _isFirstPass = true;
   int _programmaticScrolls = 0;
   int _lastScrolledActive = -2;
@@ -1019,10 +1030,11 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
   @override
   void didUpdateWidget(covariant SyncedLyricsList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.trackKey != widget.trackKey ||
+    if (oldWidget.autoScroll != widget.autoScroll ||
+        oldWidget.trackKey != widget.trackKey ||
         oldWidget.lines.length != widget.lines.length) {
       _lineKeys.clear();
-      _autoScrollEnabled = true;
+      _autoScrollEnabled = widget.autoScroll;
       _isFirstPass = true;
       _lastScrolledActive = -2;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1192,7 +1204,8 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
 
         final verticalPad = _isSynced ? (vh * 0.40).clamp(48.0, 260.0) : 24.0;
         final fadeStop = widget.compact ? 0.08 : 0.14;
-        final showResumePill = !_autoScrollEnabled && _isSynced;
+        final showResumePill =
+            widget.autoScroll && !_autoScrollEnabled && _isSynced;
 
         return Stack(
           children: [
@@ -1341,10 +1354,10 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          onTap: line.timeMs >= 0
+          onTap: widget.tapSeek && line.timeMs >= 0
               ? () {
                   widget.onSeek(line.timeMs);
-                  if (!_autoScrollEnabled) {
+                  if (widget.autoScroll && !_autoScrollEnabled) {
                     _resumeAutoScroll();
                   }
                 }
@@ -1392,7 +1405,7 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
                 ),
                 style: TextStyle(
                   fontSize: isActive ? activeSize : baseSize,
-                  height: 1.32,
+                  height: widget.lineSpacing,
                   fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
                   color: textColor,
                 ),

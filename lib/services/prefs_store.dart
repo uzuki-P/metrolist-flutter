@@ -3,6 +3,7 @@ import 'dart:io';
 
 class UserPrefs {
   UserPrefs({
+    this.migrateSettings = false,
     this.closeToTray = false,
     this.minimizeToTray = true,
     this.trayToggle = true,
@@ -15,6 +16,7 @@ class UserPrefs {
     this.searchHistory = const [],
   });
 
+  bool migrateSettings;
   bool closeToTray;
   bool minimizeToTray;
   bool trayToggle;
@@ -29,6 +31,7 @@ class UserPrefs {
   factory UserPrefs.fromJson(Map<String, dynamic> j) {
     final mode = (j['themeMode'] ?? 'system').toString();
     return UserPrefs(
+      migrateSettings: j['engineSettings'] != true,
       closeToTray: j['closeToTray'] == true,
       minimizeToTray: j['minimizeToTray'] != false,
       trayToggle: j['trayToggle'] != false,
@@ -45,6 +48,7 @@ class UserPrefs {
   }
 
   Map<String, dynamic> toJson() => {
+    'engineSettings': !migrateSettings,
     'closeToTray': closeToTray,
     'minimizeToTray': minimizeToTray,
     'trayToggle': trayToggle,

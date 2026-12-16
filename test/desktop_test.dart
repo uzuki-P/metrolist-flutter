@@ -3,8 +3,39 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metrolist_flutter/main.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
+import 'package:metrolist_flutter/ui/widgets.dart';
 
 void main() {
+  testWidgets('Changing lyric settings updates tap to seek on the same song', (
+    tester,
+  ) async {
+    int? target;
+    Widget lyrics(bool enabled) => MaterialApp(
+      home: Scaffold(
+        body: SyncedLyricsList(
+          lines: const [LyricLine(index: 0, timeMs: 9200, text: 'First line')],
+          activeIndex: 0,
+          waiting: false,
+          trackKey: 'song',
+          loadingLabel: 'Loading',
+          emptyLabel: 'Empty',
+          autoScroll: enabled,
+          tapSeek: enabled,
+          onSeek: (ms) => target = ms,
+        ),
+      ),
+    );
+    await tester.pumpWidget(lyrics(false));
+    await tester.pumpAndSettle();
+    expect(find.text('Sync lyrics').hitTestable(), findsNothing);
+    await tester.tap(find.text('First line'));
+    expect(target, isNull);
+    await tester.pumpWidget(lyrics(true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('First line'));
+    expect(target, 9200);
+  });
+
   for (final width in [520.0, 800.0, 1280.0]) {
     testWidgets('Desktop routes and player at width $width', (tester) async {
       tester.view.devicePixelRatio = 1;

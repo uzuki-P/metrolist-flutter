@@ -226,6 +226,11 @@ class _NowPlayingViewState extends State<NowPlayingView>
                         0.0,
                       ),
                       child: SyncedLyricsList(
+                        autoScroll: c.lyricsAutoScroll,
+                        tapSeek: c.tapSeek,
+                        textAlign: c.lyricsAlign,
+                        lineSpacing: c.lyricsSpacing,
+
                         lines: _activeLyrics,
                         activeIndex: c.activeLyricIndex,
                         waiting: c.sheetLyricsWaiting,
@@ -240,8 +245,7 @@ class _NowPlayingViewState extends State<NowPlayingView>
                           'Auto-scroll',
                         ),
                         onSeek: (ms) => c.send('seek $ms'),
-                        textScale: 1.22,
-                        textAlign: TextAlign.start,
+                        textScale: 1.22 * c.lyricsScale,
                       ),
                     ),
                   ),
@@ -260,7 +264,7 @@ class _NowPlayingViewState extends State<NowPlayingView>
                 radius: lerpDouble(22.0, 16.0, liftT)!,
                 lines: _activeLyrics,
                 activeLyricIndex: c.activeLyricIndex,
-                captionAlpha: captionAlpha,
+                captionAlpha: c.showCaption ? captionAlpha : 0,
               ),
             ),
 
@@ -330,7 +334,7 @@ class _NowPlayingViewState extends State<NowPlayingView>
                   radius: 20,
                   lines: _activeLyrics,
                   activeLyricIndex: c.activeLyricIndex,
-                  captionAlpha: _lyricsOpen ? 0.0 : 1.0,
+                  captionAlpha: !c.showCaption || _lyricsOpen ? 0.0 : 1.0,
                 ),
               ),
               SizedBox(height: 18.0 * scale.clamp(0.7, 1.0)),
@@ -374,6 +378,11 @@ class _NowPlayingViewState extends State<NowPlayingView>
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: SyncedLyricsList(
+                            autoScroll: c.lyricsAutoScroll,
+                            tapSeek: c.tapSeek,
+                            textAlign: c.lyricsAlign,
+                            lineSpacing: c.lyricsSpacing,
+
                             lines: _activeLyrics,
                             activeIndex: c.activeLyricIndex,
                             waiting: c.sheetLyricsWaiting,
@@ -389,7 +398,7 @@ class _NowPlayingViewState extends State<NowPlayingView>
                             ),
                             onSeek: (ms) => c.send('seek $ms'),
                             compact: true,
-                            textScale: reduced ? 1.0 : 1.05,
+                            textScale: (reduced ? 1.0 : 1.05) * c.lyricsScale,
                           ),
                         ),
                       )
@@ -584,6 +593,7 @@ class _NowPlayingControls extends StatelessWidget {
                 ExpressiveSeekBar(
                   value: ctrl.seekFraction,
                   isPlaying: ctrl.playing,
+                  thickness: ctrl.trackThickness,
                   wavy: ctrl.prefs.wavySeek && ctrl.track.id.isNotEmpty,
                   onChangeStart: () => ctrl.draggingSeek = true,
                   onChanged: ctrl.previewSeekFraction,
