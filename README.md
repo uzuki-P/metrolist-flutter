@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.26
+# Metrolist Flutter 14.2.28
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 

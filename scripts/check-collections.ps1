@@ -69,8 +69,13 @@ public class Test {
     Send("preference seekSeconds 25");
     Send("preference lineSpacing 2.5");
     Send("preference lyricsSize 10");
+    Send("preference swipeToSong true");
+    Send("preference swipeToRemoveSong true");
+    Send("preference hidePlaylistRecommendations true");
     Send("preferencesReady");
     var prefs=(Dict)Wait("settings",null)["settings"];
+    Check((bool)prefs["playlistEditLock"],"playlist defaults to locked");
+    Check((bool)prefs["swipeToSong"] && (bool)prefs["swipeToRemoveSong"] && (bool)prefs["hidePlaylistRecommendations"],"swipe and recommendation settings");
     Check((string)prefs["theme"]=="PURE_BLACK","pure black theme");
     Check((string)prefs["lyricsPosition"]=="LEFT" && (string)prefs["captionPosition"]=="RIGHT","independent lyric alignment");
     Check(Convert.ToInt32(prefs["seekSeconds"])==25,"seek interval");
@@ -211,6 +216,15 @@ public class Test {
       int duplicateList=snapshots.FindIndex(x=>(string)x["title"]=="Duplicate test");
       var restored=List(View(26,"playlist "+duplicateList),"results").Cast<Dict>();
       Check(restored.Take(4).Select(Id).SequenceEqual(duplicates.Take(4).Select(Id)),"repeated tracks persist in order");
+      string stored=Id(snapshots[duplicateList]);
+      Check(restored.Select(s=>s["addedAt"]).Distinct().Count()==restored.Count(),"unique insertion order");
+      Send("playlistMove 26 0 1 "+stored);
+      Check(!(bool)Wait("playlistChanged",stored)["success"],"blocked locked playlist move");
+      Send("preference playlistEditLock false");
+      Send("playlistMove 26 0 1 "+stored);
+      Check((bool)Wait("playlistChanged",stored)["success"],"unlocked playlist move");
+      var movedPlaylist=List(View(28,"playlist "+duplicateList),"results").Cast<Dict>().ToList();
+      Check(Id(movedPlaylist[0])==Id(restored.ElementAt(1)) && movedPlaylist[1]["addedAt"].Equals(restored.First()["addedAt"]),"reorder keeps insertion keys");
       Send("queueRemove "+duplicates[2]["key"]);
       var afterRemove=List(View(27,"queue"),"queue").Cast<Dict>().ToArray();
       Check(afterRemove[0]["key"].Equals(duplicates[0]["key"]) &&

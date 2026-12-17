@@ -52,139 +52,167 @@ class HomeBrowseView extends StatelessWidget {
     if (ctrl.route.startsWith('search ') && p.selected >= 0) {
       return _FilteredSearch(ctrl: ctrl, page: p);
     }
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 24),
-      children: [
-        if (ctrl.route.startsWith('artist ')) ...[
-          _withCardMenu(
-            context,
-            ctrl,
-            CardItem(
-              kind: 'artist',
-              id: ctrl.route.substring(7),
-              title: p.title,
-              artist: p.subtitle,
-              art: p.art,
-            ),
-            _DetailHeaderCard(
-              page: p,
-              onPlay: ctrl.songs.isNotEmpty
-                  ? () => ctrl.playSong(ctrl.songs.first)
-                  : null,
-              onShuffle: ctrl.songs.isNotEmpty
-                  ? () => ctrl.send('shuffleAll ${ctrl.requestId}')
-                  : null,
-            ),
-          ),
-          Phase4Header(ctrl: ctrl),
-          const SizedBox(height: 16),
-        ],
-        if (p.chips.isNotEmpty) ...[
-          SizedBox(
-            height: 40,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: p.chips.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (context, i) => _ExpressiveFilterChip(
-                label: p.chips[i],
-                selected: p.selected == i,
-                onTap: () => ctrl.selectChip(i),
+    final moreHome = ctrl.route.split(' ').first == 'home' && p.hasMore;
+    return NotificationListener<ScrollUpdateNotification>(
+      onNotification: (n) {
+        if (moreHome &&
+            ctrl.status.isEmpty &&
+            n.depth == 0 &&
+            n.metrics.axis == Axis.vertical &&
+            n.metrics.extentAfter < 360 &&
+            (n.scrollDelta ?? 0) > 0) {
+          ctrl.loadMoreHome();
+        }
+        return false;
+      },
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [
+          if (ctrl.route.startsWith('artist ')) ...[
+            _withCardMenu(
+              context,
+              ctrl,
+              CardItem(
+                kind: 'artist',
+                id: ctrl.route.substring(7),
+                title: p.title,
+                artist: p.subtitle,
+                art: p.art,
+              ),
+              _DetailHeaderCard(
+                page: p,
+                onPlay: ctrl.songs.isNotEmpty
+                    ? () => ctrl.playSong(ctrl.songs.first)
+                    : null,
+                onShuffle: ctrl.songs.isNotEmpty
+                    ? () => ctrl.send('shuffleAll ${ctrl.requestId}')
+                    : null,
               ),
             ),
-          ),
-          const SizedBox(height: 10),
-        ],
-        // Revalidation progress indicator matching v14 HomeRevalidationIndicator
-        AnimatedSize(
-          duration: reducedMotion
-              ? Duration.zero
-              : MetrolistMotion.fastSpatialDuration,
-          curve: MetrolistMotion.fastSpatialCurve,
-          alignment: Alignment.topCenter,
-          child: AnimatedOpacity(
+            Phase4Header(ctrl: ctrl),
+            const SizedBox(height: 16),
+          ],
+          if (p.chips.isNotEmpty) ...[
+            SizedBox(
+              height: 40,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: p.chips.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (context, i) => _ExpressiveFilterChip(
+                  label: p.chips[i],
+                  selected: p.selected == i,
+                  onTap: () => ctrl.selectChip(i),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          // Revalidation progress indicator matching v14 HomeRevalidationIndicator
+          AnimatedSize(
             duration: reducedMotion
                 ? Duration.zero
-                : MetrolistMotion.defaultEffectsDuration,
-            curve: MetrolistMotion.defaultEffectsCurve,
-            opacity: ctrl.pageLoading ? 1.0 : 0.0,
-            child: ctrl.pageLoading
-                ? Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: const LinearProgressIndicator(minHeight: 3),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
-        ),
-        if (p.chips.isNotEmpty && !ctrl.pageLoading) const SizedBox(height: 6),
-        AnimatedSwitcher(
-          duration: reducedMotion
-              ? Duration.zero
-              : MetrolistMotion.defaultSpatialDuration,
-          reverseDuration: reducedMotion
-              ? Duration.zero
-              : MetrolistMotion.fastEffectsDuration,
-          switchInCurve: MetrolistMotion.defaultSpatialCurve,
-          switchOutCurve: MetrolistMotion.fastFadeCurve,
-          transitionBuilder: (child, animation) {
-            if (reducedMotion) return child;
-            final fade = CurvedAnimation(
-              parent: animation,
+                : MetrolistMotion.fastSpatialDuration,
+            curve: MetrolistMotion.fastSpatialCurve,
+            alignment: Alignment.topCenter,
+            child: AnimatedOpacity(
+              duration: reducedMotion
+                  ? Duration.zero
+                  : MetrolistMotion.defaultEffectsDuration,
               curve: MetrolistMotion.defaultEffectsCurve,
-              reverseCurve: MetrolistMotion.fastFadeCurve,
-            );
-            final scale = Tween<double>(begin: 0.96, end: 1.0).animate(
-              CurvedAnimation(
-                parent: animation,
-                curve: MetrolistMotion.defaultSpatialCurve,
-              ),
-            );
-            return FadeTransition(
-              opacity: fade,
-              child: ScaleTransition(
-                scale: scale,
-                alignment: Alignment.topCenter,
-                child: child,
-              ),
-            );
-          },
-          child: Column(
-            key: ValueKey(shelvesKey),
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final sh in shelves)
-                if (sh.items.isNotEmpty) ...[
-                  if (ctrl.route.startsWith('search ') && sh.title.isEmpty)
-                    Material(
-                      borderRadius: BorderRadius.circular(24),
-                      color: cs.surfaceContainerHigh,
-                      clipBehavior: Clip.antiAlias,
-                      child: Column(
-                        children: [
-                          for (final item in sh.items)
-                            _ResultRow(ctrl: ctrl, item: item),
-                        ],
+              opacity: ctrl.pageLoading ? 1.0 : 0.0,
+              child: ctrl.pageLoading
+                  ? Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: const LinearProgressIndicator(minHeight: 3),
                       ),
                     )
-                  else
-                    _ShelfSection(shelf: sh, ctrl: ctrl, compact: compact),
-                  const SizedBox(height: 20),
-                ],
-              if (ctrl.status.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(
-                    ctrl.status,
-                    style: TextStyle(color: cs.onSurfaceVariant),
-                  ),
-                ),
-            ],
+                  : const SizedBox.shrink(),
+            ),
           ),
-        ),
-      ],
+          if (p.chips.isNotEmpty && !ctrl.pageLoading)
+            const SizedBox(height: 6),
+          AnimatedSwitcher(
+            duration: reducedMotion
+                ? Duration.zero
+                : MetrolistMotion.defaultSpatialDuration,
+            reverseDuration: reducedMotion
+                ? Duration.zero
+                : MetrolistMotion.fastEffectsDuration,
+            switchInCurve: MetrolistMotion.defaultSpatialCurve,
+            switchOutCurve: MetrolistMotion.fastFadeCurve,
+            transitionBuilder: (child, animation) {
+              if (reducedMotion) return child;
+              final fade = CurvedAnimation(
+                parent: animation,
+                curve: MetrolistMotion.defaultEffectsCurve,
+                reverseCurve: MetrolistMotion.fastFadeCurve,
+              );
+              final scale = Tween<double>(begin: 0.96, end: 1.0).animate(
+                CurvedAnimation(
+                  parent: animation,
+                  curve: MetrolistMotion.defaultSpatialCurve,
+                ),
+              );
+              return FadeTransition(
+                opacity: fade,
+                child: ScaleTransition(
+                  scale: scale,
+                  alignment: Alignment.topCenter,
+                  child: child,
+                ),
+              );
+            },
+            child: Column(
+              key: ValueKey(shelvesKey),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final sh in shelves)
+                  if (sh.items.isNotEmpty) ...[
+                    if (ctrl.route.startsWith('search ') && sh.title.isEmpty)
+                      Material(
+                        borderRadius: BorderRadius.circular(24),
+                        color: cs.surfaceContainerHigh,
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          children: [
+                            for (final item in sh.items)
+                              _ResultRow(ctrl: ctrl, item: item),
+                          ],
+                        ),
+                      )
+                    else
+                      _ShelfSection(shelf: sh, ctrl: ctrl, compact: compact),
+                    const SizedBox(height: 20),
+                  ],
+                if (ctrl.status.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      ctrl.status,
+                      style: TextStyle(color: cs.onSurfaceVariant),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (moreHome)
+            Center(
+              child: TextButton(
+                onPressed: ctrl.pageLoading ? null : ctrl.loadMoreHome,
+                child: Text(
+                  ctrl.pageLoading
+                      ? 'Loading…'
+                      : ctrl.status.isEmpty
+                      ? 'Load more'
+                      : 'Retry',
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -1064,6 +1092,8 @@ class _DetailTracksViewState extends State<DetailTracksView> {
   List<Song>? _sortBase, _sorted;
   (PlaylistSort, bool)? _sortKey;
   final _focus = FocusNode();
+  // Bumped to empty the search field when reordering starts.
+  int _searchEpoch = 0;
 
   MetrolistController get ctrl => widget.ctrl;
   bool get compact => widget.compact;
@@ -1092,6 +1122,14 @@ class _DetailTracksViewState extends State<DetailTracksView> {
     }
     return _sorted!;
   }
+
+  void _setLock(bool locked) => setState(() {
+    if (!locked && ctrl.playlistQuery.isNotEmpty) {
+      ctrl.setPlaylistQuery('');
+      _searchEpoch++;
+    }
+    ctrl.setPlaylistEditLock(locked);
+  });
 
   void _endSelection() => setState(() {
     _selecting = false;
@@ -1146,6 +1184,11 @@ class _DetailTracksViewState extends State<DetailTracksView> {
           PlaylistSort.values.asNameMap()[saved?.sort] ?? PlaylistSort.original;
       _descending = saved?.descending ?? false;
     }
+    final album = ctrl.route.startsWith('album ');
+    if (libraryTab == null && !playlistSortsFor(album: album).contains(_sort)) {
+      _sort = PlaylistSort.original;
+      _descending = false;
+    }
     final isDownloads = ctrl.route == 'downloads';
     final isLocalPlaylist = ctrl.route.startsWith('playlist ');
     final plIdx = isLocalPlaylist
@@ -1160,7 +1203,9 @@ class _DetailTracksViewState extends State<DetailTracksView> {
         ? _ordered(ctrl.visibleSongs)
         : ctrl.visibleSongs;
     // The original order only flips where the direction can be toggled.
-    if (_sort == PlaylistSort.original && _descending) {
+    if (_sort == PlaylistSort.original &&
+        _descending &&
+        (ctrl.route == 'top100' || libraryTab != null)) {
       tracks = tracks.reversed.toList();
     }
     // A reload replaces every Song, which drops the old selection.
@@ -1181,6 +1226,13 @@ class _DetailTracksViewState extends State<DetailTracksView> {
         _sort == PlaylistSort.original &&
         !_selecting &&
         tracks.length > 1;
+    final canDrag = canMove && !ctrl.playlistEditLock;
+    final editable = ctrl.editablePlaylist != null;
+    // Rows don't swipe while they can be dragged or selected.
+    final swipeable = detail && !_selecting && !canDrag;
+    final suggestions = editable && ctrl.playlistQuery.trim().isEmpty
+        ? PlaylistSuggestions(ctrl: ctrl)
+        : null;
     Widget trackRow(BuildContext context, int i, bool narrow) {
       final t = tracks[i];
       final current = t.id.isNotEmpty && t.id == ctrl.track.id;
@@ -1210,69 +1262,91 @@ class _DetailTracksViewState extends State<DetailTracksView> {
       return Padding(
         key: ObjectKey(t),
         padding: const EdgeInsets.only(bottom: 2),
-        child: MediaMenuTarget(
-          open: _selecting ? (_) => _toggle(t, tracks) : menu,
-          child: AnimatedContainer(
-            duration: reducedMotion
-                ? Duration.zero
-                : MetrolistMotion.fastEffectsDuration,
-            curve: MetrolistMotion.fastFadeCurve,
-            decoration: BoxDecoration(
-              color: checked
-                  ? cs.secondaryContainer
-                  : current
-                  ? cs.primaryContainer
-                  : detail
-                  ? cs.surfaceContainer
-                  : Colors.transparent,
-              borderRadius: radius,
-            ),
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
+        child: SongSwipeActions(
+          ctrl: ctrl,
+          song: t,
+          borderRadius: radius,
+          enabled: swipeable,
+          child: MediaMenuTarget(
+            open: _selecting ? (_) => _toggle(t, tracks) : menu,
+            child: AnimatedContainer(
+              duration: reducedMotion
+                  ? Duration.zero
+                  : MetrolistMotion.fastEffectsDuration,
+              curve: MetrolistMotion.fastFadeCurve,
+              decoration: BoxDecoration(
+                color: checked
+                    ? cs.secondaryContainer
+                    : current
+                    ? cs.primaryContainer
+                    : detail
+                    ? cs.surfaceContainer
+                    : Colors.transparent,
                 borderRadius: radius,
-                onTap: _selecting
-                    ? () => _toggle(t, tracks)
-                    : playable
-                    ? () => sortable
-                          ? playSelection(ctrl, tracks, start: i)
-                          : ctrl.playSong(t)
-                    : null,
-                onLongPress: detail ? () => _toggle(t, tracks) : null,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  child: Row(
-                    children: [
-                      MetrolistArtwork(
-                        url: t.art,
-                        size: 44,
-                        radius: current ? 22 : 8,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              t.title,
-                              maxLines: ctrl.multiline ? 2 : 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: current
-                                    ? cs.onPrimaryContainer
-                                    : cs.onSurface,
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: radius,
+                  onTap: _selecting
+                      ? () => _toggle(t, tracks)
+                      : playable
+                      ? () => sortable
+                            ? playSelection(ctrl, tracks, start: i)
+                            : ctrl.playSong(t)
+                      : null,
+                  onLongPress: detail ? () => _toggle(t, tracks) : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      children: [
+                        MetrolistArtwork(
+                          url: t.art,
+                          size: 44,
+                          radius: current ? 22 : 8,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                t.title,
+                                maxLines: ctrl.multiline ? 2 : 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: current
+                                      ? cs.onPrimaryContainer
+                                      : cs.onSurface,
+                                ),
                               ),
-                            ),
-                            Text(
-                              isDownloads && t.state != 'DOWNLOADED'
-                                  ? _downloadStateLabel(ctrl, t.state, dlPct)
-                                  : t.artist,
+                              Text(
+                                isDownloads && t.state != 'DOWNLOADED'
+                                    ? _downloadStateLabel(ctrl, t.state, dlPct)
+                                    : t.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: current
+                                      ? cs.onPrimaryContainer
+                                      : cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (!narrow && t.album.isNotEmpty)
+                          SizedBox(
+                            width: 160,
+                            child: Text(
+                              t.album,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -1282,16 +1356,11 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                                     : cs.onSurfaceVariant,
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                      if (!narrow && t.album.isNotEmpty)
-                        SizedBox(
-                          width: 160,
-                          child: Text(
-                            t.album,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          ),
+                        if (t.seconds > 0) ...[
+                          const SizedBox(width: 10),
+                          Text(
+                            formatClock(t.seconds * 1000),
                             style: TextStyle(
                               fontSize: 12,
                               color: current
@@ -1299,51 +1368,40 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                                   : cs.onSurfaceVariant,
                             ),
                           ),
-                        ),
-                      if (t.seconds > 0) ...[
-                        const SizedBox(width: 10),
-                        Text(
-                          formatClock(t.seconds * 1000),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: current
-                                ? cs.onPrimaryContainer
-                                : cs.onSurfaceVariant,
+                        ],
+                        const SizedBox(width: 4),
+                        if (isDownloads && !playable)
+                          _buildDownloadRowAction(cs, t, dlPct)
+                        else if (dlState == 'DOWNLOADED')
+                          Icon(
+                            Icons.download_done_rounded,
+                            color: cs.primary,
+                            size: 18,
                           ),
-                        ),
-                      ],
-                      const SizedBox(width: 4),
-                      if (isDownloads && !playable)
-                        _buildDownloadRowAction(cs, t, dlPct)
-                      else if (dlState == 'DOWNLOADED')
-                        Icon(
-                          Icons.download_done_rounded,
-                          color: cs.primary,
-                          size: 18,
-                        ),
-                      if (_selecting)
-                        Checkbox(
-                          value: checked,
-                          onChanged: (_) => _toggle(t, tracks),
-                        )
-                      else
-                        MenuOverflow(open: menu),
-                      if (canMove)
-                        ReorderableDragStartListener(
-                          enabled: !ctrl.movingSong,
-                          index: i,
-                          child: const Tooltip(
-                            message: 'Drag to reorder',
-                            child: MouseRegion(
-                              cursor: SystemMouseCursors.grab,
-                              child: Padding(
-                                padding: EdgeInsets.all(8),
-                                child: Icon(Icons.drag_handle_rounded),
+                        if (_selecting)
+                          Checkbox(
+                            value: checked,
+                            onChanged: (_) => _toggle(t, tracks),
+                          )
+                        else
+                          MenuOverflow(open: menu),
+                        if (canDrag)
+                          ReorderableDragStartListener(
+                            enabled: !ctrl.movingSong,
+                            index: i,
+                            child: const Tooltip(
+                              message: 'Drag to reorder',
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.grab,
+                                child: Padding(
+                                  padding: EdgeInsets.all(8),
+                                  child: Icon(Icons.drag_handle_rounded),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1360,7 +1418,7 @@ class _DetailTracksViewState extends State<DetailTracksView> {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: TextField(
-              key: ValueKey(ctrl.route),
+              key: ValueKey((ctrl.route, _searchEpoch)),
               onChanged: ctrl.setPlaylistQuery,
               decoration: InputDecoration(
                 isDense: true,
@@ -1409,6 +1467,9 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                     descending: _descending,
                     sortable: sortable,
                     reversible: ctrl.route == 'top100',
+                    album: album,
+                    locked: editable ? ctrl.playlistEditLock : null,
+                    onLock: _setLock,
                     onSort: (value) => _saveSort(sortKey, value, _descending),
                     onDirection: () => _saveSort(sortKey, _sort, !_descending),
                     onSelect: tracks.isEmpty
@@ -1454,13 +1515,25 @@ class _DetailTracksViewState extends State<DetailTracksView> {
             ),
           ),
         Expanded(
-          child: canMove
+          child: canDrag
               ? ReorderableListView.builder(
                   buildDefaultDragHandles: false,
                   itemExtent: 64,
                   itemCount: tracks.length,
                   itemBuilder: (ctx, i) => trackRow(ctx, i, narrow),
                   onReorder: ctrl.movePlaylistSong,
+                  footer: suggestions,
+                )
+              : suggestions != null
+              ? CustomScrollView(
+                  slivers: [
+                    SliverFixedExtentList.builder(
+                      itemExtent: 64,
+                      itemCount: tracks.length,
+                      itemBuilder: (ctx, i) => trackRow(ctx, i, narrow),
+                    ),
+                    SliverToBoxAdapter(child: suggestions),
+                  ],
                 )
               : ListView.builder(
                   itemExtent: 64,

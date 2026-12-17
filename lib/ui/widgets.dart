@@ -1025,6 +1025,7 @@ class _ExpressivePlayerControlsState extends State<ExpressivePlayerControls>
 class SyncedLyricsList extends StatefulWidget {
   const SyncedLyricsList({
     super.key,
+    this.onShare,
     required this.lines,
     required this.activeIndex,
     required this.waiting,
@@ -1051,6 +1052,7 @@ class SyncedLyricsList extends StatefulWidget {
   final String autoScrollLabel;
   final bool autoScroll, tapSeek, neutral;
   final double lineSpacing;
+  final ValueChanged<String>? onShare;
   final ValueChanged<int> onSeek;
   final double textScale;
   final TextAlign textAlign;
@@ -1721,6 +1723,17 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
                   onPressed: _clearSelection,
                   child: const Text('Cancel'),
                 ),
+                if (widget.onShare != null)
+                  IconButton(
+                    tooltip: 'Share lyrics',
+                    icon: const Icon(Icons.share_outlined),
+                    onPressed: () {
+                      final lines = _selected.toList()..sort();
+                      widget.onShare!(
+                        lines.map((i) => widget.lines[i].text).join('\n'),
+                      );
+                    },
+                  ),
                 TextButton.icon(
                   onPressed: () => _copy(_selected),
                   icon: const Icon(Icons.copy_rounded, size: 18),

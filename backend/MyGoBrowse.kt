@@ -152,7 +152,7 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
         return withContext(Dispatchers.Main) { HomeState.uiState }
     }
 
-    private suspend fun loadHome(value: String): Pair<List<SongItem>, JsonObject> {
+    suspend fun loadHome(value: String, more: Boolean = false): Pair<List<SongItem>, JsonObject> {
         val requestedChip = value.trim().toIntOrNull() ?: -1
         var state = awaitHomeReady(expectedChip = null, expectChipMatch = false)
 
@@ -169,8 +169,10 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
             }
         }
 
-        if (state.continuation != null && state.data.orEmpty().size < 6) {
+        if (state.continuation != null && (more || state.data.orEmpty().size < 6)) {
+            val token = state.continuation
             state = loadHomeContinuation(state)
+            if (more && state.continuation == token) error("Home continuation stalled")
         }
 
         if (state.error != null && state.hasNoHomeContent() && library.isEmpty()) {
@@ -208,6 +210,7 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
 
         return buildPage(
             title = getString(Res.string.home),
+            hasMore = state.continuation != null,
             subtitle = state.selectedChip?.title.orEmpty(),
             chips = state.chips.filterPodcastChips(true).map { it.title },
             selected = selectedIndex,
@@ -348,7 +351,7 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
             }
         val header = page.sections["header"]?.firstOrNull() as? PlaylistItem
         val playable = page.songs.filterNot { it.isUnavailable }
-        return headerOnlyPage(
+        val result = headerOnlyPage(
             songs = playable,
             title = header?.title?.ifBlank { null } ?: hint?.title.orEmpty(),
             subtitle = header?.let(::playlistSubtitle).orEmpty(),
@@ -358,6 +361,11 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
                     ?.takeIf { it.isNotBlank() }
                     ?: hint?.art.orEmpty(),
         )
+        val editable = FlutterRemote.editableId(page) ?: return result
+        return result.first to buildJsonObject {
+            result.second.forEach { (key, value) -> put(key, value) }
+            put("details", buildJsonObject { put("editableRemoteId", editable) })
+        }
     }
 
     private suspend fun loadBrowse(value: String): Pair<List<SongItem>, JsonObject> {

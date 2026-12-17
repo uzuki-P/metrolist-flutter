@@ -94,7 +94,7 @@ void main() {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final ctrl = controller();
+    final ctrl = controller()..playlistEditLock = false;
     addTearDown(ctrl.dispose);
     await tester.pumpWidget(
       MaterialApp(
@@ -115,6 +115,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ReorderableListView), findsOneWidget);
 
+    ctrl.playlistEditLock = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: DetailTracksView(ctrl: ctrl, compact: false)),
+      ),
+    );
     await tester.tap(find.byTooltip('Sort by'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Title').last);

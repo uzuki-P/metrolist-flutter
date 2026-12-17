@@ -11,6 +11,7 @@ void main() {
     (i) => LyricLine(index: i, timeMs: i * 1000, text: 'Line $i'),
   );
   late String? copied;
+  String? shared;
   late int? sought;
   late int closed, played;
 
@@ -46,6 +47,7 @@ void main() {
             child: Focus(
               autofocus: true,
               child: SyncedLyricsList(
+                onShare: (value) => shared = value,
                 lines: lines,
                 activeIndex: active,
                 waiting: false,
@@ -81,6 +83,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(sought, isNull);
     expect(find.text('2/5 selected'), findsOneWidget);
+    await tester.tap(find.byTooltip('Share lyrics'));
+    await tester.pumpAndSettle();
+    expect(shared, 'Line 1\nLine 2');
+    expect(copied, isNull);
     await tester.tap(find.text('Copy'));
     await tester.pumpAndSettle();
     expect(copied, 'Line 1\nLine 2');

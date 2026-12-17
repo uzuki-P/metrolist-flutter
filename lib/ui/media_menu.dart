@@ -1137,6 +1137,7 @@ Future<void> showSongContextMenu(
   final dlProgress = (ctrl.downloadProgress[song.id] ?? 0).clamp(0, 100);
   var songPos = -1;
   if (allowMove &&
+      !ctrl.playlistEditLock &&
       editable != null &&
       ctrl.editablePlaylist?.id == editable.id &&
       !ctrl.movingSong &&
@@ -1258,6 +1259,26 @@ Future<void> showSongContextMenu(
           ),
       ]),
     _MenuGroupSpec.static([
+      if (ctrl.hasDesktopSettings && song.id.isNotEmpty)
+        _MenuEntry(
+          icon: Icons.refresh_rounded,
+          title: 'Refetch metadata',
+          description:
+              'Replace local title and artist edits with YouTube metadata',
+          onRun: () async {
+            final messenger = ScaffoldMessenger.maybeOf(context);
+            final ok = await ctrl.changeSong(song, 'refetch');
+            if (messenger?.mounted == true) {
+              messenger!.showSnackBar(
+                SnackBar(
+                  content: Text(
+                    ok ? 'Metadata refreshed' : 'Could not refresh metadata',
+                  ),
+                ),
+              );
+            }
+          },
+        ),
       _MenuEntry(
         icon: Icons.info_outline_rounded,
         title: 'Details',
@@ -1271,6 +1292,12 @@ Future<void> showSongContextMenu(
                 if (song.album.isNotEmpty) 'Album: ${song.album}',
                 if (song.seconds > 0)
                   'Duration: ${formatClock(song.seconds * 1000)}',
+                if (song.year > 0) 'Year: ${song.year}',
+                if (song.trackNumber > 0) 'Track: ${song.trackNumber}',
+                if (song.listeningMs > 0)
+                  'Listening time: ${formatClock(song.listeningMs)}',
+                if (song.albumId.isNotEmpty) 'Album ID: ${song.albumId}',
+                if (song.artistId.isNotEmpty) 'Artist ID: ${song.artistId}',
                 if (song.id.isNotEmpty) 'ID: ${song.id}',
               ].join('\n'),
             ),

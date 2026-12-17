@@ -404,6 +404,33 @@ class _SettingsViewState extends State<SettingsView> {
             c.multiline,
             last: true,
           ),
+          _groupHeader(cs, 'Playlists'),
+          flag(
+            'playlistEditLock',
+            'Lock playlist order',
+            'Prevent accidental moves',
+            c.playlistEditLock,
+            first: true,
+          ),
+          flag(
+            'swipeToSong',
+            'Swipe to queue',
+            'Swipe left to queue or right to play next',
+            c.swipeToSong,
+          ),
+          flag(
+            'swipeToRemoveSong',
+            'Swipe to remove',
+            'Swipe left to remove in editable playlists',
+            c.swipeToRemoveSong,
+          ),
+          flag(
+            'hidePlaylistRecommendations',
+            'Hide playlist suggestions',
+            'Hide recommended songs in editable playlists',
+            c.hidePlaylistRecommendations,
+            last: true,
+          ),
           _groupHeader(cs, 'Library'),
           flag(
             'showLiked',
@@ -809,7 +836,7 @@ class _SettingsViewState extends State<SettingsView> {
         const _SettingsGroupedRow(
           isFirst: true,
           isLast: true,
-          title: 'Metrolist Flutter 14.2.26',
+          title: 'Metrolist Flutter 14.2.28',
           subtitle:
               'Flutter 3.38.10 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
         ),

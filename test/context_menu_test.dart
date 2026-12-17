@@ -35,6 +35,7 @@ void main() {
     () {
       final ctrl = _RecordingController()
         ..route = 'playlist 0'
+        ..playlistEditLock = false
         ..requestId = 12
         ..playlists = const [PlaylistInfo(index: 0, id: 'road')]
         ..songs = const [
@@ -224,6 +225,7 @@ void main() {
 
       final ctrl = _RecordingController()
         ..route = 'playlist 0'
+        ..playlistEditLock = false
         ..requestId = 9
         ..playlists = const [
           PlaylistInfo(index: 0, id: 'road', title: 'Road trips'),

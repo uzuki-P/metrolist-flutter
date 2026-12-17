@@ -65,6 +65,14 @@ class _Phase4HeaderState extends State<Phase4Header> {
   Widget build(BuildContext context) {
     final ctrl = widget.ctrl;
     final page = ctrl.page;
+    if (ctrl.route.startsWith('remote ') &&
+        page?.details['editableRemoteId'] is String) {
+      return FilledButton.tonalIcon(
+        onPressed: ctrl.openingRemote ? null : ctrl.openEditableRemote,
+        icon: const Icon(Icons.edit_outlined),
+        label: Text(ctrl.openingRemote ? 'Opening…' : 'Edit playlist'),
+      );
+    }
     final id = page?.details['id'];
     final album = ctrl.route.startsWith('album ');
     if (page == null ||

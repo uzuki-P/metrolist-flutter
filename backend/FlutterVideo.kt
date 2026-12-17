@@ -1,5 +1,19 @@
 package com.metrolist.desktop
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
@@ -33,9 +47,9 @@ internal object FlutterVideo {
         })
         window = frame
         PlayerState.enterExpanded()
-        PlayerState.requestVideoMode()
         UiState.showVideoFullscreen = true
         PlayerState.setVideoWindowVisible(true)
+        PlayerState.requestVideoMode()
         val fullscreen = {
             val screen = frame.graphicsConfiguration.device
             screen.fullScreenWindow = if (screen.fullScreenWindow == frame) null else frame
@@ -52,7 +66,33 @@ internal object FlutterVideo {
                     } else if (PlayerState.isVideoAvailable) {
                         VideoFullscreenOverlay(MaterialTheme.colorScheme, fullscreen)
                     } else {
-                        Text(if (PlayerState.isVideoResolving) "Loading video..." else "Video unavailable")
+                        val songId = PlayerState.currentTrack?.id
+                        var slow by remember(songId) { mutableStateOf(false) }
+                        LaunchedEffect(songId) {
+                            delay(20_000)
+                            slow = true
+                        }
+                        Surface(Modifier.fillMaxSize()) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                if (PlayerState.isVideoResolving && !slow) {
+                                    CircularProgressIndicator()
+                                    Text("Loading video...")
+                                } else {
+                                    Text(if (PlayerState.isVideoResolving) "Video is taking longer than expected" else "Video unavailable")
+                                    Button(onClick = {
+                                        EventQueue.invokeLater {
+                                            if (window === frame) {
+                                                close()
+                                                toggle()
+                                            }
+                                        }
+                                    }) { Text("Retry") }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -31,6 +31,7 @@ import com.metrolist.shared.auth.AuthManager
 import com.metrolist.shared.auth.YouTubeSessionState
 import com.metrolist.shared.settings.PortableSettings
 import java.util.zip.ZipFile
+import com.metrolist.shared.model.refetchSongMetadata
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.desktopDefaultOpenTab
@@ -51,10 +52,10 @@ import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.getString
 import org.koin.core.context.GlobalContext
 
-private fun SongItem.summary(key: Long = -1) =
-    com.metrolist.shared.state.SongMetadataState.apply(this).renderSummary(key)
+private fun SongItem.summary(key: Long = -1, listeningMs: Long = 0) =
+    com.metrolist.shared.state.SongMetadataState.apply(this).renderSummary(key, listeningMs)
 
-private fun SongItem.renderSummary(key: Long) =
+private fun SongItem.renderSummary(key: Long, listeningMs: Long) =
     buildJsonObject {
         put("id", id)
         put("key", key)
@@ -65,6 +66,10 @@ private fun SongItem.renderSummary(key: Long) =
         put("albumId", album?.id.orEmpty())
         put("artistId", artists.firstOrNull()?.id.orEmpty())
         put("seconds", duration ?: 0L)
+        year?.let { put("year", it) }
+        trackNumber?.let { put("trackNumber", it) }
+        (playlistAddedOrder?.toLong() ?: libraryAddedAt)?.let { put("addedAt", it) }
+        if (listeningMs > 0) put("listeningMs", listeningMs)
         put("title", title)
         put("artist", artists.joinToString { it.name })
     }
@@ -271,10 +276,11 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
     var collection: Job? = null
     var search: Job? = null
     var login: Job? = null
+    var listening = emptyMap<String, Long>()
     fun results() = buildJsonObject {
         put("request", request)
         page?.let { put("page", it) }
-        put("results", buildJsonArray { songs.forEachIndexed { i, song -> add(song.summary(i.toLong())) } })
+        put("results", buildJsonArray { songs.forEachIndexed { i, song -> add(song.summary(i.toLong(), listening[song.id] ?: 0L)) } })
     }.toString()
     output.send(results())
     val settingsWindow = FlutterSettings(database) { output.trySend(it) }
@@ -425,6 +431,13 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     }
                     "preference" -> settingsWindow.update(arg)
                     "preferencesReady" -> settingsReady = true
+                    "onboarding" -> showFlutterOnboarding { output.trySend("""{"requestLogin":true}""") }
+                    "shareLyrics" -> {
+                        val payload = runCatching { Json.parseToJsonElement(arg).jsonObject }.getOrNull() ?: continue
+                        if (payload["id"]?.jsonPrimitive?.content == PlayerState.currentTrack?.id) {
+                            payload["text"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { shareFlutterLyrics(it) }
+                        }
+                    }
                     "media" -> {
                         val parts = arg.split(' ', limit = 4)
                         if (parts.size < 3) continue
@@ -444,12 +457,34 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                         }
                                         buildJsonObject { put("success", ok) }
                                     }
+                                    "openEditable" -> {
+                                        require(originalMode == "remote" && originalPage?.get("details")?.jsonObject?.get("editableRemoteId")?.jsonPrimitive?.content == id)
+                                        val stored = withContext(Dispatchers.IO) { FlutterRemote.openForEdit(database, id) }
+                                        publishPlaylists()
+                                        buildJsonObject { put("stored", stored) }
+                                    }
+                                    "recommendations" -> {
+                                        require(originalMode == "playlist" && activePlaylistId == id)
+                                        val items = withContext(Dispatchers.IO) { FlutterRemote.suggestions(database, id) }
+                                        if (activePlaylistId == id) items.forEach { known[it.id] = it }
+                                        buildJsonObject { put("choices", buildJsonArray { items.forEach { add(it.summary()) } }) }
+                                    }
                                     "save", "unsave" -> {
                                         require(originalPage?.get("details")?.jsonObject?.get("id")?.jsonPrimitive?.content == id)
                                         val ok = withContext(Dispatchers.IO) {
                                             saveCollection(database, originalMode, requireNotNull(originalPage), action == "save")
                                         }
                                         buildJsonObject { put("success", ok) }
+                                    }
+                                    "refetch" -> {
+                                        val refreshed = withContext(Dispatchers.IO) {
+                                            refetchSongMetadata(database, org.koin.core.context.GlobalContext.get().get(), requireNotNull(song))
+                                        }
+                                        if (refreshed != null) {
+                                            known[id] = refreshed
+                                            com.metrolist.desktop.state.content.HomeState.updateFlutterMetadata(refreshed)
+                                        }
+                                        buildJsonObject { put("success", refreshed != null) }
                                     }
                                     "state" -> flutterSongState(requireNotNull(song))
                                     else -> {
@@ -481,11 +516,13 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                             output.send(JsonObject(data + ("suggestionId" to JsonPrimitive(id))).toString())
                         }
                     }
-                    "searchMore" -> {
-                        if (arg.toIntOrNull() != request || mode != "search" || search?.isActive == true) continue
+                    "homeMore", "searchMore" -> {
+                        if (arg.toIntOrNull() != request || mode + "More" != command || search?.isActive == true) continue
                         search = launch {
                             try {
-                                val (tracks, data) = browse.moreSearch()
+                                val (tracks, data) = if (mode == "home") {
+                                    browse.loadHome(page?.get("selected")?.jsonPrimitive?.content.orEmpty(), more = true)
+                                } else browse.moreSearch()
                                 ensureActive()
                                 songs = tracks
                                 page = data
@@ -682,6 +719,9 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                     }
                                 }
                                 ensureActive()
+                                listening = if (mode in setOf("album", "playlist", "remote", "top100", "cached", "uploaded"))
+                                    com.metrolist.shared.state.SongMetadataState.listeningTimesSnapshot(true) else emptyMap()
+                                ensureActive()
                                 page = loadedPage
                                 songs = loaded
                                 output.send(results())
@@ -838,8 +878,13 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         val playlist = playlists.firstOrNull { it.id == activePlaylistId && it.isEditable } ?: continue
                         val data = runCatching { Json.parseToJsonElement(args[2]).jsonObject }.getOrNull() ?: continue
                         val inserted = if (command == "playlistInsert") {
-                            if (candidateId != data["candidate"]?.jsonPrimitive?.intOrNull) continue
-                            candidates.firstOrNull { it.id == data["song"]?.jsonPrimitive?.content } ?: continue
+                            val songId = data["song"]?.jsonPrimitive?.content ?: continue
+                            if (data["recommended"]?.jsonPrimitive?.booleanOrNull == true) {
+                                known[songId]?.takeUnless { song -> songs.any { it.id == song.id } } ?: continue
+                            } else {
+                                if (candidateId != data["candidate"]?.jsonPrimitive?.intOrNull) continue
+                                candidates.firstOrNull { it.id == songId } ?: continue
+                            }
                         } else null
                         val originalRequest = request
                         launch {
@@ -910,6 +955,16 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     "playlistMove" -> {
                         val parts = arg.split(' ', limit = 4)
                         if (mode != "playlist" || parts.size != 4 || parts[0].toIntOrNull() != request) continue
+                        if (parts[3] != activePlaylistId) continue
+                        if (Settings.shared.playlistEditLock) {
+                            output.send(buildJsonObject {
+                                put("request", request)
+                                put("playlistChanged", parts[3])
+                                put("success", false)
+                                put("moved", true)
+                            }.toString())
+                            continue
+                        }
                         val from = parts[1].toIntOrNull() ?: continue
                         val to = parts[2].toIntOrNull() ?: continue
                         val playlist = playlists.firstOrNull { it.id == parts[3] && it.isEditable } ?: continue
@@ -1058,6 +1113,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
         floatingLyrics?.cancel()
         FlutterVideo.close()
         settingsWindow.close()
+        closeFlutterFirstRunWindows()
         observer.dispose()
         notifier.cancel()
         search?.cancel()

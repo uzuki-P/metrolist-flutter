@@ -13,6 +13,32 @@ class _Recorder extends MetrolistController {
 }
 
 void main() {
+  test(
+    'Home loads once per page, keeps the previous page on failure and stops at the end',
+    () {
+      final c = _Recorder()
+        ..route = 'home 2'
+        ..pageLoading = false
+        ..page = const PageData(title: 'selected', hasMore: true)
+        ..requestId = 8;
+      addTearDown(c.dispose);
+      c.loadMoreHome();
+      c.loadMoreHome();
+      expect(c.commands, ['homeMore 8']);
+      c.handleEvent({'request': 7, 'failed': true});
+      expect(c.pageLoading, isTrue);
+      c.handleEvent({'request': 8, 'failed': true});
+      expect(c.page?.title, 'selected');
+      c.loadMoreHome();
+      c.handleEvent({
+        'request': 8,
+        'page': {'title': 'done', 'hasMore': false},
+        'results': [],
+      });
+      c.loadMoreHome();
+      expect(c.commands, ['homeMore 8', 'homeMore 8']);
+    },
+  );
   const items = [
     CardItem(kind: 'song', key: 2, id: 'third', title: 'Third'),
     CardItem(kind: 'album', id: 'abc', title: 'Album'),

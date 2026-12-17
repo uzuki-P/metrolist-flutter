@@ -236,3 +236,65 @@ class _PickerState extends State<_Picker> {
     );
   }
 }
+
+class PlaylistSuggestions extends StatefulWidget {
+  const PlaylistSuggestions({super.key, required this.ctrl});
+  final MetrolistController ctrl;
+
+  @override
+  State<PlaylistSuggestions> createState() => _PlaylistSuggestionsState();
+}
+
+class _PlaylistSuggestionsState extends State<PlaylistSuggestions> {
+  int? _request;
+  Future<List<Song>>? _items;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.ctrl;
+    if (c.hidePlaylistRecommendations || c.editablePlaylist == null) {
+      _request = null;
+      return const SizedBox.shrink();
+    }
+    if (_request != c.requestId) {
+      _request = c.requestId;
+      _items = c.playlistRecommendations();
+    }
+    return FutureBuilder<List<Song>>(
+      future: _items,
+      builder: (context, snapshot) {
+        final items = snapshot.data;
+        if (snapshot.connectionState != ConnectionState.done ||
+            items == null ||
+            items.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        return ExpansionTile(
+          title: const Text('Suggestions'),
+          children: [
+            for (final song in items)
+              ListTile(
+                leading: MetrolistArtwork(url: song.art, size: 40),
+                title: Text(
+                  song.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  song.artist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => c.send('suggestionPlay ${song.id}'),
+                trailing: IconButton(
+                  tooltip: 'Add to playlist',
+                  icon: const Icon(Icons.add),
+                  onPressed: () => c.insertRecommendation(song),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}

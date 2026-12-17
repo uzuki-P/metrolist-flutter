@@ -82,7 +82,9 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
       vsync: this,
       duration: MetrolistMotion.playerVisibilityDuration,
       reverseDuration: MetrolistMotion.playerVisibilityDuration,
-      value: widget.ctrl.route == 'now_playing' ? 0.0 : 1.0,
+      value: widget.ctrl.track.id.isEmpty || widget.ctrl.route == 'now_playing'
+          ? 0.0
+          : 1.0,
     );
     _bottomPlayerAnim = CurvedAnimation(
       parent: _bottomPlayerCtrl,
@@ -232,7 +234,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
       }
     }
 
-    final showBottomPlayer = c.route != 'now_playing';
+    final showBottomPlayer = c.track.id.isNotEmpty && c.route != 'now_playing';
     final playerTarget = showBottomPlayer ? 1.0 : 0.0;
     if (_bottomPlayerCtrl.value != playerTarget ||
         _bottomPlayerCtrl.isAnimating) {
@@ -1552,6 +1554,9 @@ class _RightSideSheet extends StatelessWidget {
                       child: ValueListenableBuilder<int>(
                         valueListenable: ctrl.activeLyric,
                         builder: (context, activeIndex, _) => SyncedLyricsList(
+                          onShare: ctrl.hasDesktopSettings
+                              ? ctrl.shareLyrics
+                              : null,
                           neutral: ctrl.neutralLyrics,
                           autoScroll: ctrl.lyricsAutoScroll,
                           tapSeek: ctrl.tapSeek,
@@ -1629,6 +1634,7 @@ class _FullPaneLyricsView extends StatelessWidget {
           child: ValueListenableBuilder<int>(
             valueListenable: ctrl.activeLyric,
             builder: (context, activeIndex, _) => SyncedLyricsList(
+              onShare: ctrl.hasDesktopSettings ? ctrl.shareLyrics : null,
               neutral: ctrl.neutralLyrics,
               autoScroll: ctrl.lyricsAutoScroll,
               tapSeek: ctrl.tapSeek,

@@ -86,3 +86,16 @@ elif '"hidePodcasts"' in source:
 replace(root / 'state/DesktopLocaleManager.kt',
         'Locale.setDefault(if (selectedTag == SYSTEM) systemLocale else Locale.forLanguageTag(selectedTag))',
         'Locale.setDefault(Locale.ENGLISH)')
+replace(root / 'ui/screens/DesktopOnboarding.kt',
+        'SettingsHostChoice.APP_LANGUAGE to languages',
+        'SettingsHostChoice.APP_LANGUAGE to emptyList()')
+replace(root / 'ui/screens/DesktopOnboarding.kt',
+        'OnboardingPage.LANGUAGE_LYRICS -> stringResource(Res.string.settings_localization)',
+        'OnboardingPage.LANGUAGE_LYRICS -> "Lyrics"')
+replace(root / 'ui/screens/DesktopOnboarding.kt',
+        'stringResource(Res.string.onboarding_language_lyrics_description)',
+        '"Choose how lyrics appear."')
+replace(root / 'state/content/HomeState.kt', '    fun refetchSongMetadata(song: SongItem) {',
+        '''    fun updateFlutterMetadata(song: SongItem) = homeViewModel.updateSongMetadata(song)
+
+    fun refetchSongMetadata(song: SongItem) {''')

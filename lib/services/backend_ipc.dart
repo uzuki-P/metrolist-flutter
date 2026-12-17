@@ -223,6 +223,7 @@ class MetrolistController extends ChangeNotifier {
   void movePlaylistSong(int from, int insertion) {
     final playlist = editablePlaylist;
     if (playlist == null ||
+        playlistEditLock ||
         movingSong ||
         playlistQuery.trim().isNotEmpty ||
         from < 0 ||
@@ -321,6 +322,76 @@ class MetrolistController extends ChangeNotifier {
 
   bool get hasDesktopSettings => labels['desktopSettings'] == 'true';
   bool topPlayer = false, bottomNav = false, floatingSearch = false;
+  bool playlistEditLock = true;
+  bool swipeToSong = false;
+  bool swipeToRemoveSong = false;
+  bool hidePlaylistRecommendations = false;
+  bool openingRemote = false;
+
+  void setPlaylistEditLock(bool locked) {
+    playlistEditLock = locked;
+    send('preference playlistEditLock $locked');
+    notifyListeners();
+  }
+
+  void shareLyrics(String text) {
+    if (track.id.isEmpty || text.trim().isEmpty) return;
+    send('shareLyrics ${jsonEncode({'id': track.id, 'text': text})}');
+  }
+
+  void loadMoreHome() {
+    if (pageLoading ||
+        route.split(' ').first != 'home' ||
+        page?.hasMore != true) {
+      return;
+    }
+    pageLoading = true;
+    send('homeMore $requestId');
+    notifyListeners();
+  }
+
+  Future<void> openEditableRemote() async {
+    final id = page?.details['editableRemoteId'];
+    if (openingRemote || !route.startsWith('remote ') || id is! String) return;
+    final initial = requestId;
+    openingRemote = true;
+    notifyListeners();
+    final reply = await _media(id, 'openEditable');
+    openingRemote = false;
+    if (_disposed) return;
+    if (initial != requestId) {
+      notifyListeners();
+      return;
+    }
+    final target = playlists
+        .where((p) => p.id == reply['stored'] && p.editable)
+        .firstOrNull;
+    if (target != null) {
+      open('playlist ${target.index}', target.title);
+    } else {
+      status =
+          'Could not open this playlist for editing. Check your account and try again.';
+      notifyListeners();
+    }
+  }
+
+  Future<List<Song>> playlistRecommendations() async {
+    final p = editablePlaylist;
+    if (p == null || hidePlaylistRecommendations) return const [];
+    final initial = requestId;
+    final items = (await _media(p.id, 'recommendations'))['choices'];
+    if (initial != requestId || items is! List) return const [];
+    return items.whereType<Map<String, dynamic>>().map(Song.fromJson).toList();
+  }
+
+  void insertRecommendation(Song song) {
+    final p = editablePlaylist;
+    if (p == null || songs.any((s) => s.id == song.id)) return;
+    send(
+      'playlistInsert $requestId ${p.id} ${jsonEncode({'recommended': true, 'song': song.id})}',
+    );
+  }
+
   bool showTop = true, showCached = true, showUploaded = true;
   bool multiline = false, showLiked = true, showDownloads = true;
   bool focusStartupSearch = false, neutralLyrics = false, captionTop = false;
@@ -452,6 +523,11 @@ class MetrolistController extends ChangeNotifier {
     bottomNav = settings['bottomNav'] == true;
     floatingSearch = settings['floatingSearch'] == true;
     multiline = settings['multiline'] == true;
+    playlistEditLock = settings['playlistEditLock'] != false;
+    swipeToSong = settings['swipeToSong'] == true;
+    swipeToRemoveSong = settings['swipeToRemoveSong'] == true;
+    hidePlaylistRecommendations =
+        settings['hidePlaylistRecommendations'] == true;
     showTop = settings['showTop'] != false;
     showCached = settings['showCached'] != false;
     showUploaded = settings['showUploaded'] != false;
@@ -553,6 +629,7 @@ class MetrolistController extends ChangeNotifier {
                     _sendTrayPreferences();
                   }
                   send('preferencesReady');
+                  send('onboarding');
                 }
                 return;
               }
@@ -765,6 +842,7 @@ class MetrolistController extends ChangeNotifier {
         (route.startsWith('home') ||
             isLibraryRoute() ||
             action == 'edit' ||
+            action == 'refetch' ||
             action == 'resetMetadata' ||
             action.endsWith('Artist'))) {
       refresh();
@@ -1106,6 +1184,10 @@ class MetrolistController extends ChangeNotifier {
   void handleEvent(Map<String, dynamic> event) => _handleEvent(event);
 
   void _handleEvent(Map<String, dynamic> e) {
+    if (e['requestLogin'] == true) {
+      signIn();
+      return;
+    }
     if (e.containsKey('mediaId')) {
       _mediaRequests.remove(e['mediaId'])?.complete(e);
       return;

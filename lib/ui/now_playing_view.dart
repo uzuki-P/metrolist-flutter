@@ -215,6 +215,7 @@ class _NowPlayingViewState extends State<NowPlayingView>
     return ValueListenableBuilder<int>(
       valueListenable: c.activeLyric,
       builder: (_, index, _) => SyncedLyricsList(
+        onShare: c.hasDesktopSettings ? c.shareLyrics : null,
         key: const ValueKey<String>('lyrics'),
         neutral: c.neutralLyrics,
         autoScroll: c.lyricsAutoScroll,

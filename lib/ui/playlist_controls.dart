@@ -28,11 +28,26 @@ enum PlaylistSort {
   title('Title'),
   artist('Artist'),
   album('Album'),
-  duration('Duration');
+  duration('Duration'),
+  dateAdded('Date added'),
+  year('Year'),
+  listeningTime('Listening time');
 
   const PlaylistSort(this.label);
   final String label;
 }
+
+/// Menu order. An album page leaves out the orders its songs all share.
+List<PlaylistSort> playlistSortsFor({required bool album}) => [
+  PlaylistSort.original,
+  if (!album) PlaylistSort.dateAdded,
+  PlaylistSort.title,
+  PlaylistSort.artist,
+  if (!album) PlaylistSort.album,
+  PlaylistSort.duration,
+  if (!album) PlaylistSort.year,
+  PlaylistSort.listeningTime,
+];
 
 /// Sorts for display. Each song keeps its backend `key`, which also breaks ties.
 List<Song> sortPlaylistSongs(
@@ -41,6 +56,16 @@ List<Song> sortPlaylistSongs(
   bool descending,
 ) {
   if (sort == PlaylistSort.original) return songs;
+  // Without a stamp on every song, the loaded order is the insertion order.
+  if (sort == PlaylistSort.dateAdded && songs.any((s) => s.addedAt <= 0)) {
+    return descending ? songs.reversed.toList() : songs;
+  }
+  // Unknown albums and years stay last in both directions.
+  bool missing(Song s) => switch (sort) {
+    PlaylistSort.album => s.album.isEmpty,
+    PlaylistSort.year => s.year <= 0,
+    _ => false,
+  };
   int compare(Song a, Song b) => switch (sort) {
     PlaylistSort.title => a.title.toLowerCase().compareTo(
       b.title.toLowerCase(),
@@ -52,9 +77,13 @@ List<Song> sortPlaylistSongs(
       b.album.toLowerCase(),
     ),
     PlaylistSort.duration => a.seconds.compareTo(b.seconds),
+    PlaylistSort.dateAdded => a.addedAt.compareTo(b.addedAt),
+    PlaylistSort.year => a.year.compareTo(b.year),
+    PlaylistSort.listeningTime => a.listeningMs.compareTo(b.listeningMs),
     PlaylistSort.original => 0,
   };
   return [...songs]..sort((a, b) {
+    if (missing(a) != missing(b)) return missing(a) ? 1 : -1;
     final result = compare(a, b);
     if (result == 0) return a.key.compareTo(b.key);
     return descending ? -result : result;
@@ -163,6 +192,9 @@ class PlaylistSortBar extends StatelessWidget {
     required this.onDirection,
     required this.onSelect,
     this.reversible = false,
+    this.album = false,
+    this.locked,
+    this.onLock,
   });
 
   final PlaylistSort sort;
@@ -172,19 +204,26 @@ class PlaylistSortBar extends StatelessWidget {
   final ValueChanged<PlaylistSort> onSort;
   final VoidCallback onDirection;
   final VoidCallback? onSelect;
+  final bool album;
+
+  /// The playlist edit lock, or null where songs can't be reordered.
+  final bool? locked;
+  final ValueChanged<bool>? onLock;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final reordering = locked == false && sort == PlaylistSort.original;
     return Row(
       children: [
         if (sortable) ...[
           PopupMenuButton<PlaylistSort>(
             tooltip: 'Sort by',
+            enabled: !reordering,
             initialValue: sort,
             onSelected: onSort,
             itemBuilder: (_) => [
-              for (final value in PlaylistSort.values)
+              for (final value in playlistSortsFor(album: album))
                 PopupMenuItem(value: value, child: Text(value.label)),
             ],
             child: Container(
@@ -210,7 +249,8 @@ class PlaylistSortBar extends StatelessWidget {
           ),
           IconButton(
             tooltip: descending ? 'Descending' : 'Ascending',
-            onPressed: sort == PlaylistSort.original && !reversible
+            onPressed:
+                reordering || sort == PlaylistSort.original && !reversible
                 ? null
                 : onDirection,
             icon: Icon(
@@ -221,6 +261,19 @@ class PlaylistSortBar extends StatelessWidget {
           ),
         ],
         const Spacer(),
+        if (locked != null) ...[
+          FilledButton.tonalIcon(
+            onPressed: sort == PlaylistSort.original
+                ? () => onLock?.call(!locked!)
+                : null,
+            icon: Icon(
+              reordering ? Icons.lock_open_rounded : Icons.lock_rounded,
+              size: 18,
+            ),
+            label: Text(reordering ? 'Lock' : 'Reorder'),
+          ),
+          const SizedBox(width: 4),
+        ],
         IconButton(
           tooltip: 'Select songs',
           onPressed: onSelect,
@@ -352,4 +405,81 @@ class _PlaylistDescriptionState extends State<PlaylistDescription> {
       ),
     ),
   );
+}
+
+/// Swipe right plays next. Swipe left removes from an editable playlist, or
+/// else adds to the queue. Each follows its own preference.
+class SongSwipeActions extends StatelessWidget {
+  const SongSwipeActions({
+    super.key,
+    required this.ctrl,
+    required this.song,
+    required this.borderRadius,
+    required this.child,
+    this.enabled = true,
+  });
+
+  final MetrolistController ctrl;
+  final Song song;
+  final BorderRadius borderRadius;
+  final Widget child;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final remove = ctrl.swipeToRemoveSong && ctrl.editablePlaylist != null;
+    final next = ctrl.swipeToSong;
+    if (!enabled || !(remove || next)) return child;
+    final cs = Theme.of(context).colorScheme;
+    Widget background(Alignment alignment, IconData icon, Color color) =>
+        Container(
+          color: color,
+          alignment: alignment,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Icon(icon),
+        );
+    void say(String message) => ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+      );
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: Dismissible(
+        key: ObjectKey(song),
+        direction: next
+            ? DismissDirection.horizontal
+            : DismissDirection.endToStart,
+        dismissThresholds: const {
+          DismissDirection.startToEnd: .2,
+          DismissDirection.endToStart: .2,
+        },
+        background: background(
+          Alignment.centerLeft,
+          Icons.playlist_play_rounded,
+          cs.primaryContainer,
+        ),
+        secondaryBackground: background(
+          Alignment.centerRight,
+          remove ? Icons.delete_outline_rounded : Icons.queue_music_rounded,
+          cs.secondaryContainer,
+        ),
+        // The row always springs back; the backend reload drops removed songs.
+        confirmDismiss: (direction) async {
+          if (!ctrl.songs.any((s) => identical(s, song))) return false;
+          if (direction == DismissDirection.startToEnd) {
+            queueSelection(ctrl, [song], next: true);
+            say('Play next');
+          } else if (remove) {
+            removeSelection(ctrl, [song]);
+          } else {
+            queueSelection(ctrl, [song], next: false);
+            say('Add to queue');
+          }
+          return false;
+        },
+        child: child,
+      ),
+    );
+  }
 }

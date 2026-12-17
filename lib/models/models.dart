@@ -10,6 +10,11 @@ class Song {
     this.artistId = '',
     this.albumId = '',
     this.seconds = 0,
+    this.year = 0,
+    this.listeningMs = 0,
+    this.addedAt = 0,
+    this.trackNumber = 0,
+
     this.cannotDownload = false,
     this.liked = false,
   });
@@ -24,6 +29,11 @@ class Song {
   final String artistId;
   final String albumId;
   final int seconds;
+  final int year;
+  final int listeningMs;
+  final int addedAt;
+  final int trackNumber;
+
   final bool cannotDownload;
   final bool liked;
 
@@ -39,6 +49,10 @@ class Song {
       artistId: (j['artistId'] ?? '').toString(),
       albumId: (j['albumId'] ?? '').toString(),
       seconds: (j['seconds'] is num) ? (j['seconds'] as num).toInt() : 0,
+      year: (j['year'] as num?)?.toInt() ?? 0,
+      listeningMs: (j['listeningMs'] as num?)?.toInt() ?? 0,
+      addedAt: (j['addedAt'] as num?)?.toInt() ?? 0,
+      trackNumber: (j['trackNumber'] as num?)?.toInt() ?? 0,
       cannotDownload: j['cannotDownload'] == true,
       liked: j['liked'] == true,
     );
@@ -226,7 +240,9 @@ class StatsSong {
       artist: (j['artist'] ?? '').toString(),
       art: (j['art'] ?? '').toString(),
       playCount: (j['playCount'] is num) ? (j['playCount'] as num).toInt() : 0,
-      playTimeMs: (j['playTimeMs'] is num) ? (j['playTimeMs'] as num).toInt() : 0,
+      playTimeMs: (j['playTimeMs'] is num)
+          ? (j['playTimeMs'] as num).toInt()
+          : 0,
     );
   }
 }
@@ -309,17 +325,32 @@ class StatsData {
       period: (j['period'] ?? 'week').toString(),
       plays: (j['plays'] is num) ? (j['plays'] as num).toInt() : 0,
       timeMs: (j['timeMs'] is num) ? (j['timeMs'] as num).toInt() : 0,
-      trackCount: (j['trackCount'] is num) ? (j['trackCount'] as num).toInt() : 0,
-      albumCount: (j['albumCount'] is num) ? (j['albumCount'] as num).toInt() : 0,
-      artistCount: (j['artistCount'] is num) ? (j['artistCount'] as num).toInt() : 0,
+      trackCount: (j['trackCount'] is num)
+          ? (j['trackCount'] as num).toInt()
+          : 0,
+      albumCount: (j['albumCount'] is num)
+          ? (j['albumCount'] as num).toInt()
+          : 0,
+      artistCount: (j['artistCount'] is num)
+          ? (j['artistCount'] as num).toInt()
+          : 0,
       songs: (j['songs'] is List)
-          ? (j['songs'] as List).whereType<Map<String, dynamic>>().map(StatsSong.fromJson).toList()
+          ? (j['songs'] as List)
+                .whereType<Map<String, dynamic>>()
+                .map(StatsSong.fromJson)
+                .toList()
           : const [],
       albums: (j['albums'] is List)
-          ? (j['albums'] as List).whereType<Map<String, dynamic>>().map(StatsGroup.fromJson).toList()
+          ? (j['albums'] as List)
+                .whereType<Map<String, dynamic>>()
+                .map(StatsGroup.fromJson)
+                .toList()
           : const [],
       artists: (j['artists'] is List)
-          ? (j['artists'] as List).whereType<Map<String, dynamic>>().map(StatsGroup.fromJson).toList()
+          ? (j['artists'] as List)
+                .whereType<Map<String, dynamic>>()
+                .map(StatsGroup.fromJson)
+                .toList()
           : const [],
     );
   }
@@ -342,7 +373,7 @@ class PageData {
   });
 
   final String description;
-  final Map<String,dynamic> details;
+  final Map<String, dynamic> details;
   final bool hasMore;
   final String title;
   final String subtitle;
@@ -355,7 +386,7 @@ class PageData {
   final StatsData? stats;
 
   PageData copyWith({
-    Map<String,dynamic>? details,
+    Map<String, dynamic>? details,
     String? description,
     bool? hasMore,
     String? title,
@@ -387,7 +418,9 @@ class PageData {
   factory PageData.fromJson(Map<String, dynamic> j) {
     return PageData(
       historyMore: j['historyMore'] == true,
-      details: j['details'] is Map<String,dynamic> ? j['details'] as Map<String,dynamic> : const {},
+      details: j['details'] is Map<String, dynamic>
+          ? j['details'] as Map<String, dynamic>
+          : const {},
       description: (j['description'] ?? '').toString(),
       hasMore: j['hasMore'] == true,
       title: (j['title'] ?? '').toString(),
@@ -398,10 +431,16 @@ class PageData {
           : const [],
       selected: (j['selected'] is num) ? (j['selected'] as num).toInt() : -1,
       shelves: (j['shelves'] is List)
-          ? (j['shelves'] as List).whereType<Map<String, dynamic>>().map(Shelf.fromJson).toList()
+          ? (j['shelves'] as List)
+                .whereType<Map<String, dynamic>>()
+                .map(Shelf.fromJson)
+                .toList()
           : const [],
       history: (j['history'] is List)
-          ? (j['history'] as List).whereType<Map<String, dynamic>>().map(HistoryEntry.fromJson).toList()
+          ? (j['history'] as List)
+                .whereType<Map<String, dynamic>>()
+                .map(HistoryEntry.fromJson)
+                .toList()
           : const [],
       stats: j['stats'] is Map<String, dynamic>
           ? StatsData.fromJson(j['stats'] as Map<String, dynamic>)
