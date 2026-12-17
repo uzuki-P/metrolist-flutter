@@ -1,0 +1,115 @@
+PASS empty isolated profile
+PASS signed out
+PASS playlist defaults to locked
+PASS swipe and recommendation settings
+PASS pure black theme
+PASS independent lyric alignment
+PASS seek interval
+PASS lyric size and spacing
+PASS load 40
+PASS history first page
+PASS load 41
+PASS history next page
+PASS distinct listen IDs
+PASS load 42
+PASS stats count repeated plays
+PASS daily buckets
+PASS hourly buckets
+PASS load 48
+PASS inclusive custom range
+PASS load 45
+PASS history filter includes final page
+PASS load 46
+PASS oldest first across pages
+PASS editHistory
+PASS load 43
+PASS single listen edit
+PASS deleteHistory
+PASS load 44
+PASS delete exact listens
+PASS load 47
+PASS previous play survives
+PASS text suggestions
+PASS load 1
+PASS initial pinned
+PASS pin
+PASS applied pinned
+PASS unpin
+PASS restored pinned
+PASS initial disliked
+PASS dislike
+PASS applied disliked
+PASS undislike
+PASS restored disliked
+PASS initial artistBlocked
+PASS blockArtist
+PASS applied artistBlocked
+PASS unblockArtist
+PASS restored artistBlocked
+PASS addLibrary
+PASS load 2
+PASS library added
+PASS edit
+PASS load 3
+PASS custom metadata
+PASS resetMetadata
+PASS load 4
+PASS reset metadata
+PASS removeLibrary
+PASS load 5
+PASS library removed
+PASS load 6
+PASS save
+PASS load 7
+PASS subscribed artist
+PASS load 8
+PASS unsave
+PASS load 9
+PASS load 10
+PASS album credits
+PASS save
+PASS load 11
+PASS favorite listed
+PASS load 12
+PASS favorite persisted
+PASS unsave
+PASS load 13
+PASS store cover
+PASS load 14
+PASS cover and description
+PASS remove cover
+PASS load 15
+PASS top100
+PASS load 16
+PASS cached
+PASS load 17
+PASS uploaded
+PASS artist mix
+PASS load 18
+PASS queue loaded
+PASS load 19
+PASS queue lock guards edits
+PASS load 20
+PASS reorder by occurrence
+PASS load 21
+PASS remove by occurrence
+PASS now playing requests lyrics without drawer
+PASS save queue
+PASS saved playlist listed
+PASS load 23
+PASS saved playlist order
+PASS load 24
+PASS clear queue
+PASS load 25
+PASS distinct duplicate occurrences
+PASS save repeated tracks
+PASS load 26
+PASS repeated tracks persist in order
+PASS unique insertion order
+PASS blocked locked playlist move
+PASS unlocked playlist move
+PASS load 28
+PASS reorder keeps insertion keys
+PASS load 27
+PASS only requested duplicate removed
+DONE

@@ -43,6 +43,36 @@ class _SettingsViewState extends State<SettingsView> {
       'Text size, spacing, auto-scroll, tap to seek and captions',
     ),
     (
+      'sound',
+      Icons.tune_rounded,
+      'Audio and transitions',
+      'Quality, speed, pitch, normalization, silence and crossfade',
+    ),
+    (
+      'queue',
+      Icons.queue_music_rounded,
+      'Queue behavior',
+      'Resume, duplicates, shuffle and playback errors',
+    ),
+    (
+      'content',
+      Icons.manage_search_rounded,
+      'Content and privacy',
+      'Explicit content, short songs, history, cache and downloads',
+    ),
+    (
+      'floating',
+      Icons.subtitles_outlined,
+      'Lyric timing and window',
+      'Offset, sources and floating lyrics',
+    ),
+    (
+      'sources',
+      Icons.playlist_play_rounded,
+      'Lyrics providers',
+      'Order and enable lyric sources',
+    ),
+    (
       'account',
       Icons.person_outline_rounded,
       'Account & backup',
@@ -98,6 +128,56 @@ class _SettingsViewState extends State<SettingsView> {
     }
   }
 
+  Future<void> _archive({required bool restore}) async {
+    const backups = XTypeGroup(
+      label: 'Metrolist backup',
+      extensions: ['zip', 'backup'],
+    );
+    try {
+      final path = restore
+          ? (await openFile(acceptedTypeGroups: const [backups]))?.path
+          : (await getSaveLocation(
+              suggestedName: 'Metrolist.backup',
+              acceptedTypeGroups: const [backups],
+            ))?.path;
+      if (path == null || !mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            restore
+                ? 'Replace your library and restart?'
+                : 'Save a private backup?',
+          ),
+          content: Text(
+            restore
+                ? 'Metrolist will replace your library and restore settings from this backup. A backup without an account will sign you out. Create a backup of your current library first.'
+                : 'This file can contain account credentials. Keep it private and store it in a secure folder.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(restore ? 'Restore and restart' : 'Save backup'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true && mounted) {
+        widget.ctrl.transferArchive(path, restore: restore);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the file picker.')),
+        );
+      }
+    }
+  }
+
   Future<void> _showRestoreDialog(BuildContext context) async {
     try {
       final backup = await openFile(
@@ -125,15 +205,32 @@ class _SettingsViewState extends State<SettingsView> {
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
 
     final matches = _sections.where((item) {
+      if (c.advanced.isEmpty &&
+          const {
+            'sound',
+            'queue',
+            'content',
+            'floating',
+            'sources',
+          }.contains(item.$1)) {
+        return false;
+      }
       final extra = switch (item.$1) {
         'appearance' =>
           'system light dark pure black reduce motion animations wavy seek bar slider ${c.supportsTray ? "tray close minimize window click" : ""}',
         'playback' =>
           'seek interval track thickness lock queue taskbar progress',
         'layout' =>
-          'display density bottom navigation floating search multiline titles liked songs downloads my top 100 cached uploaded pause search history hide recent searches',
+          'app layout canvas stage display density bottom navigation floating search multiline titles liked songs downloads my top 100 cached uploaded pause search history hide recent searches',
         'lyrics' =>
           'alignment active lyric above artwork neutral colors click to seek line spacing',
+        'sources' => 'lyprio betterlyrics lrc.red unison lrclib kugou paxsenix',
+        'sound' => 'varispeed loudness gapless skip silence',
+        'queue' => 'persistent queue legacy shuffle auto skip keep paused',
+        'content' =>
+          'filter listening offline ai artists video downloads liked collections',
+        'floating' =>
+          'youtube captions word synced opacity click through controls',
         'account' when c.hasDesktopSettings =>
           'advanced settings integrations discord last.fm lastfm scrobbling listenbrainz teal listen together',
         _ => '',
@@ -218,6 +315,11 @@ class _SettingsViewState extends State<SettingsView> {
                                   'playback': 'Playback',
                                   'layout': 'Workspace',
                                   'lyrics': 'Player',
+                                  'sound': 'Audio',
+                                  'queue': 'Queue',
+                                  'content': 'Library',
+                                  'floating': 'Lyrics',
+                                  'sources': 'Sources',
                                   'account': 'Storage & data',
                                   'about': 'Application',
                                 }[item.$1]!,
@@ -371,10 +473,472 @@ class _SettingsViewState extends State<SettingsView> {
       );
     }
 
+    final prefs = c.advanced;
+    Widget toggle(
+      String key,
+      String title,
+      String description, {
+      bool first = false,
+      bool last = false,
+    }) => flag(
+      key,
+      title,
+      description,
+      prefs[key] == true,
+      first: first,
+      last: last,
+    );
+
+    Widget select(
+      String key,
+      String title,
+      Map<String, String> options, {
+      bool first = false,
+      bool last = false,
+    }) => Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: _SettingsGroupedRow(
+        title: title,
+        isFirst: first,
+        isLast: last,
+        trailing: DropdownButton<String>(
+          underline: const SizedBox.shrink(),
+          value: options.containsKey(prefs[key]) ? prefs[key] as String : null,
+          items: [
+            for (final entry in options.entries)
+              DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+          ],
+          onChanged: (value) {
+            if (value != null) c.send('preference $key $value');
+          },
+        ),
+      ),
+    );
+
+    int number(String key, int fallback, [int scale = 1]) =>
+        prefs[key] is num ? ((prefs[key] as num) * scale).round() : fallback;
+
+    if (selected == 'sound') {
+      return ListView(
+        key: const PageStorageKey('sound'),
+        children: [
+          _groupHeader(cs, 'Sound'),
+          select('audioQuality', 'Audio quality', const {
+            'AUTO': 'Automatic',
+            'LOW': 'Low',
+            'HIGH': 'High',
+          }, first: true),
+          choice(
+            'playbackSpeed',
+            'Playback speed',
+            number('playbackSpeed', 100, 100),
+            [for (int i = 50; i <= 200; i += 5) i],
+            '%',
+            divisor: 100,
+          ),
+          toggle(
+            'varispeed',
+            'Varispeed',
+            'Change pitch with playback speed',
+            last: prefs['varispeed'] == true,
+          ),
+          if (prefs['varispeed'] != true)
+            choice(
+              'playbackPitch',
+              'Pitch',
+              number('playbackPitch', 100, 100),
+              [for (int i = 50; i <= 200; i += 5) i],
+              '%',
+              divisor: 100,
+              last: true,
+            ),
+          _groupHeader(cs, 'Volume'),
+          toggle(
+            'audioNormalization',
+            'Normalize volume',
+            'Balance loudness across songs',
+            first: true,
+            last: prefs['audioNormalization'] != true,
+          ),
+          if (prefs['audioNormalization'] == true)
+            select('loudnessLevel', 'Loudness', const {
+              'QUIET': 'Quiet',
+              'BALANCED': 'Balanced',
+              'LOUD': 'Loud',
+              'AGGRESSIVE': 'Aggressive',
+            }, last: true),
+          _groupHeader(cs, 'Transitions'),
+          toggle(
+            'skipSilence',
+            'Skip silence',
+            'Skip quiet gaps in the track',
+            first: true,
+          ),
+          toggle(
+            'crossfadeEnabled',
+            'Crossfade',
+            'Blend consecutive songs',
+            last: prefs['crossfadeEnabled'] != true,
+          ),
+          if (prefs['crossfadeEnabled'] == true) ...[
+            choice(
+              'crossfadeDuration',
+              'Crossfade duration',
+              number('crossfadeDuration', 10),
+              List.generate(15, (i) => i + 1),
+              ' s',
+            ),
+            toggle(
+              'crossfadeGapless',
+              'Preserve gapless playback',
+              'Skip the fade between consecutive album tracks',
+              last: true,
+            ),
+          ],
+        ],
+      );
+    }
+    if (selected == 'queue') {
+      return ListView(
+        key: const PageStorageKey('queue'),
+        children: [
+          _groupHeader(cs, 'Playback'),
+          toggle(
+            'persistentQueue',
+            'Remember queue',
+            'Keep the current queue between launches',
+            first: true,
+          ),
+          if (prefs['persistentQueue'] == true)
+            select('resumeOnOpenMode', 'Resume on open', const {
+              'NOTHING': 'Do nothing',
+              'CONTINUE': 'Continue',
+              'ASK': 'Ask',
+            }),
+          toggle(
+            'keepPausedOnSongChange',
+            'Stay paused',
+            'Keep playback paused when changing songs',
+          ),
+          toggle(
+            'autoSkipNextOnError',
+            'Skip on error',
+            'Move to the next song after a playback error',
+            last: true,
+          ),
+          _groupHeader(cs, 'Order'),
+          toggle(
+            'preventDuplicateTracksInQueue',
+            'Prevent duplicates',
+            'Avoid adding the same song twice',
+            first: true,
+          ),
+          toggle(
+            'persistentShuffleAcrossQueues',
+            'Keep shuffle across queues',
+            'Apply shuffle when starting another queue',
+          ),
+          toggle(
+            'rememberShuffleAndRepeat',
+            'Remember shuffle and repeat',
+            'Keep both modes between launches',
+          ),
+          toggle(
+            'useLegacyShuffle',
+            'Legacy shuffle',
+            'Use the original shuffle algorithm',
+            last: true,
+          ),
+        ],
+      );
+    }
+    if (selected == 'content') {
+      return ListView(
+        key: const PageStorageKey('content'),
+        children: [
+          _groupHeader(cs, 'Filters'),
+          select('explicitFilter', 'Explicit songs', const {
+            'ALL': 'Show all',
+            'HIDE': 'Hide explicit',
+            'ONLY': 'Explicit only',
+          }, first: true),
+          toggle(
+            'hideShortSongs',
+            'Hide short songs',
+            'Filter songs shorter than the minimum duration',
+          ),
+          if (prefs['hideShortSongs'] == true)
+            choice(
+              'minimumSongDurationSeconds',
+              'Minimum duration',
+              number('minimumSongDurationSeconds', 30),
+              [for (int i = 15; i <= 180; i += 5) i],
+              ' s',
+            ),
+          toggle(
+            'hideVideoSongs',
+            'Hide video songs',
+            'Filter video results from song lists',
+          ),
+          toggle(
+            'hideNonMusicalVideos',
+            'Hide non-music videos',
+            'Filter videos unrelated to music',
+          ),
+          toggle(
+            'blockAiSlopArtists',
+            'Block AI artists',
+            'Filter artists on the v14 blocklist',
+            last: true,
+          ),
+          _groupHeader(cs, 'Listening history'),
+          toggle(
+            'pauseListenHistory',
+            'Pause listening history',
+            'Stop recording new plays',
+            first: true,
+          ),
+          if (prefs['pauseListenHistory'] != true) ...[
+            choice(
+              'historyDuration',
+              'Minimum listening time',
+              number('historyDuration', 30),
+              List.generate(56, (i) => i + 5),
+              ' s',
+            ),
+            toggle(
+              'queueYouTubeHistoryWhenOffline',
+              'Save offline plays',
+              'Submit queued plays to YouTube Music when online',
+            ),
+          ],
+          toggle(
+            'historyPlaylistsEnabled',
+            'History playlists',
+            'Group listening history into playlists',
+            last: true,
+          ),
+          _groupHeader(cs, 'Storage'),
+          toggle(
+            'songCacheEnabled',
+            'Cache songs',
+            'Reuse locally cached audio',
+            first: true,
+          ),
+          toggle(
+            'autoDownloadOnLike',
+            'Download liked songs',
+            'Download songs when you like them',
+          ),
+          toggle(
+            'autoDownloadSavedCollections',
+            'Download saved collections',
+            'Download albums and playlists when saved',
+            last: true,
+          ),
+        ],
+      );
+    }
+    if (selected == 'sources') {
+      final order = (prefs['lyricsProviderOrder'] as String? ?? '')
+          .split(',')
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final enabled = (prefs['lyricsEnabledProviders'] as String? ?? '')
+          .split(',')
+          .toSet();
+      void move(int from, int to) {
+        final updated = [...order];
+        updated.insert(to, updated.removeAt(from));
+        c.send('preference lyricsProviderOrder ${updated.join(",")}');
+      }
+
+      return ListView(
+        key: const PageStorageKey('sources'),
+        children: [
+          _groupHeader(cs, 'Provider order'),
+          for (final (i, id) in order.indexed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: _SettingsGroupedRow(
+                title:
+                    const {
+                      'LYPRIO': 'Lyprio',
+                      'BETTERLYRICS': 'BetterLyrics',
+                      'LRCRED': 'lrc.red',
+                      'UNISON': 'Unison',
+                      'LRCLIB': 'LRCLIB',
+                      'KUGOU': 'KuGou',
+                      'PAXSENIX': 'Paxsenix',
+                    }[id] ??
+                    id,
+                isFirst: i == 0,
+                isLast: i == order.length - 1,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Move up',
+                      onPressed: i == 0 ? null : () => move(i, i - 1),
+                      icon: const Icon(Icons.arrow_upward_rounded),
+                    ),
+                    IconButton(
+                      tooltip: 'Move down',
+                      onPressed: i == order.length - 1
+                          ? null
+                          : () => move(i, i + 1),
+                      icon: const Icon(Icons.arrow_downward_rounded),
+                    ),
+                    _expressiveSwitch(
+                      value: enabled.contains(id),
+                      onChanged: (value) {
+                        final next = order
+                            .where(
+                              (key) =>
+                                  key == id ? value : enabled.contains(key),
+                            )
+                            .join(',');
+                        c.send(
+                          'preference lyricsEnabledProviders ${next.isEmpty ? "NONE" : next}',
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+    if (selected == 'floating') {
+      return ListView(
+        key: const PageStorageKey('floating'),
+        children: [
+          _groupHeader(cs, 'Timing and sources'),
+          choice(
+            'globalLyricsOffsetMs',
+            'Global lyrics offset',
+            number('globalLyricsOffsetMs', 0),
+            [for (int i = -10000; i <= 10000; i += 100) i],
+            ' ms',
+            first: true,
+          ),
+          toggle(
+            'preferWordSyncedLyrics',
+            'Prefer word timing',
+            'Use word-synced lyrics when available',
+          ),
+          toggle(
+            'lyricsYoutubeCaptionsEnabled',
+            'YouTube captions',
+            'Include captions as a lyrics source',
+            last: true,
+          ),
+          _groupHeader(cs, 'Floating lyrics'),
+          toggle(
+            'floatingLyricsEnabled',
+            'Show floating lyrics',
+            'Open lyrics in a separate window',
+            first: true,
+            last: prefs['floatingLyricsEnabled'] != true,
+          ),
+          if (prefs['floatingLyricsEnabled'] == true) ...[
+            choice(
+              'floatingLyricsTextSize',
+              'Text size',
+              number('floatingLyricsTextSize', 20),
+              List.generate(37, (i) => i + 12),
+              ' sp',
+            ),
+            choice(
+              'floatingLyricsBackgroundOpacity',
+              'Background opacity',
+              number('floatingLyricsBackgroundOpacity', 45, 100),
+              [for (int i = 0; i <= 100; i += 5) i],
+              '%',
+            ),
+            select('floatingLyricsWordAnimation', 'Word animation', const {
+              'SWEEP': 'Sweep',
+              'GLOW': 'Glow',
+              'LIFT': 'Lift',
+              'NONE': 'None',
+            }),
+            choice(
+              'floatingLyricsActiveLinePosition',
+              'Active line position',
+              number('floatingLyricsActiveLinePosition', 20, 100),
+              [for (int i = 5; i <= 50; i += 5) i],
+              '%',
+            ),
+            choice(
+              'floatingLyricsLineSpacing',
+              'Line spacing',
+              number('floatingLyricsLineSpacing', 14),
+              List.generate(41, (i) => i),
+              ' dp',
+            ),
+            choice(
+              'floatingLyricsRomanizationTextSize',
+              'Romanization size',
+              number('floatingLyricsRomanizationTextSize', 11),
+              List.generate(23, (i) => i + 8),
+              ' sp',
+            ),
+            choice(
+              'floatingLyricsTranslationTextSize',
+              'Translation size',
+              number('floatingLyricsTranslationTextSize', 13),
+              List.generate(23, (i) => i + 8),
+              ' sp',
+            ),
+            toggle(
+              'floatingLyricsActiveLineZoom',
+              'Enlarge active line',
+              'Emphasize the current lyric',
+            ),
+            toggle(
+              'floatingLyricsTextOutline',
+              'Outline text',
+              'Improve contrast over other windows',
+            ),
+            toggle(
+              'floatingLyricsClickThrough',
+              'Click through',
+              'Send clicks to the window behind the lyrics',
+            ),
+            toggle(
+              'floatingLyricsAlwaysShowControls',
+              'Keep controls visible',
+              'Show controls even when the pointer moves away',
+            ),
+            toggle(
+              'floatingLyricsBarAtTop',
+              'Controls at top',
+              'Place the control bar above the lyrics',
+            ),
+            toggle(
+              'floatingLyricsHideWhenPaused',
+              'Hide when paused',
+              'Hide the window until playback resumes',
+              last: true,
+            ),
+          ],
+        ],
+      );
+    }
+
     if (selected == 'layout') {
       return ListView(
         key: const PageStorageKey('layout'),
         children: [
+          if (prefs.isNotEmpty)
+            select(
+              'appLayout',
+              'App layout',
+              const {'EXPRESS': 'Canvas', 'FOCUSED': 'Stage'},
+              first: true,
+              last: true,
+            ),
           _groupHeader(cs, 'Workspace'),
           choice(
             'density',
@@ -755,6 +1319,32 @@ class _SettingsViewState extends State<SettingsView> {
       return ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
+          if (prefs.isNotEmpty) ...[
+            _groupHeader(cs, 'Library and settings'),
+            _SettingsGroupedRow(
+              isFirst: true,
+              isLast: false,
+              title: 'Create backup',
+              subtitle:
+                  'Save your library, preferences and account to a private file',
+              trailing: const Icon(Icons.save_alt_rounded),
+              onTap: c.archiveBusy ? null : () => _archive(restore: false),
+            ),
+            const SizedBox(height: 4),
+            _SettingsGroupedRow(
+              isFirst: false,
+              isLast: true,
+              title: 'Restore full backup',
+              subtitle: 'Replace this library and restart Metrolist',
+              trailing: const Icon(Icons.restore_rounded),
+              onTap: c.archiveBusy ? null : () => _archive(restore: true),
+            ),
+            if (c.archiveMessage != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(c.archiveMessage!),
+              ),
+          ],
           if (c.hasDesktopSettings) ...[
             _groupHeader(cs, 'Desktop'),
             _SettingsGroupedRow(
@@ -813,10 +1403,11 @@ class _SettingsViewState extends State<SettingsView> {
           _SettingsGroupedRow(
             isFirst: false,
             isLast: true,
-            title: 'Restore from backup',
-            subtitle: c.supportsInteractiveAuth
-                ? 'Import your YouTube Music session from a Metrolist backup'
-                : 'Import a Metrolist backup to sign in',
+            title: prefs.isEmpty
+                ? 'Restore from backup'
+                : 'Import account only',
+            subtitle:
+                'Import your YouTube Music session without replacing the library',
             onTap: c.signing ? null : () => _showRestoreDialog(context),
             trailing: FilledButton.tonalIcon(
               onPressed: c.signing ? null : () => _showRestoreDialog(context),
@@ -836,7 +1427,7 @@ class _SettingsViewState extends State<SettingsView> {
         const _SettingsGroupedRow(
           isFirst: true,
           isLast: true,
-          title: 'Metrolist Flutter 14.2.31',
+          title: 'Metrolist Flutter 14.2.34',
           subtitle:
               'Flutter 3.38.10 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
         ),

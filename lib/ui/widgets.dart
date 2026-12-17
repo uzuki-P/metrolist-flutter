@@ -1671,7 +1671,19 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
                           type: MaterialType.transparency,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: lineWidgets,
+                            children: [
+                              for (var i = 0; i < lineWidgets.length; i += 8)
+                                RepaintBoundary(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: lineWidgets.sublist(
+                                      i,
+                                      math.min(i + 8, lineWidgets.length),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                       ),

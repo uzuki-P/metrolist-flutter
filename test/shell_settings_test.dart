@@ -6,6 +6,42 @@ import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/bottom_player.dart';
 
 void main() {
+  testWidgets('Ctrl+comma opens native settings even with a desktop engine', (
+    t,
+  ) async {
+    final c = MetrolistController()..labels = {'desktopSettings': 'true'};
+    addTearDown(c.dispose);
+    await t.pumpWidget(MetrolistApp(ctrl: c));
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.comma);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await t.pumpAndSettle();
+    expect(find.text('Search settings'), findsOneWidget);
+    await t.tap(find.byTooltip('Close settings'));
+    await t.pumpAndSettle();
+    expect(find.text('Search settings'), findsNothing);
+  });
+
+  testWidgets('Navigation keeps the theme and changes to density still apply', (
+    t,
+  ) async {
+    final c = MetrolistController();
+    addTearDown(c.dispose);
+    await t.pumpWidget(MetrolistApp(ctrl: c));
+    final app = t.widget<MaterialApp>(find.byType(MaterialApp));
+    c.open('settings', 'Settings');
+    await t.pumpAndSettle();
+    expect(find.text('Search settings'), findsOneWidget);
+    expect(t.widget<MaterialApp>(find.byType(MaterialApp)), same(app));
+    c.density = 1.25;
+    c.refresh();
+    await t.pumpAndSettle();
+    expect(
+      MediaQuery.sizeOf(t.element(find.text('Search settings'))).width,
+      640,
+    );
+  });
+
   testWidgets(
     'Stage and Canvas use the same English player at different positions',
     (tester) async {

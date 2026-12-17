@@ -27,6 +27,14 @@ import com.metrolist.desktop.ui.screens.settings.ApplicationLogsDialog
 import com.metrolist.desktop.ui.screens.settings.IntegrationsOverlay
 import com.metrolist.desktop.ui.screens.settings.SettingsOverlay
 import com.metrolist.desktop.ui.theme.MetrolistTheme
+import com.metrolist.desktop.state.playback.PlayerState
+import com.metrolist.shared.model.LyricsProvider
+import com.metrolist.shared.settings.AppLayout
+import com.metrolist.shared.settings.BlockedContent
+import com.metrolist.desktop.state.app.AppState
+import kotlinx.coroutines.launch
+import com.metrolist.shared.settings.LoudnessLevel
+import com.metrolist.shared.settings.ResumeOnOpenMode
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.SliderStyle
 import com.metrolist.shared.settings.ThemeMode
@@ -143,6 +151,90 @@ internal class FlutterSettings(private val database: MusicDatabase, private val 
     fun update(arg: String) = with(Settings.shared) {
         val value = arg.substringAfter(' ')
         when (arg.substringBefore(' ')) {
+            "audioNormalization" -> value.toBooleanStrictOrNull()?.let { audioNormalization = it }
+            "skipSilence" -> value.toBooleanStrictOrNull()?.let { skipSilence = it }
+            "keepPausedOnSongChange" -> value.toBooleanStrictOrNull()?.let { keepPausedOnSongChange = it }
+            "autoSkipNextOnError" -> value.toBooleanStrictOrNull()?.let { autoSkipNextOnError = it }
+            "crossfadeEnabled" -> value.toBooleanStrictOrNull()?.let { crossfadeEnabled = it }
+            "crossfadeGapless" -> value.toBooleanStrictOrNull()?.let { crossfadeGapless = it }
+            "useLegacyShuffle" -> value.toBooleanStrictOrNull()?.let { useLegacyShuffle = it }
+            "persistentQueue" -> value.toBooleanStrictOrNull()?.let { persistentQueue = it }
+            "persistentShuffleAcrossQueues" -> value.toBooleanStrictOrNull()?.let { persistentShuffleAcrossQueues = it }
+            "preventDuplicateTracksInQueue" -> value.toBooleanStrictOrNull()?.let { preventDuplicateTracksInQueue = it }
+            "rememberShuffleAndRepeat" -> value.toBooleanStrictOrNull()?.let { rememberShuffleAndRepeat = it }
+            "hideShortSongs" -> value.toBooleanStrictOrNull()?.let {
+                hideShortSongs = it
+                BlockedContent.contentFiltersChanged()
+            }
+            "hideVideoSongs" -> value.toBooleanStrictOrNull()?.let {
+                hideVideoSongs = it
+                BlockedContent.contentFiltersChanged()
+            }
+            "hideNonMusicalVideos" -> value.toBooleanStrictOrNull()?.let {
+                hideNonMusicalVideos = it
+                BlockedContent.contentFiltersChanged()
+            }
+            "blockAiSlopArtists" -> value.toBooleanStrictOrNull()?.let {
+                blockAiSlopArtists = it
+                BlockedContent.contentFiltersChanged()
+                if (it) AppState.scope.launch { BlockedContent.refreshAiSlopBlocklist(force = true) }
+            }
+            "pauseListenHistory" -> value.toBooleanStrictOrNull()?.let { pauseListenHistory = it }
+            "historyPlaylistsEnabled" -> value.toBooleanStrictOrNull()?.let { historyPlaylistsEnabled = it }
+            "queueYouTubeHistoryWhenOffline" -> value.toBooleanStrictOrNull()?.let { queueYouTubeHistoryWhenOffline = it }
+            "songCacheEnabled" -> value.toBooleanStrictOrNull()?.let { songCacheEnabled = it }
+            "autoDownloadOnLike" -> value.toBooleanStrictOrNull()?.let { autoDownloadOnLike = it }
+            "autoDownloadSavedCollections" -> value.toBooleanStrictOrNull()?.let { autoDownloadSavedCollections = it }
+            "preferWordSyncedLyrics" -> value.toBooleanStrictOrNull()?.let { preferWordSyncedLyrics = it }
+            "lyricsYoutubeCaptionsEnabled" -> value.toBooleanStrictOrNull()?.let { lyricsYoutubeCaptionsEnabled = it }
+            "lyricsProviderOrder", "lyricsEnabledProviders" -> {
+                val providers = value.split(",")
+                val valid = LyricsProvider.userConfigurable.map { it.name }
+                if (arg.startsWith("lyricsProviderOrder ")) {
+                    if (providers.sorted() == valid.sorted()) lyricsProviderOrder = value
+                } else if (value == "NONE" || providers.all { it in valid }) {
+                    lyricsEnabledProviders = value
+                }
+            }
+            "floatingLyricsWordAnimation" -> if (value in setOf("SWEEP", "GLOW", "LIFT", "NONE")) floatingLyricsWordAnimation = value
+            "floatingLyricsActiveLinePosition" -> value.toIntOrNull()?.let { floatingLyricsActiveLinePosition = it.coerceIn(5, 50) / 100f }
+            "floatingLyricsLineSpacing" -> value.toIntOrNull()?.let { floatingLyricsLineSpacing = it.coerceIn(0, 40) }
+            "floatingLyricsRomanizationTextSize" -> value.toIntOrNull()?.let { floatingLyricsRomanizationTextSize = it.coerceIn(8, 30) }
+            "floatingLyricsTranslationTextSize" -> value.toIntOrNull()?.let { floatingLyricsTranslationTextSize = it.coerceIn(8, 30) }
+            "floatingLyricsEnabled" -> value.toBooleanStrictOrNull()?.let { floatingLyricsEnabled = it }
+            "floatingLyricsClickThrough" -> value.toBooleanStrictOrNull()?.let { floatingLyricsClickThrough = it }
+            "floatingLyricsAlwaysShowControls" -> value.toBooleanStrictOrNull()?.let { floatingLyricsAlwaysShowControls = it }
+            "floatingLyricsBarAtTop" -> value.toBooleanStrictOrNull()?.let { floatingLyricsBarAtTop = it }
+            "floatingLyricsHideWhenPaused" -> value.toBooleanStrictOrNull()?.let { floatingLyricsHideWhenPaused = it }
+            "floatingLyricsActiveLineZoom" -> value.toBooleanStrictOrNull()?.let { floatingLyricsActiveLineZoom = it }
+            "floatingLyricsTextOutline" -> value.toBooleanStrictOrNull()?.let { floatingLyricsTextOutline = it }
+            "minimumSongDurationSeconds" -> value.toIntOrNull()?.let {
+                minimumSongDurationSeconds = it.coerceIn(15, 180)
+                BlockedContent.contentFiltersChanged()
+            }
+            "historyDuration" -> value.toIntOrNull()?.let { historyDuration = it.coerceIn(5, 60).toFloat() }
+            "crossfadeDuration" -> value.toIntOrNull()?.let { crossfadeDuration = it.coerceIn(1, 15).toFloat() }
+            "globalLyricsOffsetMs" -> value.toIntOrNull()?.let { globalLyricsOffsetMs = it.coerceIn(-10000, 10000) }
+            "floatingLyricsTextSize" -> value.toIntOrNull()?.let { floatingLyricsTextSize = it.coerceIn(12, 48) }
+            "floatingLyricsBackgroundOpacity" -> value.toIntOrNull()?.let { floatingLyricsBackgroundOpacity = it.coerceIn(0, 100) / 100f }
+            "loudnessLevel" -> LoudnessLevel.entries.find { it.name == value }?.let { loudnessLevel = it }
+            "resumeOnOpenMode" -> ResumeOnOpenMode.entries.find { it.name == value }?.let { resumeOnOpenMode = it }
+            "appLayout" -> AppLayout.entries.find { it.name == value }?.let { appLayout = it }
+            "audioQuality" -> if (value in setOf("AUTO", "LOW", "HIGH")) audioQuality = value
+            "explicitFilter" -> if (value in setOf("ALL", "HIDE", "ONLY")) {
+                hideExplicit = value == "HIDE"
+                explicitOnly = value == "ONLY"
+                BlockedContent.contentFiltersChanged()
+            }
+            "varispeed" -> value.toBooleanStrictOrNull()?.let {
+                varispeed = it
+                if (it) PlayerState.setPlaybackPitch(playbackSpeed)
+            }
+            "playbackSpeed" -> value.toFloatOrNull()?.let {
+                PlayerState.setPlaybackSpeed(it)
+                if (varispeed) PlayerState.setPlaybackPitch(playbackSpeed)
+            }
+            "playbackPitch" -> if (!varispeed) value.toFloatOrNull()?.let(PlayerState::setPlaybackPitch)
             "queueWidth" -> value.toFloatOrNull()?.let { desktopQueuePaneWidth = it.coerceIn(280f, 1200f) }
             "lyricsWidth" -> value.toFloatOrNull()?.let { desktopLyricsPaneWidth = it.coerceIn(280f, 1200f) }
             "density" -> value.toFloatOrNull()?.let { densityScaleFactor = it.coerceIn(0.75f, 2f) }
@@ -189,6 +281,59 @@ internal class FlutterSettings(private val database: MusicDatabase, private val 
     fun publish() = with(Settings.shared) {
         if (window == null && UiState.showSettings) show("desktop")
         val state = buildJsonObject {
+            put("advanced", buildJsonObject {
+                put("audioNormalization", audioNormalization)
+                put("skipSilence", skipSilence)
+                put("keepPausedOnSongChange", keepPausedOnSongChange)
+                put("autoSkipNextOnError", autoSkipNextOnError)
+                put("crossfadeEnabled", crossfadeEnabled)
+                put("crossfadeGapless", crossfadeGapless)
+                put("useLegacyShuffle", useLegacyShuffle)
+                put("persistentQueue", persistentQueue)
+                put("persistentShuffleAcrossQueues", persistentShuffleAcrossQueues)
+                put("preventDuplicateTracksInQueue", preventDuplicateTracksInQueue)
+                put("rememberShuffleAndRepeat", rememberShuffleAndRepeat)
+                put("hideShortSongs", hideShortSongs)
+                put("hideVideoSongs", hideVideoSongs)
+                put("hideNonMusicalVideos", hideNonMusicalVideos)
+                put("blockAiSlopArtists", blockAiSlopArtists)
+                put("pauseListenHistory", pauseListenHistory)
+                put("historyPlaylistsEnabled", historyPlaylistsEnabled)
+                put("queueYouTubeHistoryWhenOffline", queueYouTubeHistoryWhenOffline)
+                put("songCacheEnabled", songCacheEnabled)
+                put("autoDownloadOnLike", autoDownloadOnLike)
+                put("autoDownloadSavedCollections", autoDownloadSavedCollections)
+                put("preferWordSyncedLyrics", preferWordSyncedLyrics)
+                put("lyricsYoutubeCaptionsEnabled", lyricsYoutubeCaptionsEnabled)
+                put("lyricsProviderOrder", LyricsProvider.parseUserOrderFromStoredCsv(lyricsProviderOrder).joinToString(",") { it.name })
+                put("lyricsEnabledProviders", LyricsProvider.parseEnabledFromStoredCsv(lyricsEnabledProviders).joinToString(",") { it.name })
+                put("floatingLyricsWordAnimation", floatingLyricsWordAnimation)
+                put("floatingLyricsActiveLinePosition", floatingLyricsActiveLinePosition)
+                put("floatingLyricsLineSpacing", floatingLyricsLineSpacing)
+                put("floatingLyricsRomanizationTextSize", floatingLyricsRomanizationTextSize)
+                put("floatingLyricsTranslationTextSize", floatingLyricsTranslationTextSize)
+                put("floatingLyricsEnabled", floatingLyricsEnabled)
+                put("floatingLyricsClickThrough", floatingLyricsClickThrough)
+                put("floatingLyricsAlwaysShowControls", floatingLyricsAlwaysShowControls)
+                put("floatingLyricsBarAtTop", floatingLyricsBarAtTop)
+                put("floatingLyricsHideWhenPaused", floatingLyricsHideWhenPaused)
+                put("floatingLyricsActiveLineZoom", floatingLyricsActiveLineZoom)
+                put("floatingLyricsTextOutline", floatingLyricsTextOutline)
+                put("minimumSongDurationSeconds", minimumSongDurationSeconds)
+                put("historyDuration", historyDuration)
+                put("crossfadeDuration", crossfadeDuration)
+                put("globalLyricsOffsetMs", globalLyricsOffsetMs)
+                put("floatingLyricsTextSize", floatingLyricsTextSize)
+                put("floatingLyricsBackgroundOpacity", floatingLyricsBackgroundOpacity)
+                put("loudnessLevel", loudnessLevel.name)
+                put("resumeOnOpenMode", resumeOnOpenMode.name)
+                put("appLayout", if (appLayout in setOf(AppLayout.FOCUSED, AppLayout.DYNAMIC)) "FOCUSED" else "EXPRESS")
+                put("audioQuality", audioQuality)
+                put("varispeed", varispeed)
+                put("playbackSpeed", playbackSpeed)
+                put("playbackPitch", playbackPitch)
+                put("explicitFilter", if (explicitOnly) "ONLY" else if (hideExplicit) "HIDE" else "ALL")
+            })
             put("density", densityScaleFactor)
             put("topPlayer", appLayout.name in setOf("FOCUSED", "DYNAMIC"))
             put("bottomNav", forceBottomNavBar)

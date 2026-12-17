@@ -351,7 +351,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
         ): () =>
             c.send('next'),
         const SingleActivator(LogicalKeyboardKey.comma, control: true): () =>
-            _openSettings(context, c),
+            _showSettings(context, c),
         const SingleActivator(
           LogicalKeyboardKey.keyL,
           control: true,
@@ -798,10 +798,10 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
               onSelected: (v) {
                 if (v == 'integrations') {
                   c.showDesktopSettings('integrations');
-                } else if (v == 'quick') {
-                  _showSettings(context, c);
+                } else if (v == 'desktop') {
+                  c.showDesktopSettings('desktop');
                 } else if (v == 'settings') {
-                  _openSettings(context, c);
+                  _showSettings(context, c);
                 } else if (v == 'login') {
                   c.signIn();
                 } else if (v == 'validate') {
@@ -835,12 +835,12 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                 ),
                 if (c.hasDesktopSettings) ...[
                   const PopupMenuItem(
-                    value: 'quick',
+                    value: 'desktop',
                     child: ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(Icons.tune_rounded, size: 20),
-                      title: Text('Quick settings'),
+                      title: Text('Advanced settings'),
                     ),
                   ),
                   PopupMenuItem(
@@ -1055,7 +1055,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                     icon: Icons.settings_rounded,
                     title: c.label('settings', 'Settings'),
                     active: c.route == 'settings',
-                    onTap: () => _openSettings(context, c),
+                    onTap: () => _showSettings(context, c),
                   );
                 },
               ),
@@ -1340,14 +1340,6 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
         ),
       ),
     );
-  }
-
-  void _openSettings(BuildContext context, MetrolistController c) {
-    if (c.hasDesktopSettings) {
-      c.showDesktopSettings('desktop');
-    } else {
-      _showSettings(context, c);
-    }
   }
 
   void _showSettings(

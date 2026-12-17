@@ -1,0 +1,10 @@
+ts	phase	decision	why	evidence	result
+Thu, 17 Dec 2026 17:02:13	9	Use shared v14 preferences	Both windows must agree	backend/FlutterSettings.kt	Engine and Flutter tests passed
+Thu, 17 Dec 2026 17:02:13	10	Separate account import from full restore	Full restore replaces the library	docs/audit/archive32.txt	17 checks passed on Windows
+Thu, 17 Dec 2026 17:02:13	11	Keep lyric text layout across active lines	Original transition disposed the entering text	test/lyrics_interaction_test.dart	Transition test passed
+Thu, 17 Dec 2026 17:02:13	11	Compare five alternating pairs	Require non-overlapping ranges before claiming a speedup	benchmark/lyrics.dart	Both experiments completed
+Thu, 17 Dec 2026 17:02:13	12	Restore VM networking and rerun online checks	The VM lost its network interface	docs/audit/collections32.txt	114 checks passed on Windows
+Thu, 17 Dec 2026 17:05:15	12	Use the final installer with the tested Kotlin engine	The Flutter settings entry point and rendering changed after the engine build	docs/audit/playback32.txt	47 playback checks passed
+Thu, 17 Dec 2026 17:08:39	11	Reject the opacity layer experiment	Median build and raster times increased in all five pairs	docs/audit/lyrics-fade.csv	discarded
+Thu, 17 Dec 2026 17:12:05	11	Keep eight-line repaint groups	Frame build ranges separated, raster and first frame ranges overlapped	docs/audit/lyrics34.csv	Lower build time only
+Thu, 17 Dec 2026 17:16:20	12	Verify the installed upgrade	Check the registry and compare the installed binaries with the tested files	docs/PHASES_9_12.md	14.2.34 and four matching SHA-256 hashes

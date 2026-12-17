@@ -74,6 +74,44 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'Lyric transitions across paint boundaries preserve fading and seek targets',
+    (tester) async {
+      final index = ValueNotifier(7);
+      addTearDown(index.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ValueListenableBuilder<int>(
+              valueListenable: index,
+              builder: (_, active, _) => SyncedLyricsList(
+                lines: lines,
+                activeIndex: active,
+                waiting: false,
+                trackKey: 'song',
+                loadingLabel: 'Loading',
+                emptyLabel: 'Empty',
+                onSeek: (value) => sought = value,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final neighbor = find.text('Line 9');
+      double opacity() => tester.widget<Text>(neighbor).style!.color!.a;
+      expect(opacity(), closeTo(.48, .001));
+      index.value = 8;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      expect(opacity(), inExclusiveRange(.48, .64));
+      await tester.pumpAndSettle();
+      expect(opacity(), closeTo(.64, .001));
+      await tester.tap(find.text('Line 7'));
+      expect(sought, 7000);
+    },
+  );
+
   testWidgets('Right click selects, click extends, Copy keeps line order', (
     tester,
   ) async {

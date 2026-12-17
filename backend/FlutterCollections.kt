@@ -1,5 +1,8 @@
 package com.metrolist.desktop
 
+import com.metrolist.desktop.storage.DownloadManager
+import com.metrolist.shared.settings.BlockedContent
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.model.AlbumPage
 import com.metrolist.shared.model.ArtistItem
@@ -62,7 +65,11 @@ internal suspend fun saveCollection(db: MusicDatabase, mode: String, page: JsonO
             AlbumLikeState.toggleAlbumLike(album.album, album.songs) { result ->
                 saved.complete(result.getOrNull() == desired)
             }
-            saved.await()
+            val success = saved.await()
+            if (success && desired && Settings.shared.autoDownloadSavedCollections) {
+                DownloadManager.downloadAll(BlockedContent.filterSongs(album.songs))
+            }
+            success
         }
         else -> false
     }

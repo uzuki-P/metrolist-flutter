@@ -5,6 +5,7 @@ import androidx.compose.ui.window.awaitApplication
 import com.metrolist.desktop.floating.FloatingLyricsWindow
 import com.metrolist.desktop.auth.readWindowsLoginHelperOutput
 import com.metrolist.desktop.history.HistoryRepository
+import com.metrolist.desktop.backup.DesktopBackupRestoreManager
 import com.metrolist.shared.api.lastfm.LastFmHistoryCache
 import com.metrolist.desktop.state.auth.AuthState
 import com.metrolist.desktop.state.playback.LyricsState
@@ -275,6 +276,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
     var suggestions: Job? = null
     var collection: Job? = null
     var search: Job? = null
+    var archiveJob: Job? = null
     var login: Job? = null
     var listening = emptyMap<String, Long>()
     fun results() = buildJsonObject {
@@ -431,6 +433,18 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         if (arg == "logs") com.metrolist.desktop.state.app.UiState.showLogViewer = true
                     }
                     "preference" -> settingsWindow.update(arg)
+                    "backupFile", "restoreFile" -> if (archiveJob?.isActive != true) {
+                        archiveJob = launch {
+                            val result = withContext(Dispatchers.IO) {
+                                val file = File(arg)
+                                if (command == "backupFile") DesktopBackupRestoreManager.backup(file)
+                                else DesktopBackupRestoreManager.stageRestoreAndRestart(file)
+                            }
+                            output.send(buildJsonObject {
+                                put("archiveSuccess", result.isSuccess)
+                            }.toString())
+                        }
+                    }
                     "preferencesReady" -> settingsReady = true
                     "onboarding" -> showFlutterOnboarding { output.trySend("""{"requestLogin":true}""") }
                     "shareLyrics" -> {

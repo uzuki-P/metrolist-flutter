@@ -137,6 +137,22 @@ class MetrolistController extends ChangeNotifier {
   // Account
   bool signedIn = false;
   bool signing = false;
+  Map<String, dynamic> advanced = const {};
+  bool archiveBusy = false;
+  String? archiveMessage;
+
+  void transferArchive(String path, {required bool restore}) {
+    if (archiveBusy ||
+        path.trim().isEmpty ||
+        path.contains(RegExp(r'[\r\n]'))) {
+      return;
+    }
+    archiveBusy = true;
+    archiveMessage = restore ? 'Checking backup…' : 'Creating backup…';
+    send('${restore ? "restoreFile" : "backupFile"} $path');
+    notifyListeners();
+  }
+
   bool authFailed = false;
   String account = '';
   String authStatus = '';
@@ -512,6 +528,9 @@ class MetrolistController extends ChangeNotifier {
   }
 
   void _syncSettings(Map<String, dynamic> settings) {
+    advanced = settings['advanced'] as Map<String, dynamic>? ?? const {};
+    final storedWave = prefs.wavySeek;
+    final oldTheme = (themeMode, _seed, dynamicColor);
     final trayChanged =
         prefs.closeToTray != settings['close'] ||
         prefs.minimizeToTray != settings['minimize'] ||
@@ -584,8 +603,17 @@ class MetrolistController extends ChangeNotifier {
     _seed = settings['material'] == true || seed == 0
         ? MetrolistTheme.defaultSeed
         : Color(seed);
+    final useDynamic = settings['dynamic'] == true;
+    final waveChanged = prefs.wavySeek != storedWave;
+    if (!prefs.migrateSettings &&
+        !trayChanged &&
+        !waveChanged &&
+        oldTheme == (themeMode, _seed, useDynamic)) {
+      notifyListeners();
+      return;
+    }
     prefs.migrateSettings = false;
-    setDynamicColor(settings['dynamic'] == true, fromEngine: true);
+    setDynamicColor(useDynamic, fromEngine: true);
   }
 
   bool _disposed = false;
@@ -1237,6 +1265,14 @@ class MetrolistController extends ChangeNotifier {
         status = 'Could not load playable tracks';
         notifyListeners();
       }
+      return;
+    }
+    if (e['archiveSuccess'] is bool) {
+      archiveBusy = false;
+      archiveMessage = e['archiveSuccess'] == true
+          ? 'Backup saved.'
+          : 'Backup operation failed. Check the archive and file permissions.';
+      notifyListeners();
       return;
     }
     if (e['queueSaved'] is bool) {

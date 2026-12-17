@@ -46,6 +46,10 @@ replace(screens / 'UpdatesSettingsScreen.kt',
 # APPIMAGE marks the portable profile here. It is not an executable.
 replace(root / 'utils/DesktopRelaunch.kt', 'appImage = System.getenv("APPIMAGE"),',
         'appImage = System.getenv("APPIMAGE").takeIf { System.getenv("METROLIST_MYGO").isNullOrBlank() },')
+replace(root / 'utils/DesktopRelaunch.kt', '        environment().remove("_JPACKAGE_LAUNCHER")',
+        '''        environment().remove("_JPACKAGE_LAUNCHER")
+        environment().remove("METROLIST_BACKUP")
+        environment().remove("METROLIST_RESTORE_SESSION")''')
 replace(root / 'utils/DesktopFontManager.kt', '    fun installedOptions(): Set<FontOption>',
         '''    fun flutterFontPath(option: FontOption): String =
         if (option == FontOption.SYSTEM) "" else fontDirectory(option).absolutePath

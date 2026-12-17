@@ -13,16 +13,16 @@ See the [Windows captures and shortcut checks](WINDOWS_AUDIT.md), [interaction i
 | Albums and artists | Favorites, credits, versions, Subscribe, Mix and About | Versions and descriptions depend on available metadata. Remote sync needs an account. |
 | History | Full-history search, sort, paging, edit, select, delete, sync | v14 shows the latest event per song. Remote changes require a connected account. |
 | Statistics | Daily and hourly charts, calendar, custom dates, PNG summary and v14 Wrapped | A connected account is required to merge Last.fm history. |
-| Quick settings | Appearance, motion, tray, playback, layout, library, search privacy, lyrics, account and shortcuts | Advanced settings and integrations open the original desktop screens in the engine. |
+| Settings | Appearance, motion, tray, audio, queue, layout, library, filters, history, lyrics providers, floating lyrics, account and shortcuts | Advanced settings and integrations open the original desktop screens in the engine. |
 | Player | Docked and expanded controls, track menus, artist and album links, fullscreen, shortcuts dialog, artwork lyrics | Video opens in a separate engine window. Metadata and playable streams depend on the provider. |
 | Queue | Reorder by drag or keyboard, remove by occurrence, lock, clear, scroll to playing, save in order | Saving creates a local playlist. |
 | Lyrics | Synced scrolling, manual pause and resume, seek, selection, copy and image sharing | Up to five lines. Timing depends on the source. |
 | Windows | Notification icon, tray playback, taskbar progress and thumbnail playback controls | Progress is optional. Thumbnail controls use the playback state independently of the progress preference. |
 | Setup | Original first-run wizard, including playback and lyric choices | English only. Existing profiles use the engine migration. |
-| Backups | Account import from Quick settings and full profile restore in Settings | Use an isolated profile when testing restoration. Account import does not restore playlists. |
+| Backups | Create an archive, restore the library and preferences, or import the account alone | Use an isolated profile when testing restoration. Account import does not restore playlists. |
 | Integrations | v14 integration settings | Live authenticated service checks need test accounts. |
 
-The interface stays in English. Podcasts and device pairing are outside the port's scope.
+See the [current scope](ROADMAP.md) and [Windows verification](PHASES_9_12.md).
 
 ## Windows regression checks
 
@@ -31,5 +31,5 @@ Run the Flutter suite on Windows and check the installed release in an isolated 
 1. Check the playlist grid and list, short and tall windows, search, empty results and menu placement near the screen edges.
 2. Add three songs. Move the first to the end and the last to the start. Reopen the playlist to check persistence. Verify search hides the handles.
 3. Try Previous, Play/Pause and Next from the thumbnail preview. Check playback with taskbar progress both enabled and disabled.
-4. Change layout and lyric options in Quick settings, reopen the original Settings window and restart the app to check persistence.
+4. Change layout and lyric options in Settings, reopen the original Settings window and restart the app to check persistence.
 5. Test tray dismissal, playback, restore and Quit. Test account and full backup imports separately.

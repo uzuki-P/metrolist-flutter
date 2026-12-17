@@ -71,11 +71,24 @@ class MetrolistApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: ctrl,
+    (ColorScheme, ColorScheme, String?, String, bool, double, bool)? appearance;
+    late MaterialApp app;
+    return ListenableBuilder(
+      listenable: ctrl,
       builder: (context, _) {
-        return MaterialApp(
-          title: 'Metrolist+ · Flutter 14.2.31',
+        final next = (
+          ctrl.lightScheme,
+          ctrl.darkScheme,
+          ctrl.fontFamily,
+          ctrl.themeMode,
+          ctrl.pureBlack,
+          ctrl.density,
+          ctrl.prefs.reduceMotion,
+        );
+        if (appearance == next) return app;
+        appearance = next;
+        return app = MaterialApp(
+          title: 'Metrolist+ · Flutter 14.2.34',
           debugShowCheckedModeBanner: false,
           themeMode: _themeMode(ctrl.themeMode),
           locale: const Locale("en"),
@@ -108,7 +121,10 @@ class MetrolistApp extends StatelessWidget {
               ),
             );
           },
-          home: AppShell(ctrl: ctrl),
+          home: ListenableBuilder(
+            listenable: ctrl,
+            builder: (_, _) => AppShell(ctrl: ctrl),
+          ),
         );
       },
     );

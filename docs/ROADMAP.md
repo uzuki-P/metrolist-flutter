@@ -2,11 +2,13 @@
 
 See [Phase 6 history, statistics and settings](PHASE_6.md), [Phase 7 performance results](PHASE_7.md) and [feature parity](FEATURE_PARITY.md) for current behavior and the Windows checklist.
 
-1. Verify playback and timed lyrics on the [silent Windows VM](PHASE_8.md).
-2. Move advanced settings into Flutter while retaining the shared v14 preference store. Check that changes in either interface reach the other.
-3. Restore an original Metrolist backup in an isolated profile. Verify session restoration and online playlist edits with the restored session.
-4. Repeat the [Windows measurements](WINDOWS_MENU.md) on physical hardware. Trace first-open raster work and input-to-presentation delay.
-5. Recheck desktop interactions against v14 and run the Windows regression suite.
+See [Phase 8](PHASE_8.md) and [Phases 9 through 12](PHASES_9_12.md) for the latest Windows checks.
+
+## Remaining checks
+
+1. Check session recovery using an original signed-in backup in an isolated profile. Keep the archive off the repository. Use a disposable remote playlist with edit permission.
+2. Compare the remaining advanced controls and dialogs against v14. Check settings changes in both windows and across restarts.
+3. Repeat playback, menu and animation checks on physical Windows hardware. Include a long playback run and recovery after a forced network interruption.
 
 ## Scope
 

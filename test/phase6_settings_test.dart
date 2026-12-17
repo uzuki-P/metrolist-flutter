@@ -34,6 +34,98 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets(
+    'Advanced audio choices use the shared engine and follow its state',
+    (t) async {
+      final c = await open(t);
+      c.advanced = {'audioQuality': 'AUTO', 'varispeed': false};
+      await search(t, 'varispeed');
+      await choose(t, find.text('Automatic'), 'High');
+      await t.tap(find.text('Varispeed'));
+      expect(c.commands, [
+        'preference audioQuality HIGH',
+        'preference varispeed true',
+      ]);
+      c.advanced = {'audioQuality': 'HIGH', 'varispeed': true};
+      await search(t, 'pitch');
+      expect(find.text('High'), findsOneWidget);
+      expect(find.text('Pitch'), findsNothing);
+    },
+  );
+
+  testWidgets('Content filters have one explicit mode and dependent values', (
+    t,
+  ) async {
+    final c = await open(t);
+    c.advanced = {'explicitFilter': 'ALL', 'hideShortSongs': true};
+    await search(t, 'explicit');
+    await choose(t, find.text('Show all'), 'Explicit only');
+    expect(find.text('Minimum duration'), findsOneWidget);
+    expect(c.commands, ['preference explicitFilter ONLY']);
+  });
+
+  testWidgets('Provider order and the empty provider set use v14 values', (
+    t,
+  ) async {
+    final c = await open(t);
+    c.advanced = {
+      'lyricsProviderOrder': 'LYPRIO,LRCLIB',
+      'lyricsEnabledProviders': 'LYPRIO',
+    };
+    await search(t, 'lrclib');
+    await t.tap(find.byTooltip('Move down').first);
+    await t.tap(find.byType(Switch).first);
+    expect(c.commands, [
+      'preference lyricsProviderOrder LRCLIB,LYPRIO',
+      'preference lyricsEnabledProviders NONE',
+    ]);
+  });
+
+  testWidgets('Queue, lyric window and backup settings fit a compact window', (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(430, 650));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final c = await open(t);
+    c.advanced = {
+      'persistentQueue': true,
+      'resumeOnOpenMode': 'ASK',
+      'floatingLyricsEnabled': true,
+    };
+    await search(t, 'resume');
+    await choose(t, find.text('Ask'), 'Continue');
+    await search(t, 'opacity');
+    await t.drag(find.text('Show floating lyrics'), const Offset(0, -210));
+    await t.pumpAndSettle();
+    expect(find.text('45%'), findsOneWidget);
+    await t.tap(find.text('Show floating lyrics'));
+    await search(t, 'backup');
+    expect(find.text('Restore full backup'), findsOneWidget);
+    expect(c.commands, [
+      'preference resumeOnOpenMode CONTINUE',
+      'preference floatingLyricsEnabled false',
+    ]);
+  });
+
+  test(
+    'Full restore and backup are exclusive and preserve spaces in paths',
+    () {
+      final c = _Controller();
+      addTearDown(c.dispose);
+      c.transferArchive('file\nrestoreFile other', restore: false);
+      c.transferArchive('a b.backup', restore: true);
+      c.transferArchive('other', restore: false);
+      expect(c.commands, ['restoreFile a b.backup']);
+      c.handleEvent({'archiveSuccess': false});
+      expect(c.archiveBusy, isFalse);
+      expect(c.archiveMessage, contains('failed'));
+      c.transferArchive('b c.zip', restore: false);
+      c.handleEvent({'archiveSuccess': true});
+      expect(c.commands.last, 'backupFile b c.zip');
+      expect(c.archiveMessage, 'Backup saved.');
+    },
+  );
+
   testWidgets('Search opens both original v14 settings windows', (t) async {
     final c = await open(t);
     await search(t, 'Discord');
