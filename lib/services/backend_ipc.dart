@@ -73,6 +73,8 @@ class MetrolistController extends ChangeNotifier {
   int requestId = 0;
   String status = 'Loading...';
   bool pageLoading = false;
+  Timer? _homeRetry;
+  int _emptyHomeRetries = 0;
   PageData? page;
   List<Song> songs = [];
   List<Song> downloads = [];
@@ -902,6 +904,8 @@ class MetrolistController extends ChangeNotifier {
   }
 
   void open(String path, String title, {bool fromHistory = false}) {
+    _homeRetry?.cancel();
+    if (path != 'home' || !fromHistory) _emptyHomeRetries = 0;
     if (isPanel(path) && !fromHistory) {
       if (route == path) {
         path = _lastMainPath;
@@ -1421,6 +1425,27 @@ class MetrolistController extends ChangeNotifier {
       page = e['page'] is Map<String, dynamic>
           ? PageData.fromJson(e['page'] as Map<String, dynamic>)
           : null;
+      if (route == 'home') {
+        _homeRetry?.cancel();
+        if (page != null &&
+            page!.shelves.isEmpty &&
+            page!.chips.isEmpty &&
+            !page!.hasMore &&
+            songs.isEmpty) {
+          // The first snapshot can arrive before v14 finishes loading its feed.
+          page = null;
+          if (_emptyHomeRetries < 2) {
+            pageLoading = true;
+            status = label('loading', 'Loading...');
+            final delay = Duration(seconds: ++_emptyHomeRetries * 2);
+            _homeRetry = Timer(delay, refresh);
+            notifyListeners();
+            return;
+          }
+        } else {
+          _emptyHomeRetries = 0;
+        }
+      }
       if (isShelfRoute() && (page == null || page!.shelves.isEmpty)) {
         status = label('search_no_results', 'No results');
       } else if (songs.isEmpty &&
@@ -1571,6 +1596,7 @@ class MetrolistController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _homeRetry?.cancel();
     for (final pending in _mediaRequests.values) {
       pending.complete(const {});
     }

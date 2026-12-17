@@ -39,6 +39,49 @@ void main() {
       expect(c.commands, ['homeMore 8', 'homeMore 8']);
     },
   );
+  testWidgets('empty startup feed retries twice, then offers manual retry', (
+    tester,
+  ) async {
+    final c = _Recorder()..open('home', 'Home');
+    addTearDown(c.dispose);
+    void empty() => c.handleEvent({
+      'request': c.requestId,
+      'page': {'title': 'Home'},
+      'results': [],
+    });
+    for (final seconds in [2, 4]) {
+      empty();
+      expect(c.pageLoading, isTrue);
+      await tester.pump(Duration(seconds: seconds));
+    }
+    empty();
+    await tester.pump(const Duration(seconds: 10));
+    expect(c.commands, ['view 1 home', 'view 2 home', 'view 3 home']);
+    expect(c.pageLoading, isFalse);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: HomeBrowseView(ctrl: c, compact: false)),
+      ),
+    );
+    await tester.tap(find.text('Retry'));
+    expect(c.commands.last, 'view 4 home');
+  });
+
+  testWidgets('leaving an empty home cancels the pending retry', (
+    tester,
+  ) async {
+    final c = _Recorder()..open('home', 'Home');
+    addTearDown(c.dispose);
+    c.handleEvent({
+      'request': c.requestId,
+      'page': {'title': 'Home'},
+      'results': [],
+    });
+    c.open('playlists', 'Library');
+    await tester.pump(const Duration(seconds: 10));
+    expect(c.commands, ['view 1 home', 'view 2 playlists']);
+  });
+
   const items = [
     CardItem(kind: 'song', key: 2, id: 'third', title: 'Third'),
     CardItem(kind: 'album', id: 'abc', title: 'Album'),
