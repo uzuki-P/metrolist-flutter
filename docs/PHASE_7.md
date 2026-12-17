@@ -37,3 +37,9 @@ The menu tests cover the first frame, an empty engine reply, an asynchronous sta
 The [PowerShell probe](../scripts/measure-menu.ps1) right-clicks the first song of an eight-song local playlist on the 1280 by 800 Windows desktop, samples a 160 by 120 pixel region and dismisses the menu with Escape. It checks focus and that the pixels return to baseline between trials.
 
 The [14.2.25 samples](audit/flutter25.csv) showed the first visible change at 109.21 ms cold and 77.29 ms warm (median of 11, range 47.57 to 95.82 ms). The largest pre-detection sample gap was 63.18 ms. The probe can miss earlier changes between captures. Use a physical display and presentation tracing before drawing conclusions about 60 Hz responsiveness.
+
+## Upgrade verification
+
+The Windows installer upgraded 14.2.24 to 14.2.25 and then 14.2.26. The uninstall registry reported 14.2.26. SHA-256 checks matched the executable, Flutter app.so, desktop application JAR and shared JAR against the local release files. The [playlist menu](audit/screens/menu26.webp) opened against the same eight-song profile after the upgrade. The release installer is unsigned.
+
+The [14.2.26 samples](audit/flutter26.csv) measured 125.38 ms cold and 78.53 ms warm (median of 11, range 46.77 to 125.61 ms). All 12 menus appeared and dismissed. Gaps between captures reached 63.41 ms. Visible opening latency remains unresolved on this guest.
