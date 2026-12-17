@@ -10,6 +10,7 @@ class Song {
     this.artistId = '',
     this.artistLinks = const {},
     this.albumId = '',
+    this.bytes = 0,
     this.seconds = 0,
     this.year = 0,
     this.listeningMs = 0,
@@ -30,6 +31,7 @@ class Song {
   final String artistId;
   final Map<String, String> artistLinks;
   final String albumId;
+  final int bytes;
   final int seconds;
   final int year;
   final int listeningMs;
@@ -52,6 +54,7 @@ class Song {
       artistLinks:
           (j['artistLinks'] as Map?)?.cast<String, String>() ?? const {},
       albumId: (j['albumId'] ?? '').toString(),
+      bytes: (j['bytes'] as num?)?.toInt() ?? 0,
       seconds: (j['seconds'] is num) ? (j['seconds'] as num).toInt() : 0,
       year: (j['year'] as num?)?.toInt() ?? 0,
       listeningMs: (j['listeningMs'] as num?)?.toInt() ?? 0,
@@ -94,20 +97,38 @@ class PlaylistInfo {
 
 class LyricLine {
   const LyricLine({
+    this.words = const [],
     required this.index,
     required this.timeMs,
     required this.text,
   });
 
+  final List<({int start, int end, int from, int to})> words;
   final int index;
   final int timeMs;
   final String text;
 
   factory LyricLine.fromJson(Map<String, dynamic> j, int index) {
+    final text = (j['text'] ?? '').toString();
+    final words = <({int start, int end, int from, int to})>[];
+    var cursor = 0;
+    for (final word in (j['words'] as List? ?? const []).whereType<Map>()) {
+      final token = (word['text'] as String? ?? '').trim();
+      final from = text.indexOf(token, cursor);
+      if (from < 0 || token.isEmpty) continue;
+      cursor = from + token.length;
+      words.add((
+        start: word['time'] as int,
+        end: word['end'] as int,
+        from: from,
+        to: cursor,
+      ));
+    }
     return LyricLine(
+      words: words,
       index: index,
       timeMs: (j['time'] is num) ? (j['time'] as num).toInt() : -1,
-      text: (j['text'] ?? '').toString(),
+      text: text,
     );
   }
 }

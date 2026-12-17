@@ -1,11 +1,19 @@
 package com.metrolist.desktop
 
+import com.metrolist.desktop.history.HistoryRepository
+import com.metrolist.desktop.state.playback.PlayerState
 import com.metrolist.desktop.storage.DownloadManager
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.api.PlaylistSongAlreadyPresentException
+import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.db.MusicDatabase
+import com.metrolist.shared.db.entities.Song
 import com.metrolist.shared.model.AlbumPage
 import com.metrolist.shared.model.ArtistItem
+import com.metrolist.shared.model.ArtistTiny
+import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playlist.addSongToStoredPlaylist
 import com.metrolist.shared.playlist.removeStoredPlaylistCover
 import com.metrolist.shared.playlist.setStoredPlaylistCover
 import com.metrolist.shared.state.AlbumLikeState
@@ -16,7 +24,9 @@ import java.io.File
 import java.util.UUID
 import javax.imageio.ImageIO
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import org.koin.core.context.GlobalContext
 
@@ -49,6 +59,9 @@ internal suspend fun artistDetails(artist: ArtistItem) = buildJsonObject {
     put("id", artist.id)
     put("saved", db.resolveArtistSubscribed(GlobalYouTubeRepository.instance, artist.id, artist.isSubscribed))
     put("about", artist.description.orEmpty())
+    put("photos", buildJsonArray {
+        listOfNotNull(artist.thumbnail, artist.banner).filter { it.isNotBlank() }.distinct().forEach { add(JsonPrimitive(it)) }
+    })
 }
 
 internal suspend fun saveCollection(db: MusicDatabase, mode: String, page: JsonObject, desired: Boolean): Boolean {
@@ -146,4 +159,66 @@ internal suspend fun libraryCollections(db: MusicDatabase, mode: String): JsonOb
             })
         })
     }
+}
+
+/**
+ * For each stored playlist, album and artist: whether one of its songs matches the query,
+ * and how often its songs were played. Keys are "type:id", as the library cards use them.
+ */
+internal suspend fun libraryIndex(db: MusicDatabase, payload: String): JsonObject = withContext(Dispatchers.IO) {
+    val query = Json.parseToJsonElement(payload).jsonObject["query"]?.jsonPrimitive?.content?.trim().orEmpty()
+    val dao = db.dao()
+    val played = HistoryRepository.getMostPlayed(Int.MAX_VALUE).associate { it.songId to it.playCount.toLong() }
+    val matches = mutableListOf<String>()
+    val plays = mutableMapOf<String, Long>()
+    fun Song.matches() = listOfNotNull(song.title, song.customTitle, song.customArtist)
+        .plus(artists.map { it.name })
+        .any { it.contains(query, ignoreCase = true) }
+    fun index(key: String, songs: List<Song>) {
+        if (query.isNotEmpty() && songs.any { it.matches() }) matches += key
+        val count = songs.distinctBy { it.song.id }.sumOf { played[it.song.id] ?: 0L }
+        if (count > 0) plays[key] = count
+    }
+    dao.allPlaylists().first().forEach { playlist ->
+        index("playlist:${playlist.id}", dao.playlistSongs(playlist.id).first().filter { it.songs.isNotEmpty() }.map { it.song })
+    }
+    dao.albumsByNameAsc(includeBookmarked = true).first().forEach { album ->
+        index("album:${album.id}", dao.storedAlbumSongs(album.id).first())
+    }
+    dao.artistsByNameAsc(includeBookmarked = true).first().forEach { artist ->
+        index("artist:${artist.id}", dao.artistSongsByNameAsc(artist.id).first())
+    }
+    buildJsonObject {
+        put("matches", buildJsonArray { matches.forEach { add(JsonPrimitive(it)) } })
+        put("plays", buildJsonObject { plays.forEach { (key, count) -> put(key, count) } })
+    }
+}
+
+/** Songs already in the playlist are skipped. The add finishes even if the user leaves the page. */
+internal suspend fun addCollectionToPlaylist(
+    db: MusicDatabase,
+    repository: YouTubeRepository,
+    playlistId: String,
+    songs: List<SongItem>,
+) = withContext(Dispatchers.IO) {
+    var failure: Throwable? = null
+    songs.distinctBy { it.id }.forEach { song ->
+        addSongToStoredPlaylist(db, repository, playlistId, song).exceptionOrNull()
+            ?.takeUnless { it is PlaylistSongAlreadyPresentException }
+            ?.let { failure = it }
+    }
+    failure?.let { throw it }
+}
+
+internal suspend fun setCollectionArtistBlocked(id: String, blocked: Boolean, payload: String): JsonObject {
+    val data = Json.parseToJsonElement(payload).jsonObject
+    fun field(name: String) = data[name]?.jsonPrimitive?.content.orEmpty()
+    withContext(Dispatchers.Main) {
+        if (blocked) {
+            PlayerState.blockArtist(ArtistTiny(id = id, name = field("name"), thumbnail = field("art").ifBlank { null }))
+        } else {
+            BlockedContent.unblockArtist(id)
+        }
+    }
+    return buildJsonObject { put("success", true) }
 }

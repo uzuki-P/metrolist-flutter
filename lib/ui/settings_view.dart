@@ -1350,6 +1350,15 @@ class _SettingsViewState extends State<SettingsView> {
             _SettingsGroupedRow(
               isFirst: true,
               isLast: false,
+              title: 'Listen Together',
+              subtitle: 'Create or join a listening room',
+              trailing: const Icon(Icons.groups_outlined),
+              onTap: () => c.send('listenTogether'),
+            ),
+            const SizedBox(height: 4),
+            _SettingsGroupedRow(
+              isFirst: false,
+              isLast: false,
               title: 'Integrations',
               subtitle: 'Discord, scrobbling and Listen Together',
               trailing: const Icon(Icons.open_in_new_rounded),
@@ -1427,7 +1436,7 @@ class _SettingsViewState extends State<SettingsView> {
         const _SettingsGroupedRow(
           isFirst: true,
           isLast: true,
-          title: 'Metrolist Flutter 14.2.35',
+          title: 'Metrolist Flutter 14.2.37',
           subtitle:
               'Flutter 3.38.10 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
         ),

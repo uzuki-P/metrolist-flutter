@@ -128,7 +128,7 @@ class _ResultRow extends StatelessWidget {
       }
     }
 
-    return MediaMenuTarget(
+    final row = MediaMenuTarget(
       open: menu,
       child: ListTile(
         leading: MetrolistArtwork(
@@ -137,11 +137,14 @@ class _ResultRow extends StatelessWidget {
           circle: item.kind == 'artist',
         ),
         title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(
-          item.artist.isEmpty ? item.kind : item.artist,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        subtitle:
+            song == null || (song.artistId.isEmpty && song.albumId.isEmpty)
+            ? Text(
+                item.artist.isEmpty ? item.kind : item.artist,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              )
+            : _SongLinks(ctrl: ctrl, song: song, onOpen: onOpen),
         onTap: () {
           onOpen?.call();
           ctrl.playCard(item);
@@ -156,12 +159,34 @@ class _ResultRow extends StatelessWidget {
                 onPressed: () =>
                     ctrl.send('songAction ${ctrl.requestId} ${song.id} like'),
               ),
+            if (song != null)
+              IconButton(
+                tooltip: 'Add to playlist',
+                icon: const Icon(Icons.playlist_add_rounded),
+                onPressed: () async {
+                  final request = ctrl.requestId;
+                  final chosen = await pickPlaylist(context, ctrl);
+                  if (chosen != null) {
+                    ctrl.send(
+                      'songAction $request ${song.id} add ${chosen.id}',
+                    );
+                  }
+                },
+              ),
             if (item.kind == 'album' || item.kind == 'playlist')
               IconButton(
                 tooltip: 'Play',
                 icon: const Icon(Icons.play_arrow_rounded),
                 onPressed: () => ctrl.send(
                   'collection ${ctrl.requestId} play ${item.kind == 'playlist' ? 'remote' : 'album'} ${item.id}',
+                ),
+              ),
+            if (item.kind == 'artist')
+              IconButton(
+                tooltip: 'Mix',
+                icon: const Icon(Icons.sensors_rounded),
+                onPressed: () => ctrl.send(
+                  'collection ${ctrl.requestId} play mix ${item.id}',
                 ),
               ),
             if (item.kind == 'artist')
@@ -177,6 +202,164 @@ class _ResultRow extends StatelessWidget {
         ),
       ),
     );
+    if (song == null) return row;
+    return SongSwipeActions(
+      ctrl: ctrl,
+      song: song,
+      borderRadius: BorderRadius.zero,
+      child: row,
+    );
+  }
+}
+
+/// Artist and album links under a song result.
+class _SongLinks extends StatelessWidget {
+  const _SongLinks({required this.ctrl, required this.song, this.onOpen});
+  final MetrolistController ctrl;
+  final Song song;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget link(String text, String route, String title) => Flexible(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: route.isEmpty
+            ? null
+            : () {
+                onOpen?.call();
+                ctrl.open(route, title);
+              },
+        child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+    final artists = song.artistLinks.isNotEmpty
+        ? song.artistLinks
+        : {song.artistId: song.artist};
+    return Row(
+      children: [
+        for (final (i, artist) in artists.entries.indexed) ...[
+          if (i > 0) const Text(', '),
+          link(
+            artist.value,
+            artist.key.isEmpty ? '' : 'artist ${artist.key}',
+            artist.value,
+          ),
+        ],
+        if (song.album.isNotEmpty) ...[
+          const Text(' • '),
+          link(
+            song.album,
+            song.albumId.isEmpty ? '' : 'album ${song.albumId}',
+            song.album,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Filter chips with v14's desktop scroll arrows when they overflow.
+class _ChipRow extends StatefulWidget {
+  const _ChipRow({
+    required this.ctrl,
+    required this.page,
+    required this.height,
+  });
+  final MetrolistController ctrl;
+  final PageData page;
+  final double height;
+
+  @override
+  State<_ChipRow> createState() => _ChipRowState();
+}
+
+class _ChipRowState extends State<_ChipRow> {
+  final _scroll = ScrollController();
+  bool _back = false;
+  bool _forward = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  bool _update(ScrollMetrics metrics) {
+    final back = metrics.extentBefore > 0.5;
+    final forward = metrics.extentAfter > 0.5;
+    if (back != _back || forward != _forward) {
+      setState(() {
+        _back = back;
+        _forward = forward;
+      });
+    }
+    return false;
+  }
+
+  void _page(int direction) {
+    final position = _scroll.position;
+    final target =
+        (position.pixels + direction * position.viewportDimension * .8).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+    if (MetrolistMotion.isReducedMotion(context)) {
+      position.jumpTo(target);
+    } else {
+      position.animateTo(
+        target,
+        duration: MetrolistMotion.defaultSpatialDuration,
+        curve: MetrolistMotion.defaultSpatialCurve,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final overflow = _back || _forward;
+    Widget arrow(String tooltip, IconData icon, bool enabled, int direction) =>
+        IconButton(
+          tooltip: tooltip,
+          visualDensity: VisualDensity.compact,
+          icon: Icon(icon),
+          onPressed: enabled ? () => _page(direction) : null,
+        );
+    return SizedBox(
+      height: widget.height,
+      child: Row(
+        children: [
+          Expanded(
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: (n) => _update(n.metrics),
+              child: NotificationListener<ScrollUpdateNotification>(
+                onNotification: (n) => _update(n.metrics),
+                child: ListView.separated(
+                  controller: _scroll,
+                  scrollDirection: Axis.horizontal,
+                  itemCount: widget.page.chips.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (context, i) => _ExpressiveFilterChip(
+                    label: widget.page.chips[i],
+                    selected: widget.page.selected == i,
+                    onTap: () => widget.ctrl.selectChip(i),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (overflow) ...[
+            arrow('Scroll chips left', Icons.chevron_left_rounded, _back, -1),
+            arrow(
+              'Scroll chips right',
+              Icons.chevron_right_rounded,
+              _forward,
+              1,
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 
@@ -189,44 +372,47 @@ class _FilteredSearch extends StatelessWidget {
     final items = page.shelves.firstOrNull?.items ?? const <CardItem>[];
     return Column(
       children: [
-        SizedBox(
-          height: 44,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: page.chips.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (context, i) => _ExpressiveFilterChip(
-              label: page.chips[i],
-              selected: page.selected == i,
-              onTap: () => ctrl.selectChip(i),
-            ),
-          ),
-        ),
+        _ChipRow(ctrl: ctrl, page: page, height: 44),
         Expanded(
-          child: ListView.builder(
-            key: PageStorageKey(ctrl.route),
-            itemCount: items.length + 1,
-            itemBuilder: (context, i) {
-              if (i < items.length) {
-                return _ResultRow(ctrl: ctrl, item: items[i]);
+          child: NotificationListener<ScrollUpdateNotification>(
+            onNotification: (n) {
+              // A failed page leaves a status, so only the button retries it.
+              if (page.hasMore &&
+                  !ctrl.pageLoading &&
+                  ctrl.status.isEmpty &&
+                  n.depth == 0 &&
+                  n.metrics.axis == Axis.vertical &&
+                  n.metrics.extentAfter < 360 &&
+                  (n.scrollDelta ?? 0) > 0) {
+                ctrl.loadMoreSearch();
               }
-              return Center(
-                child: Column(
-                  children: [
-                    if (ctrl.status.isNotEmpty) Text(ctrl.status),
-                    if (ctrl.pageLoading)
-                      const LinearProgressIndicator()
-                    else if (page.hasMore)
-                      TextButton(
-                        onPressed: ctrl.loadMoreSearch,
-                        child: Text(
-                          ctrl.status.isEmpty ? 'Load more' : 'Retry',
-                        ),
-                      ),
-                  ],
-                ),
-              );
+              return false;
             },
+            child: ListView.builder(
+              key: PageStorageKey(ctrl.route),
+              itemCount: items.length + 1,
+              itemBuilder: (context, i) {
+                if (i < items.length) {
+                  return _ResultRow(ctrl: ctrl, item: items[i]);
+                }
+                return Center(
+                  child: Column(
+                    children: [
+                      if (ctrl.status.isNotEmpty) Text(ctrl.status),
+                      if (ctrl.pageLoading)
+                        const LinearProgressIndicator()
+                      else if (page.hasMore)
+                        TextButton(
+                          onPressed: ctrl.loadMoreSearch,
+                          child: Text(
+                            ctrl.status.isEmpty ? 'Load more' : 'Retry',
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ],

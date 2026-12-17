@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:metrolist_flutter/ui/collection_menu.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
@@ -10,6 +11,35 @@ import 'package:metrolist_flutter/ui/widgets.dart';
 
 const _kSummaryCountUpDuration = Duration(milliseconds: 850);
 const _kSummaryCountUpCurve = Cubic(0.16, 1.0, 0.3, 1.0);
+
+bool _loadFailed(MetrolistController ctrl) =>
+    !ctrl.pageLoading &&
+    ctrl.status == ctrl.label('error_unknown', 'Failed to load');
+
+class _RetryBanner extends StatelessWidget {
+  const _RetryBanner({required this.ctrl});
+  final MetrolistController ctrl;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      children: [
+        Text(
+          ctrl.status,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+        TextButton(
+          onPressed: ctrl.refresh,
+          child: Text(ctrl.label('retry', 'Retry')),
+        ),
+      ],
+    ),
+  );
+}
 
 class HistoryView extends StatefulWidget {
   const HistoryView({super.key, required this.ctrl});
@@ -276,6 +306,8 @@ class _HistoryViewState extends State<HistoryView> {
     };
     _selected.retainAll(shown);
     final more = _ctrl.page?.historyMore ?? false;
+    final failed = _loadFailed(_ctrl);
+    final pinned = _ctrl.page?.details['pinned'];
 
     final rows = <Object>[];
     String? group;
@@ -382,6 +414,26 @@ class _HistoryViewState extends State<HistoryView> {
                             ),
                       icon: const Icon(Icons.sync_rounded),
                     ),
+                    if (pinned is bool)
+                      PopupMenuButton<String>(
+                        tooltip: 'More options',
+                        enabled: !_busy,
+                        onSelected: (action) => _change(
+                          action,
+                          const [],
+                          'Could not update Speed dial',
+                        ),
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: pinned ? 'unpin' : 'pin',
+                            child: Text(
+                              pinned
+                                  ? 'Unpin from Speed dial'
+                                  : 'Pin to Speed dial',
+                            ),
+                          ),
+                        ],
+                      ),
                   ],
                 )
               : Row(
@@ -415,8 +467,11 @@ class _HistoryViewState extends State<HistoryView> {
               ? const LinearProgressIndicator()
               : null,
         ),
+        if (failed) _RetryBanner(ctrl: _ctrl),
         Expanded(
-          child: rows.isEmpty && !more
+          child: rows.isEmpty && failed
+              ? const SizedBox.shrink()
+              : rows.isEmpty && !more
               ? Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -823,10 +878,89 @@ const _statsPeriods = [
   ('all', 'Lifetime'),
 ];
 
-class StatsView extends StatelessWidget {
-  const StatsView({super.key, required this.ctrl, this.savePng = savePngFile});
+/// Calendar mode and the preset behind each calendar range route. Ranges alone
+/// are ambiguous: in January the month and year ranges are identical.
+class _StatsChoices {
+  bool calendar = false;
+  final periods = <String, String>{};
+}
+
+final _statsChoices = Expando<_StatsChoices>();
+
+enum _StatsDetail { tracks, albums, artists }
+
+class StatsView extends StatefulWidget {
+  const StatsView({
+    super.key,
+    required this.ctrl,
+    this.savePng = savePngFile,
+    this.now = DateTime.now,
+  });
   final MetrolistController ctrl;
   final PngSaver savePng;
+  final DateTime Function() now;
+
+  @override
+  State<StatsView> createState() => _StatsViewState();
+}
+
+class _StatsViewState extends State<StatsView> {
+  _StatsDetail? _detail;
+
+  MetrolistController get ctrl => widget.ctrl;
+  PngSaver get savePng => widget.savePng;
+  _StatsChoices get _choices => _statsChoices[ctrl] ??= _StatsChoices();
+
+  String get _activePeriod =>
+      _choices.periods[ctrl.route] ?? ctrl.activeStatsPeriod;
+
+  bool get _calendar {
+    if (_choices.periods.containsKey(ctrl.route)) return true;
+    final period = ctrl.activeStatsPeriod;
+    final rolling = period != 'all' && _statsPeriods.any((p) => p.$1 == period);
+    return !rolling && _choices.calendar;
+  }
+
+  /// Opens a preset. Calendar presets run from their first day through today.
+  void _openPeriod(String id, bool calendar) {
+    setState(() => _choices.calendar = calendar);
+    var route = 'stats $id';
+    if (calendar && id != 'all') {
+      final now = widget.now();
+      final firstDay = MaterialLocalizations.of(context).firstDayOfWeekIndex;
+      final start = switch (id) {
+        'week' => DateTime(
+          now.year,
+          now.month,
+          now.day - (now.weekday % 7 - firstDay + 7) % 7,
+        ),
+        'month' => DateTime(now.year, now.month),
+        '3months' => DateTime(now.year, (now.month - 1) ~/ 3 * 3 + 1),
+        '6months' => DateTime(now.year, (now.month - 1) ~/ 6 * 6 + 1),
+        _ => DateTime(now.year),
+      };
+      final until =
+          DateTime(now.year, now.month, now.day + 1).millisecondsSinceEpoch - 1;
+      route = 'stats range ${start.millisecondsSinceEpoch} $until';
+      _choices.periods[route] = id;
+    }
+    if (route != ctrl.route) ctrl.open(route, 'Statistics');
+  }
+
+  void _setMode(bool calendar) {
+    if (calendar == _calendar) return;
+    final period = _activePeriod;
+    if (_statsPeriods.any((p) => p.$1 == period)) {
+      _openPeriod(period, calendar);
+    } else {
+      setState(() => _choices.calendar = calendar);
+    }
+  }
+
+  void _playAll(StatsData st) {
+    final first = st.songs.where((s) => s.key >= 0).firstOrNull;
+    if (first != null) ctrl.send('play ${ctrl.requestId} ${first.key}');
+  }
 
   Future<void> _pickRange(BuildContext context) async {
     final now = DateTime.now();
@@ -840,6 +974,9 @@ class StatsView extends StatelessWidget {
     final end = range.end;
     final until =
         DateTime(end.year, end.month, end.day + 1).millisecondsSinceEpoch - 1;
+    _choices.periods.remove(
+      'stats range ${range.start.millisecondsSinceEpoch} $until',
+    );
     ctrl.open(
       'stats range ${range.start.millisecondsSinceEpoch} $until',
       'Statistics',
@@ -861,9 +998,15 @@ class StatsView extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
     final st = ctrl.page?.stats;
-    final activePeriod = ctrl.activeStatsPeriod;
+    final activePeriod = _activePeriod;
+    final calendar = _calendar;
+    final failed = _loadFailed(ctrl);
     final periodLabel = _periodName(st?.period ?? activePeriod);
     final isRefreshing = ctrl.pageLoading && st != null;
+
+    if (st != null && _detail != null) {
+      return _buildDetail(context, st, _detail!);
+    }
 
     return Column(
       children: [
@@ -890,6 +1033,7 @@ class StatsView extends StatelessWidget {
                 : const SizedBox.shrink(),
           ),
         ),
+        if (failed) _RetryBanner(ctrl: ctrl),
         Expanded(
           child: AnimatedOpacity(
             duration: reducedMotion
@@ -940,19 +1084,30 @@ class StatsView extends StatelessWidget {
                     style: TextStyle(fontSize: 14, color: cs.onSurfaceVariant),
                   ),
                   const SizedBox(height: 14),
-                  if (st.songs.any((s) => s.key >= 0))
-                    SizedBox(
-                      height: 46,
-                      child: FilledButton.icon(
-                        onPressed: ctrl.pageLoading
-                            ? null
-                            : () => ctrl.send('shuffleAll ${ctrl.requestId}'),
-                        icon: const Icon(Icons.shuffle_rounded),
-                        label: Text(ctrl.label('shuffle', 'Shuffle')),
-                      ),
-                    ),
+                  if (st.songs.any((s) => s.key >= 0)) _playButtons(st),
                   const SizedBox(height: 14),
                 ],
+                SizedBox(
+                  height: 36,
+                  child: Row(
+                    children: [
+                      for (final (label, value) in const [
+                        ('Rolling', false),
+                        ('Calendar', true),
+                      ]) ...[
+                        _ConnectedPeriodSegment(
+                          label: label,
+                          selected: calendar == value,
+                          isFirst: !value,
+                          isLast: value,
+                          onTap: () => _setMode(value),
+                        ),
+                        const SizedBox(width: 2),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
                 SizedBox(
                   height: 40,
                   child: ListView.separated(
@@ -967,8 +1122,8 @@ class StatsView extends StatelessWidget {
                         isFirst: i == 0,
                         isLast: i == _statsPeriods.length - 1,
                         onTap: () {
-                          if (id != activePeriod) {
-                            ctrl.open('stats $id', 'Statistics');
+                          if (id != activePeriod || calendar) {
+                            _openPeriod(id, calendar);
                           }
                         },
                       );
@@ -976,7 +1131,9 @@ class StatsView extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 18),
-                if (st == null)
+                if (st == null && failed)
+                  const SizedBox.shrink()
+                else if (st == null)
                   Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
@@ -988,13 +1145,10 @@ class StatsView extends StatelessWidget {
                   )
                 else ...[
                   if (st.songs.isNotEmpty) ...[
-                    Text(
+                    _sectionHeader(
+                      cs,
                       '${st.trackCount} tracks',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: cs.primary,
-                      ),
+                      _StatsDetail.tracks,
                     ),
                     const SizedBox(height: 10),
                     SizedBox(
@@ -1005,21 +1159,15 @@ class StatsView extends StatelessWidget {
                         separatorBuilder: (_, __) => const SizedBox(width: 12),
                         itemBuilder: (context, i) {
                           final s = st.songs[i];
-                          void search() =>
-                              ctrl.submitSearch('${s.title} ${s.artist}');
                           return _songMenu(
                             ctrl,
                             context,
                             s.key,
-                            fallback: search,
+                            fallback: () => _searchSong(s),
                             title: s.title,
                             _StatsCardTile(
                               width: 148,
-                              onTap: s.key >= 0
-                                  ? () => ctrl.send(
-                                      'play ${ctrl.requestId} ${s.key}',
-                                    )
-                                  : search,
+                              onTap: () => _playSong(s),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -1059,13 +1207,10 @@ class StatsView extends StatelessWidget {
                     const SizedBox(height: 18),
                   ],
                   if (st.albums.isNotEmpty) ...[
-                    Text(
+                    _sectionHeader(
+                      cs,
                       '${st.albumCount} albums',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: cs.primary,
-                      ),
+                      _StatsDetail.albums,
                     ),
                     const SizedBox(height: 10),
                     SizedBox(
@@ -1076,14 +1221,9 @@ class StatsView extends StatelessWidget {
                         separatorBuilder: (_, __) => const SizedBox(width: 12),
                         itemBuilder: (context, i) {
                           final a = st.albums[i];
-                          final canOpen =
-                              a.id.trim().isNotEmpty &&
-                              !a.id.contains(RegExp(r'\s'));
                           final tile = _StatsCardTile(
                             width: 148,
-                            onTap: canOpen
-                                ? () => ctrl.open('album ${a.id}', a.title)
-                                : () => ctrl.submitSearch(a.title),
+                            onTap: () => _openItem('album', a.id, a.title),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -1116,22 +1256,13 @@ class StatsView extends StatelessWidget {
                               ],
                             ),
                           );
-                          if (!canOpen) {
-                            return _searchMenu(context, ctrl, a.title, tile);
-                          }
-                          return MediaMenuTarget(
-                            open: (pos) => showCollectionMenu(
-                              context,
-                              pos,
-                              ctrl,
-                              CardItem(
-                                kind: 'album',
-                                id: a.id,
-                                title: a.title,
-                                art: a.art,
-                              ),
-                            ),
-                            child: tile,
+                          return _itemMenu(
+                            context,
+                            'album',
+                            a.id,
+                            a.title,
+                            a.art,
+                            tile,
                           );
                         },
                       ),
@@ -1139,13 +1270,10 @@ class StatsView extends StatelessWidget {
                     const SizedBox(height: 18),
                   ],
                   if (st.artists.isNotEmpty) ...[
-                    Text(
+                    _sectionHeader(
+                      cs,
                       '${st.artistCount} artists',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: cs.primary,
-                      ),
+                      _StatsDetail.artists,
                     ),
                     const SizedBox(height: 10),
                     SizedBox(
@@ -1156,14 +1284,9 @@ class StatsView extends StatelessWidget {
                         separatorBuilder: (_, __) => const SizedBox(width: 14),
                         itemBuilder: (context, i) {
                           final a = st.artists[i];
-                          final canOpen =
-                              a.id.trim().isNotEmpty &&
-                              !a.id.contains(RegExp(r'\s'));
                           final tile = _StatsCardTile(
                             width: 132,
-                            onTap: canOpen
-                                ? () => ctrl.open('artist ${a.id}', a.title)
-                                : () => ctrl.submitSearch(a.title),
+                            onTap: () => _openItem('artist', a.id, a.title),
                             child: Column(
                               children: [
                                 MetrolistArtwork(
@@ -1192,22 +1315,13 @@ class StatsView extends StatelessWidget {
                               ],
                             ),
                           );
-                          if (!canOpen) {
-                            return _searchMenu(context, ctrl, a.title, tile);
-                          }
-                          return MediaMenuTarget(
-                            open: (pos) => showCollectionMenu(
-                              context,
-                              pos,
-                              ctrl,
-                              CardItem(
-                                kind: 'artist',
-                                id: a.id,
-                                title: a.title,
-                                art: a.art,
-                              ),
-                            ),
-                            child: tile,
+                          return _itemMenu(
+                            context,
+                            'artist',
+                            a.id,
+                            a.title,
+                            a.art,
+                            tile,
                           );
                         },
                       ),
@@ -1267,6 +1381,211 @@ class StatsView extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _playButtons(StatsData st) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      FilledButton.icon(
+        onPressed: ctrl.pageLoading ? null : () => _playAll(st),
+        icon: const Icon(Icons.play_arrow_rounded),
+        label: const Text('Play all'),
+      ),
+      FilledButton.tonalIcon(
+        onPressed: ctrl.pageLoading
+            ? null
+            : () => ctrl.send('shuffleAll ${ctrl.requestId}'),
+        icon: const Icon(Icons.shuffle_rounded),
+        label: Text(ctrl.label('shuffle', 'Shuffle')),
+      ),
+    ],
+  );
+
+  Widget _sectionHeader(ColorScheme cs, String title, _StatsDetail detail) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: cs.primary,
+                ),
+              ),
+            ),
+            TextButton(
+              key: ValueKey('see_all_${detail.name}'),
+              onPressed: () => setState(() => _detail = detail),
+              child: const Text('See all'),
+            ),
+          ],
+        ),
+      );
+
+  void _searchSong(StatsSong s) => ctrl.submitSearch('${s.title} ${s.artist}');
+
+  void _playSong(StatsSong s) {
+    if (ctrl.pageLoading) return;
+    if (s.key >= 0) {
+      ctrl.send('play ${ctrl.requestId} ${s.key}');
+    } else {
+      _searchSong(s);
+    }
+  }
+
+  bool _canOpen(String id) =>
+      id.trim().isNotEmpty && !id.contains(RegExp(r'\s'));
+
+  void _openItem(String kind, String id, String title) {
+    if (_canOpen(id)) {
+      ctrl.open('$kind $id', title);
+    } else {
+      ctrl.submitSearch(title);
+    }
+  }
+
+  Widget _itemMenu(
+    BuildContext context,
+    String kind,
+    String id,
+    String title,
+    String art,
+    Widget child,
+  ) {
+    if (!_canOpen(id)) return _searchMenu(context, ctrl, title, child);
+    return MediaMenuTarget(
+      open: (pos) => showCollectionMenu(
+        context,
+        pos,
+        ctrl,
+        CardItem(kind: kind, id: id, title: title, art: art),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _buildDetail(BuildContext context, StatsData st, _StatsDetail detail) {
+    void back() => setState(() => _detail = null);
+    final (title, count) = switch (detail) {
+      _StatsDetail.tracks => ('Top tracks', st.songs.length),
+      _StatsDetail.albums => ('Top albums', st.albums.length),
+      _StatsDetail.artists => ('Top artists', st.artists.length),
+    };
+    Widget row(
+      int i,
+      String name,
+      String subtitle,
+      String art,
+      VoidCallback onTap, {
+      bool circle = false,
+    }) => ListTile(
+      leading: MetrolistArtwork(url: art, size: 48, circle: circle),
+      title: Text(
+        '${i + 1}. $name',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+      onTap: onTap,
+    );
+
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): back},
+      child: Focus(
+        autofocus: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Back to statistics',
+                  onPressed: back,
+                  icon: const Icon(Icons.arrow_back_rounded),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+              ],
+            ),
+            if (_loadFailed(ctrl)) _RetryBanner(ctrl: ctrl),
+            if (detail == _StatsDetail.tracks &&
+                st.songs.any((s) => s.key >= 0))
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: _playButtons(st),
+              ),
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.only(bottom: 24),
+                itemCount: count,
+                itemBuilder: (context, i) {
+                  switch (detail) {
+                    case _StatsDetail.tracks:
+                      final s = st.songs[i];
+                      return _songMenu(
+                        ctrl,
+                        context,
+                        s.key,
+                        fallback: () => _searchSong(s),
+                        title: s.title,
+                        row(
+                          i,
+                          s.title,
+                          '${s.artist} · ${playCountLabel(s.playCount)}',
+                          s.art,
+                          () => _playSong(s),
+                        ),
+                      );
+                    case _StatsDetail.albums:
+                      final a = st.albums[i];
+                      return _itemMenu(
+                        context,
+                        'album',
+                        a.id,
+                        a.title,
+                        a.art,
+                        row(
+                          i,
+                          a.title,
+                          '${a.artist} · ${playCountLabel(a.playCount)}',
+                          a.art,
+                          () => _openItem('album', a.id, a.title),
+                        ),
+                      );
+                    case _StatsDetail.artists:
+                      final a = st.artists[i];
+                      return _itemMenu(
+                        context,
+                        'artist',
+                        a.id,
+                        a.title,
+                        a.art,
+                        row(
+                          i,
+                          a.title,
+                          playCountLabel(a.playCount),
+                          a.art,
+                          () => _openItem('artist', a.id, a.title),
+                          circle: true,
+                        ),
+                      );
+                  }
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

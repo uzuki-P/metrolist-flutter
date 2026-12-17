@@ -293,6 +293,8 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
         c.open('history', c.label('history', 'History'));
       case 3:
         c.open('stats week', c.label('statistics', 'Statistics'));
+      case 4:
+        c.send('listenTogether');
     }
   }
 
@@ -742,9 +744,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                                                 if (c.route.startsWith(
                                                   'search ',
                                                 )) {
-                                                  c.openLibraryTab(
-                                                    c.libraryTab,
-                                                  );
+                                                  c.leaveSearch();
                                                 }
                                               } else {
                                                 setState(
@@ -977,6 +977,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
           if (narrowRail)
             Expanded(
               child: NavigationRail(
+                scrollable: true,
                 selectedIndex: _selectedNavIndex(c),
                 labelType: NavigationRailLabelType.all,
                 minWidth: AdaptiveLayoutMetrics.railCollapsedWidth,
@@ -1002,6 +1003,11 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                     selectedIcon: Icon(Icons.show_chart_rounded),
                     label: Text(c.label('statistics', 'Statistics')),
                   ),
+                  if (c.hasDesktopSettings)
+                    const NavigationRailDestination(
+                      icon: Icon(Icons.groups_outlined),
+                      label: Text('Together'),
+                    ),
                 ],
               ),
             )
@@ -1009,7 +1015,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
             Expanded(
               child: ListView.builder(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                itemCount: 7 + c.playlists.length,
+                itemCount: (c.hasDesktopSettings ? 8 : 7) + c.playlists.length,
                 itemBuilder: (context, index) {
                   switch (index) {
                     case 0:
@@ -1051,9 +1057,18 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                         ),
                       );
                     case 4:
-                      return const Divider(height: 18);
+                      if (c.hasDesktopSettings) {
+                        return _drawerTile(
+                          context,
+                          icon: Icons.groups_outlined,
+                          title: 'Together',
+                          active: false,
+                          onTap: () => c.send('listenTogether'),
+                        );
+                      }
                   }
-                  final playlistIndex = index - 5;
+                  final playlistIndex = index - (c.hasDesktopSettings ? 6 : 5);
+                  if (playlistIndex < 0) return const Divider(height: 18);
                   if (playlistIndex < c.playlists.length) {
                     final pl = c.playlists[playlistIndex];
                     return MediaMenuTarget(
@@ -1568,6 +1583,8 @@ class _RightSideSheet extends StatelessWidget {
                       child: ValueListenableBuilder<int>(
                         valueListenable: ctrl.activeLyric,
                         builder: (context, activeIndex, _) => SyncedLyricsList(
+                          progress: ctrl.progress,
+                          position: () => ctrl.positionMs,
                           onShare: ctrl.hasDesktopSettings
                               ? ctrl.shareLyrics
                               : null,
@@ -1649,6 +1666,8 @@ class _FullPaneLyricsView extends StatelessWidget {
           child: ValueListenableBuilder<int>(
             valueListenable: ctrl.activeLyric,
             builder: (context, activeIndex, _) => SyncedLyricsList(
+              progress: ctrl.progress,
+              position: () => ctrl.positionMs,
               onShare: ctrl.hasDesktopSettings ? ctrl.shareLyrics : null,
               neutral: ctrl.neutralLyrics,
               autoScroll: ctrl.lyricsAutoScroll,

@@ -48,7 +48,7 @@ public class Test {
   static Dict Media(string id,string action, object data=null){
     Send("media "+(++serial)+" "+id+" "+action+" "+json.Serialize(data));
     var r=Wait("mediaId",serial);
-    if(action!="state") Check((bool)r["success"],action);
+    if(action!="state" && action!="newPlaylist" && action!="libraryIndex") Check((bool)r["success"],action);
     return r;
   }
   static void Pair(string id,string key,string add,string remove){
@@ -116,6 +116,14 @@ public class Test {
       Check(List(Wait("playlists",null),"playlists").Length==0,"empty isolated profile");
       Check(!(bool)Wait("signedIn",null)["signedIn"],"signed out");
       CheckPreferences();
+      Send("surprisePin true");
+      Wait("surprisePinned",true);
+      Send("surprisePin false");
+      Wait("surprisePinned",false);
+      Log("PASS surprise tile pin and unpin");
+      Media("history","pinHistory",new {ids=new int[0]});
+      Check((bool)((Dict)((Dict)View(48,"history")["page"])["details"])["pinned"],"history header pinned");
+      Media("history","unpinHistory",new {ids=new int[0]});
       if(Environment.GetEnvironmentVariable("HISTORY_FIXTURE")=="1") CheckHistory();
       Send("suggest 1 ed sheeran");
       var suggestions=Wait("suggestionId",1);
@@ -234,6 +242,10 @@ public class Test {
       var undone=List(View(29,"queue"),"queue").Cast<Dict>();
       Check(undone.Select(Id).SequenceEqual(duplicates.Select(Id)),"undo restores duplicate order");
       Send("queueClear");
+      var index=Media("local","libraryIndex",new {query=(string)duplicates[0]["title"]});
+      Check(List(index,"matches").Contains("playlist:"+stored),"find playlist by song title");
+      var created=Media("local","newPlaylist",new {name="From picker"});
+      Check(!String.IsNullOrEmpty((string)created["stored"]),"create from picker");
       Log("DONE");
     }catch(Exception ex){Log("FAIL "+ex.ToString());}
     GC.KeepAlive(timer);

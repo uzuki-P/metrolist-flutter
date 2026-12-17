@@ -53,19 +53,32 @@ class HomeBrowseView extends StatelessWidget {
       return _FilteredSearch(ctrl: ctrl, page: p);
     }
     final moreHome = ctrl.route.split(' ').first == 'home' && p.hasMore;
+    final moreBrowse =
+        ctrl.route.startsWith('browse ') && ctrl.canLoadMoreBrowse;
+    void loadMore() => moreBrowse ? ctrl.browseMore() : ctrl.loadMoreHome();
+    // As in v14, a Browse page holding only songs plays or shuffles them all.
+    final items = [for (final sh in shelves) ...sh.items];
+    final browseKeys =
+        ctrl.route.startsWith('browse ') && items.every((c) => c.kind == 'song')
+        ? items.where((c) => c.key >= 0).map((c) => c.key).join(',')
+        : '';
+    void playBrowse(String action) =>
+        ctrl.send('collection ${ctrl.requestId} $action shelf $browseKeys');
     return NotificationListener<ScrollUpdateNotification>(
       onNotification: (n) {
-        if (moreHome &&
+        if ((moreHome || moreBrowse) &&
+            !ctrl.pageLoading &&
             ctrl.status.isEmpty &&
             n.depth == 0 &&
             n.metrics.axis == Axis.vertical &&
             n.metrics.extentAfter < 360 &&
             (n.scrollDelta ?? 0) > 0) {
-          ctrl.loadMoreHome();
+          loadMore();
         }
         return false;
       },
       child: ListView(
+        key: PageStorageKey('shelves-${ctrl.route}'),
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           if (ctrl.route.startsWith('artist ')) ...[
@@ -93,19 +106,7 @@ class HomeBrowseView extends StatelessWidget {
             const SizedBox(height: 16),
           ],
           if (p.chips.isNotEmpty) ...[
-            SizedBox(
-              height: 40,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: p.chips.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, i) => _ExpressiveFilterChip(
-                  label: p.chips[i],
-                  selected: p.selected == i,
-                  onTap: () => ctrl.selectChip(i),
-                ),
-              ),
-            ),
+            _ChipRow(ctrl: ctrl, page: p, height: 40),
             const SizedBox(height: 10),
           ],
           // Revalidation progress indicator matching v14 HomeRevalidationIndicator
@@ -134,6 +135,29 @@ class HomeBrowseView extends StatelessWidget {
           ),
           if (p.chips.isNotEmpty && !ctrl.pageLoading)
             const SizedBox(height: 6),
+          if (browseKeys.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => playBrowse('play'),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: const Text('Play all'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => playBrowse('shuffle'),
+                      icon: const Icon(Icons.shuffle_rounded),
+                      label: const Text('Shuffle'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           AnimatedSwitcher(
             duration: reducedMotion
                 ? Duration.zero
@@ -198,10 +222,10 @@ class HomeBrowseView extends StatelessWidget {
               ],
             ),
           ),
-          if (moreHome)
+          if (moreHome || moreBrowse)
             Center(
               child: TextButton(
-                onPressed: ctrl.pageLoading ? null : ctrl.loadMoreHome,
+                onPressed: ctrl.pageLoading ? null : loadMore,
                 child: Text(
                   ctrl.pageLoading
                       ? 'Loading…'
@@ -438,6 +462,11 @@ class _SpeedDialSectionState extends State<_SpeedDialSection>
   int _diceFace = 5;
   bool _rolling = false;
   int? _highlightedIndex;
+  bool get _surprisePinned => widget.ctrl.surprisePinned;
+  void _toggleSurprisePin() {
+    setState(() => widget.ctrl.surprisePinned = !_surprisePinned);
+    widget.ctrl.send('surprisePin $_surprisePinned');
+  }
 
   @override
   void initState() {
@@ -541,6 +570,15 @@ class _SpeedDialSectionState extends State<_SpeedDialSection>
                     title: 'Roll dice',
                     run: _rollDice,
                   ),
+                  (
+                    icon: _surprisePinned
+                        ? Icons.push_pin_outlined
+                        : Icons.push_pin_rounded,
+                    title: _surprisePinned
+                        ? 'Unpin from Speed dial'
+                        : 'Pin to Speed dial',
+                    run: _toggleSurprisePin,
+                  ),
                 ],
                 groups: [
                   [
@@ -552,10 +590,26 @@ class _SpeedDialSectionState extends State<_SpeedDialSection>
                   ],
                 ],
               ),
-              child: _SpeedDialDiceTile(
-                face: _diceFace,
-                rollAnimation: _rollCtrl,
-                onTap: _rollDice,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _SpeedDialDiceTile(
+                    face: _diceFace,
+                    rollAnimation: _rollCtrl,
+                    onTap: _rollDice,
+                  ),
+                  if (_surprisePinned)
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Icon(
+                        Icons.push_pin_rounded,
+                        size: 16,
+                        color: cs.onSecondaryContainer,
+                        semanticLabel: 'Surprise tile pinned',
+                      ),
+                    ),
+                ],
               ),
             );
           }
@@ -1329,6 +1383,8 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                               Text(
                                 isDownloads && t.state != 'DOWNLOADED'
                                     ? _downloadStateLabel(ctrl, t.state, dlPct)
+                                    : isDownloads && t.bytes > 0
+                                    ? '${t.artist} · ${(t.bytes / 1048576).toStringAsFixed(1)} MiB'
                                     : t.artist,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -1509,14 +1565,21 @@ class _DetailTracksViewState extends State<DetailTracksView> {
         else if (ctrl.status.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              ctrl.status,
-              style: TextStyle(color: cs.onSurfaceVariant),
+            child: Wrap(
+              children: [
+                Text(ctrl.status, style: TextStyle(color: cs.onSurfaceVariant)),
+                if (!ctrl.pageLoading && tracks.isEmpty)
+                  TextButton(
+                    onPressed: ctrl.refresh,
+                    child: const Text('Retry'),
+                  ),
+              ],
             ),
           ),
         Expanded(
           child: canDrag
               ? ReorderableListView.builder(
+                  key: PageStorageKey('tracks-${ctrl.route}'),
                   buildDefaultDragHandles: false,
                   itemExtent: 64,
                   itemCount: tracks.length,
@@ -1526,6 +1589,7 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                 )
               : suggestions != null
               ? CustomScrollView(
+                  key: PageStorageKey('tracks-${ctrl.route}'),
                   slivers: [
                     SliverFixedExtentList.builder(
                       itemExtent: 64,
@@ -1536,6 +1600,7 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                   ],
                 )
               : ListView.builder(
+                  key: PageStorageKey('tracks-${ctrl.route}'),
                   itemExtent: 64,
                   itemCount: tracks.length,
                   itemBuilder: (ctx, i) => trackRow(ctx, i, narrow),
@@ -1755,6 +1820,16 @@ class _PlaylistHeader extends StatelessWidget {
                 tooltip: 'Download all',
                 onPressed: ctrl.downloadAll,
                 icon: const Icon(Icons.download_rounded),
+              ),
+            if (ctrl.songs.isNotEmpty && !ctrl.route.startsWith('album '))
+              IconButton(
+                tooltip: 'Export playlist',
+                onPressed: () => exportPlaylist(
+                  context,
+                  pl?.title ?? page.title,
+                  ctrl.songs,
+                ),
+                icon: const Icon(Icons.file_download_outlined),
               ),
             MenuOverflow(open: menu),
           ],

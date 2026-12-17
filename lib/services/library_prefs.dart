@@ -10,7 +10,9 @@ enum LibrarySort {
   artist('Artist'),
   album('Album'),
   duration('Duration'),
-  songCount('Song count');
+  songCount('Song count'),
+  playCount('Play count'),
+  manual('Manual order');
 
   const LibrarySort(this.label);
   final String label;
@@ -18,7 +20,7 @@ enum LibrarySort {
 
 typedef SavedSort = ({String sort, bool descending});
 
-/// Sort choices, kept in library.json next to prefs.json.
+/// Sort choices, manual order, pins, hidden items and grid size, kept in library.json next to prefs.json.
 /// Tests never touch the user's file unless they pass one in.
 class LibraryPrefs extends ChangeNotifier {
   LibraryPrefs([this.file]) {
@@ -26,13 +28,33 @@ class LibraryPrefs extends ChangeNotifier {
       final f = file;
       if (f == null || !f.existsSync()) return;
       final json = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
-      for (final entry in (json['sorts'] as Map<String, dynamic>).entries) {
-        final value = entry.value;
-        if (value is! Map<String, dynamic>) continue;
-        _sorts[entry.key] = (
-          sort: value['sort'].toString(),
-          descending: value['descending'] == true,
-        );
+      if (json['sorts'] case final Map<String, dynamic> sorts) {
+        for (final entry in sorts.entries) {
+          final value = entry.value;
+          if (value is! Map<String, dynamic>) continue;
+          _sorts[entry.key] = (
+            sort: value['sort'].toString(),
+            descending: value['descending'] == true,
+          );
+        }
+      }
+      if (json['order'] case final Map<String, dynamic> order) {
+        for (final entry in order.entries) {
+          if (entry.value case final List<dynamic> keys) {
+            _order[entry.key] = keys.whereType<String>().toList();
+          }
+        }
+      }
+      if (json['pinned'] case final List<dynamic> pinned) {
+        _pinned.addAll(pinned.whereType<String>());
+      }
+      if (json['hidden'] case final Map<String, dynamic> hidden) {
+        for (final entry in hidden.entries) {
+          _hidden[entry.key] = entry.value.toString();
+        }
+      }
+      if (json['gridSize'] case final num size) {
+        _gridSize = size.toDouble().clamp(minGridSize, maxGridSize);
       }
     } catch (_) {}
   }
@@ -58,10 +80,73 @@ class LibraryPrefs extends ChangeNotifier {
   final File? file;
   final Map<String, SavedSort> _sorts = {};
 
+  final Map<String, List<String>> _order = {};
+  final List<String> _pinned = [];
+  final Map<String, String> _hidden = {};
+  double? _gridSize;
+
+  static const minGridSize = 104.0, maxGridSize = 288.0, gridStep = 24.0;
+
+  /// Stable identity of a library card. IDs can repeat across types.
+  static String itemKey(String type, String id) => '$type:$id';
+
   SavedSort? saved(String key) => _sorts[key];
 
   void save(String key, String sort, bool descending) {
     _sorts[key] = (sort: sort, descending: descending);
+    _changed();
+  }
+
+  /// Target card width, or null to fit the window.
+  double? get gridSize => _gridSize;
+
+  void setGridSize(double? size) {
+    final next = size?.clamp(minGridSize, maxGridSize);
+    if (next == _gridSize) return;
+    _gridSize = next;
+    _changed();
+  }
+
+  bool isPinned(String key) => _pinned.contains(key);
+
+  /// Position among pins, or -1.
+  int pinIndex(String key) => _pinned.indexOf(key);
+
+  void togglePin(String key) {
+    if (!_pinned.remove(key)) _pinned.add(key);
+    _changed();
+  }
+
+  /// Hidden item keys and the titles to show when restoring them.
+  Map<String, String> get hidden => Map.unmodifiable(_hidden);
+
+  bool isHidden(String key) => _hidden.containsKey(key);
+
+  void hide(String key, String title) {
+    _hidden[key] = title;
+    _changed();
+  }
+
+  void restore(String key) {
+    if (_hidden.remove(key) != null) _changed();
+  }
+
+  List<String> order(String tab) => List.unmodifiable(_order[tab] ?? const []);
+
+  /// Moves [key] to where [target] is. [shown] is the current display order.
+  /// Saved keys that are filtered out or hidden keep their places.
+  void move(String tab, List<String> shown, String key, String target) {
+    final saved = _order[tab] ?? const <String>[];
+    final known = saved.toSet();
+    final next = [...saved, ...shown.where((k) => !known.contains(k))];
+    final from = next.indexOf(key), to = next.indexOf(target);
+    if (from < 0 || to < 0 || from == to) return;
+    next.insert(to, next.removeAt(from));
+    _order[tab] = next;
+    _changed();
+  }
+
+  void _changed() {
     try {
       file?.parent.createSync(recursive: true);
       file?.writeAsStringSync(
@@ -70,6 +155,10 @@ class LibraryPrefs extends ChangeNotifier {
             for (final e in _sorts.entries)
               e.key: {'sort': e.value.sort, 'descending': e.value.descending},
           },
+          'order': _order,
+          'pinned': _pinned,
+          'hidden': _hidden,
+          if (_gridSize != null) 'gridSize': _gridSize,
         }),
       );
     } catch (_) {}

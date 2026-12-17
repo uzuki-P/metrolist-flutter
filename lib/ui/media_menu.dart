@@ -1318,42 +1318,68 @@ Future<void> showSongContextMenu(
       _MenuEntry(
         icon: Icons.info_outline_rounded,
         title: 'Details',
-        onRun: () => showDialog<void>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text(song.title),
-            content: SelectableText(
-              [
-                if (song.artist.isNotEmpty) 'Artist: ${song.artist}',
-                if (song.album.isNotEmpty) 'Album: ${song.album}',
-                if (song.seconds > 0)
-                  'Duration: ${formatClock(song.seconds * 1000)}',
-                if (song.year > 0) 'Year: ${song.year}',
-                if (song.trackNumber > 0) 'Track: ${song.trackNumber}',
-                if (song.listeningMs > 0)
-                  'Listening time: ${formatClock(song.listeningMs)}',
-                if (song.albumId.isNotEmpty) 'Album ID: ${song.albumId}',
-                if (song.artistId.isNotEmpty) 'Artist ID: ${song.artistId}',
-                if (song.id.isNotEmpty) 'ID: ${song.id}',
-              ].join('\n'),
-            ),
-            actions: [
-              if (song.id.isNotEmpty)
-                TextButton(
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: songUrl));
-                    Navigator.pop(ctx);
-                  },
-                  child: const Text('Copy link'),
-                ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Close'),
+        onRun: () {
+          final format = ctrl.songFormat(song);
+          showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(song.title),
+              scrollable: true,
+              content: FutureBuilder<Map<String, dynamic>>(
+                future: format,
+                builder: (context, snapshot) {
+                  final data = snapshot.data ?? const {};
+                  return SelectableText(
+                    [
+                      if (song.artist.isNotEmpty) 'Artist: ${song.artist}',
+                      if (song.album.isNotEmpty) 'Album: ${song.album}',
+                      if (song.seconds > 0)
+                        'Duration: ${formatClock(song.seconds * 1000)}',
+                      if (song.year > 0) 'Year: ${song.year}',
+                      if (song.trackNumber > 0) 'Track: ${song.trackNumber}',
+                      if (song.listeningMs > 0)
+                        'Listening time: ${formatClock(song.listeningMs)}',
+                      if (song.albumId.isNotEmpty) 'Album ID: ${song.albumId}',
+                      if (song.artistId.isNotEmpty)
+                        'Artist ID: ${song.artistId}',
+                      if (song.id.isNotEmpty) 'ID: ${song.id}',
+                      if (data['mime'] != null)
+                        'Format: ${data['mime']} (itag ${data['itag']})',
+                      if (data['codec'] != null) 'Codec: ${data['codec']}',
+                      if ((data['bitrate'] ?? 0) > 0)
+                        'Bitrate: ${(data['bitrate'] / 1000).round()} kbps',
+                      if ((data['sampleRate'] ?? 0) > 0)
+                        'Sample rate: ${data['sampleRate']} Hz',
+                      if ((data['bytes'] ?? 0) > 0)
+                        'Size: ${(data['bytes'] / 1048576).toStringAsFixed(2)} MiB',
+                    ].join('\n'),
+                  );
+                },
               ),
-            ],
-          ),
-        ),
+              actions: [
+                if (song.id.isNotEmpty)
+                  TextButton(
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: songUrl));
+                      Navigator.pop(ctx);
+                    },
+                    child: const Text('Copy link'),
+                  ),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Close'),
+                ),
+              ],
+            ),
+          );
+        },
       ),
+      if (ctrl.sleepTimer.value.guest && available)
+        _MenuEntry(
+          icon: Icons.groups_outlined,
+          title: 'Suggest to room',
+          onRun: () => ctrl.changeSong(song, 'suggestTrack'),
+        ),
     ]),
   ];
 
@@ -1466,6 +1492,54 @@ Future<PlaylistInfo?> pickPlaylist(
             ),
           ),
           actions: [
+            TextButton.icon(
+              icon: const Icon(Icons.add),
+              label: const Text('New playlist'),
+              onPressed: () async {
+                var name = '';
+                final title = await showDialog<String>(
+                  context: ctx,
+                  builder: (dialog) => AlertDialog(
+                    title: const Text('New playlist'),
+                    content: TextField(
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Playlist name',
+                      ),
+                      onChanged: (v) => name = v.trim(),
+                      onSubmitted: (v) {
+                        if (v.trim().isNotEmpty) {
+                          Navigator.pop(dialog, v.trim());
+                        }
+                      },
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialog),
+                        child: const Text('Cancel'),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          if (name.isNotEmpty) Navigator.pop(dialog, name);
+                        },
+                        child: const Text('Create'),
+                      ),
+                    ],
+                  ),
+                );
+                if (title == null || !ctx.mounted) return;
+                final created = await ctrl.createPlaylistForPicker(title);
+                if (!ctx.mounted) return;
+                if (created != null) {
+                  Navigator.pop(ctx, created);
+                } else {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('Could not create playlist')),
+                  );
+                }
+              },
+            ),
+
             TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancel'),

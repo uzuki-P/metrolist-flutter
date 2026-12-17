@@ -360,6 +360,9 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     .sortedByDescending { it.downloadDate }.map { file ->
                         known[file.songId] ?: file.toSongItem().copy(thumbnail = file.thumbnailUrl)
                     }
+                val sizes = withContext(Dispatchers.IO) {
+                    downloads.associate { song -> song.id to (DownloadManager.getLocalAudioPath(song.id)?.let { java.io.File(it).length() } ?: 0L) }
+                }
                 output.send(buildJsonObject {
                     put("downloads", buildJsonArray {
                         states.forEach { (id, state) ->
@@ -372,7 +375,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                             }
                         }
                         downloads.forEachIndexed { i, song ->
-                            add(JsonObject(song.summary(i.toLong()) + ("state" to JsonPrimitive("DOWNLOADED"))))
+                            add(JsonObject(song.summary(i.toLong()) + mapOf("state" to JsonPrimitive("DOWNLOADED"), "bytes" to JsonPrimitive(sizes[song.id] ?: 0L))))
                         }
                     })
                 }.toString())
@@ -415,6 +418,17 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                 add(buildJsonObject {
                                     put("time", if (it.time < 0) -1L else (it.time - offset).coerceAtLeast(0))
                                     put("text", it.text)
+                                    it.words?.takeIf { words -> words.any { word -> !word.isLineTimed } }?.let { words ->
+                                        put("words", buildJsonArray {
+                                            words.forEach { word ->
+                                                add(buildJsonObject {
+                                                    put("text", word.text)
+                                                    put("time", (word.startTime * 1000).toLong() - offset)
+                                                    put("end", (word.endTime * 1000).toLong() - offset)
+                                                })
+                                            }
+                                        })
+                                    }
                                 })
                             }
                         }
@@ -455,6 +469,10 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                 put("liked", track != null && SongLikeState.isLiked(track.id))
                 put("playing", PlayerState.isPlaying)
                 put("loading", PlayerState.isPlaybackLoading)
+                put("downloadPlayback", PlayerState.player.currentPlaybackResource.value?.let {
+                    it.videoId == track?.id && it.profileId == "downloaded-audio"
+                } == true)
+                put("surprisePinned", Settings.shared.speedDialSurprisePinned)
                 put("reconnecting", PlayerState.isReconnecting)
                 put("castAvailable", Settings.shared.castEnabled && Settings.shared.showPlayerCastButton && !PlayerState.isListenTogetherGuest())
                 // The cached position updates only once per second without a visible Compose window.
@@ -488,7 +506,8 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                 val command = line.substringBefore(' ')
                 when (command) {
                     "settings" -> {
-                        settingsWindow.show(arg)
+                        if (arg == "playlistImport") com.metrolist.desktop.state.app.UiState.openPlaylistImportRequested = true
+                        settingsWindow.show(if (arg == "playlistImport") "desktop" else arg)
                         if (arg == "logs") com.metrolist.desktop.state.app.UiState.showLogViewer = true
                     }
                     "preference" -> settingsWindow.update(arg)
@@ -506,6 +525,8 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     }
                     "preferencesReady" -> settingsReady = true
                     "onboarding" -> showFlutterOnboarding { output.trySend("""{"requestLogin":true}""") }
+                    "surprisePin" -> arg.toBooleanStrictOrNull()?.let { Settings.shared.speedDialSurprisePinned = it }
+                    "listenTogether" -> if (Settings.shared.listenTogetherEnabled) showFlutterRoom() else settingsWindow.show("integrations")
                     "castDialog" -> if (Settings.shared.castEnabled && !PlayerState.isListenTogetherGuest()) showFlutterCast()
                     "miniplayer" -> PlayerState.showMiniplayer = !PlayerState.showMiniplayer
                     "lyricsTools" -> showFlutterLyricsTools(arg)
@@ -528,11 +549,34 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         launch {
                             val reply = try {
                                 when (action) {
-                                    "editHistory", "deleteHistory", "syncHistory" -> {
+                                    "editHistory", "deleteHistory", "syncHistory", "pinHistory", "unpinHistory" -> {
                                         val ok = withContext(Dispatchers.IO) {
                                             changeHistory(action.removeSuffix("History"), parts[3])
                                         }
                                         buildJsonObject { put("success", ok) }
+                                    }
+                                    "libraryIndex" -> libraryIndex(database, parts[3])
+                                    "blockArtistCard", "unblockArtistCard" -> setCollectionArtistBlocked(id, action == "blockArtistCard", parts[3])
+                                    "newPlaylist" -> {
+                                        val name = Json.parseToJsonElement(parts[3]).jsonObject["name"]?.jsonPrimitive?.content?.trim()
+                                        require(!name.isNullOrEmpty())
+                                        val created = PlaylistEntity(name = name, isLocal = true, isEditable = true)
+                                        withContext(Dispatchers.IO) { dao.insert(created) }
+                                        publishPlaylists()
+                                        buildJsonObject { put("stored", created.id) }
+                                    }
+                                    "format" -> withContext(Dispatchers.IO) {
+                                        val live = PlayerState.player.currentPlaybackResource.value?.takeIf { it.videoId == id }
+                                        val format = dao.format(id).first()
+                                        val size = DownloadManager.getLocalAudioPath(id)?.let { java.io.File(it).length() }
+                                        buildJsonObject {
+                                            (live?.mimeType ?: format?.mimeType)?.let { put("mime", it) }
+                                            (live?.codecs ?: format?.codecs)?.let { put("codec", it) }
+                                            put("bitrate", live?.bitrate ?: format?.bitrate ?: 0)
+                                            put("sampleRate", live?.sampleRate ?: format?.sampleRate ?: 0)
+                                            put("itag", live?.itag ?: format?.itag ?: 0)
+                                            put("bytes", size ?: live?.contentLengthBytes ?: format?.contentLength ?: 0L)
+                                        }
                                     }
                                     "openEditable" -> {
                                         require(originalMode == "remote" && originalPage?.get("details")?.jsonObject?.get("editableRemoteId")?.jsonPrimitive?.content == id)
@@ -549,9 +593,24 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                     "save", "unsave" -> {
                                         require(originalPage?.get("details")?.jsonObject?.get("id")?.jsonPrimitive?.content == id)
                                         val ok = withContext(Dispatchers.IO) {
-                                            saveCollection(database, originalMode, requireNotNull(originalPage), action == "save")
+                                            if (originalMode == "remote") {
+                                                val details = requireNotNull(originalPage)["details"]!!.jsonObject
+                                                val item = com.metrolist.shared.model.PlaylistItem(
+                                                    id, originalPage["title"]!!.jsonPrimitive.content, originalPage["art"]?.jsonPrimitive?.content,
+                                                    playEndpointParams = details["playParams"]?.jsonPrimitive?.content?.ifBlank { null },
+                                                    radioEndpointParams = details["radioParams"]?.jsonPrimitive?.content?.ifBlank { null },
+                                                )
+                                                com.metrolist.shared.playlist.setStoredPlaylistBookmarked(
+                                                    database, GlobalYouTubeRepository.instance, id, item, action == "save", details["count"]?.jsonPrimitive?.intOrNull
+                                                ).isSuccess
+                                            } else saveCollection(database, originalMode, requireNotNull(originalPage), action == "save")
                                         }
                                         buildJsonObject { put("success", ok) }
+                                    }
+                                    "suggestTrack" -> {
+                                        require(PlayerState.isListenTogetherGuest())
+                                        com.metrolist.desktop.state.playback.ListenTogetherState.suggestTrack(requireNotNull(song))
+                                        buildJsonObject { put("success", true) }
                                     }
                                     "refetch" -> {
                                         val refreshed = withContext(Dispatchers.IO) {
@@ -593,13 +652,13 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                             output.send(JsonObject(data + ("suggestionId" to JsonPrimitive(id))).toString())
                         }
                     }
-                    "homeMore", "searchMore" -> {
+                    "homeMore", "searchMore", "browseMore" -> {
                         if (arg.toIntOrNull() != request || mode + "More" != command || search?.isActive == true) continue
                         search = launch {
                             try {
                                 val (tracks, data) = if (mode == "home") {
                                     browse.loadHome(page?.get("selected")?.jsonPrimitive?.content.orEmpty(), more = true)
-                                } else browse.moreSearch()
+                                } else if (mode == "browse") browse.moreBrowse() else browse.moreSearch()
                                 ensureActive()
                                 songs = tracks
                                 page = data
@@ -631,6 +690,13 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                 ensureActive()
                                 require(tracks.isNotEmpty())
                                 when (action.substringBefore(':')) {
+                                    "add" -> withContext(kotlinx.coroutines.NonCancellable) {
+                                        try {
+                                            addCollectionToPlaylist(database, GlobalYouTubeRepository.instance, action.substringAfter(':'), tracks)
+                                        } finally {
+                                            publishPlaylists()
+                                        }
+                                    }
                                     "play" -> {
                                         val start = action.substringAfter(':', "0").toInt()
                                         PlayerState.showPlayerError = false
@@ -639,12 +705,14 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                     "shuffle" -> PlayerState.shuffleQueue(tracks)
                                     "next" -> PlayerState.playNext(tracks)
                                     "queue" -> PlayerState.addToQueue(tracks)
+                                    "download" -> DownloadManager.downloadAll(tracks.filter { DownloadManager.isDownloadableSong(it) }.distinctBy { it.id })
+                                    "removeDownload" -> tracks.distinctBy { it.id }.forEach { DownloadManager.deleteDownload(it.id) }
                                 }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
                                 ensureActive()
-                                output.send(buildJsonObject { put("collectionError", true); put("request", request) }.toString())
+                                output.send(buildJsonObject { put("collectionError", action.substringBefore(':')); put("request", request) }.toString())
                             }
                         }
                     }
@@ -689,6 +757,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                         }
                                         loadedPage = buildJsonObject {
                                             put("historyMore", rows.size > limit)
+                                            put("details", historyDetails())
                                             put("history", buildJsonArray {
                                                 entries.forEachIndexed { idx, e ->
                                                     add(buildJsonObject {
@@ -925,7 +994,6 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         if (args.size < 2 || args[0].toIntOrNull() != request || mode != "playlist") continue
                         val id = args[1].toIntOrNull() ?: continue
                         val query = args.getOrNull(2).orEmpty()
-                        val existing = songs.mapTo(mutableSetOf()) { it.id }
                         candidateJob?.cancel()
                         candidateJob = launch {
                             val choices = try {
@@ -934,7 +1002,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                         GlobalYouTubeRepository.instance.searchFiltered(query, com.metrolist.shared.model.SearchFilter.SONG)
                                             .items.filterIsInstance<SongItem>()
                                     }
-                                    tracks.asSequence().filterNot { it.isUnavailable || it.id in existing }
+                                    tracks.asSequence().filterNot { it.isUnavailable }
                                         .distinctBy { it.id }.take(30).toList()
                                 }
                             } catch (cancelled: CancellationException) {
@@ -968,7 +1036,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                             val repository = GlobalYouTubeRepository.instance
                             val success = withContext(Dispatchers.IO) {
                                 if (inserted != null) {
-                                    addSongToStoredPlaylist(database, repository, playlist.id, inserted).isSuccess
+                                    addSongToStoredPlaylist(database, repository, playlist.id, inserted, allowDuplicate = data["allowDuplicate"]?.jsonPrimitive?.booleanOrNull == true).isSuccess
                                 } else {
                                     val name = data["name"]?.jsonPrimitive?.content?.trim().orEmpty()
                                     val description = data["description"]?.jsonPrimitive?.content.orEmpty()
@@ -1067,15 +1135,21 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                             }.toString())
                         }
                     }
-                    "playlistPlay", "playlistShuffle" -> {
+                    "playlistPlay", "playlistShuffle", "playlistNext", "playlistQueue", "playlistDownload", "playlistRemoveDownloads" -> {
                         val playlist = playlists.firstOrNull { it.id == arg } ?: continue
                         launch {
                             val tracks = withContext(Dispatchers.IO) {
                                 dao.playlistSongs(playlist.id).first().filter { it.songs.isNotEmpty() }.map { it.toSongItem() }
                             }
                             if (tracks.isNotEmpty()) {
-                                if (command == "playlistShuffle") PlayerState.shuffleQueue(tracks)
-                                else PlayerState.playTrack(tracks.first(), tracks, startIndex = 0, startPlayingOverride = true)
+                                when (command) {
+                                    "playlistNext" -> PlayerState.playNext(tracks)
+                                    "playlistQueue" -> PlayerState.addToQueue(tracks)
+                                    "playlistDownload" -> DownloadManager.downloadAll(tracks.filter { DownloadManager.isDownloadableSong(it) }.distinctBy { it.id })
+                                    "playlistRemoveDownloads" -> tracks.distinctBy { it.id }.forEach { DownloadManager.deleteDownload(it.id) }
+                                    "playlistShuffle" -> PlayerState.shuffleQueue(tracks)
+                                    else -> PlayerState.playTrack(tracks.first(), tracks, startIndex = 0, startPlayingOverride = true)
+                                }
                             }
                         }
                     }

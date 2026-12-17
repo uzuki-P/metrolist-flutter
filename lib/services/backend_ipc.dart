@@ -131,6 +131,7 @@ class MetrolistController extends ChangeNotifier {
   Song track = const Song();
   bool playing = false;
   bool loading = false;
+  bool surprisePinned = false;
   bool reconnecting = false;
   bool castAvailable = false;
   bool liked = false;
@@ -827,10 +828,14 @@ class MetrolistController extends ChangeNotifier {
     );
   }
 
-  void insertCandidate(Song song) {
+  void insertCandidate(Song song, {bool allowDuplicate = false}) {
     final playlist = editablePlaylist;
     if (playlist == null) return;
-    final payload = jsonEncode({'candidate': _candidateId, 'song': song.id});
+    final payload = jsonEncode({
+      'candidate': _candidateId,
+      'song': song.id,
+      if (allowDuplicate) 'allowDuplicate': true,
+    });
     send('playlistInsert $requestId ${playlist.id} $payload');
   }
 
@@ -901,7 +906,9 @@ class MetrolistController extends ChangeNotifier {
     String album = '',
     bool remote = false,
   }) async {
-    if (!const {'edit', 'delete', 'sync'}.contains(action)) return false;
+    if (!const {'edit', 'delete', 'sync', 'pin', 'unpin'}.contains(action)) {
+      return false;
+    }
     final reply = await _media('history', '${action}History', {
       'ids': ids,
       'title': title,
@@ -915,6 +922,33 @@ class MetrolistController extends ChangeNotifier {
       _requestHistory(count < 200 ? 200 : count);
     }
     return true;
+  }
+
+  Future<Map<String, dynamic>> libraryIndex(String query) =>
+      _media('local', 'libraryIndex', {'query': query});
+
+  Future<bool> setArtistBlocked(
+    String id,
+    String name,
+    String art,
+    bool blocked,
+  ) async {
+    final reply = await _media(
+      id,
+      blocked ? 'blockArtistCard' : 'unblockArtistCard',
+      {'name': name, 'art': art},
+    );
+    if (reply['success'] != true) return false;
+    if (!_disposed) refresh();
+    return true;
+  }
+
+  Future<Map<String, dynamic>> songFormat(Song song) =>
+      _media(song.id, 'format');
+
+  Future<PlaylistInfo?> createPlaylistForPicker(String name) async {
+    final reply = await _media('local', 'newPlaylist', {'name': name.trim()});
+    return playlists.where((p) => p.id == reply['stored']).firstOrNull;
   }
 
   Future<Map<String, dynamic>> songState(Song song) => _media(song.id, 'state');
@@ -974,6 +1008,28 @@ class MetrolistController extends ChangeNotifier {
     searchHistory = searchHistory.where((q) => q != query).toList();
     _savePrefs();
     notifyListeners();
+  }
+
+  bool get canLoadMoreBrowse =>
+      route.startsWith('browse ') && page?.hasMore == true;
+
+  void browseMore() {
+    if (pageLoading || !canLoadMoreBrowse) return;
+    pageLoading = true;
+    send('browseMore $requestId');
+    notifyListeners();
+  }
+
+  void leaveSearch() {
+    while (_backStack.isNotEmpty &&
+        _backStack.last.path.startsWith('search ')) {
+      _backStack.removeLast();
+    }
+    if (_backStack.isEmpty) {
+      open('home', label('home', 'Home'), fromHistory: true);
+    } else {
+      goBack();
+    }
   }
 
   void loadMoreSearch() {
@@ -1106,16 +1162,8 @@ class MetrolistController extends ChangeNotifier {
   }
 
   void toggleSheet(String kind, {bool compact = false}) {
-    if (compact && route != 'now_playing') {
-      if (route == kind) {
-        goBack();
-        return;
-      }
-      if (sideSheet.isNotEmpty) {
-        sideSheet = '';
-        send('sheet none');
-      }
-      open(kind, label(kind, kind));
+    if (compact && route == kind) {
+      goBack();
       return;
     }
     if (sideSheet == kind) {
@@ -1326,7 +1374,12 @@ class MetrolistController extends ChangeNotifier {
     }
     if (e.containsKey('collectionError')) {
       if (e['request'] == requestId) {
-        status = 'Could not load playable tracks';
+        status = switch (e['collectionError']) {
+          'add' => 'Some songs could not be added to the playlist',
+          'download' => 'Could not download this collection',
+          'removeDownload' => 'Could not remove these downloads',
+          _ => 'Could not load playable tracks',
+        };
         notifyListeners();
       }
       return;
@@ -1597,6 +1650,7 @@ class MetrolistController extends ChangeNotifier {
     }
     playing = e['playing'] == true;
     loading = e['loading'] == true;
+    surprisePinned = e['surprisePinned'] == true;
     reconnecting = e['reconnecting'] == true;
     castAvailable = e['castAvailable'] == true;
     error = (e['error'] ?? '').toString();

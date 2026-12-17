@@ -1,6 +1,12 @@
 package com.metrolist.desktop
 
 import com.metrolist.desktop.history.HistoryRepository
+import com.metrolist.shared.db.MusicDatabase
+import com.metrolist.shared.db.entities.SpeedDialItem
+import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.history
+import com.metrolist.shared.model.BuiltinPlaylist
+import com.metrolist.shared.model.speedDialItemId
 import com.metrolist.shared.db.HistoryStatisticsSnapshot
 import com.metrolist.shared.model.AlbumTiny
 import com.metrolist.shared.model.ArtistTiny
@@ -8,6 +14,17 @@ import com.metrolist.shared.model.HistorySortMode
 import com.metrolist.shared.model.SortDirection
 import com.metrolist.shared.model.SongItem
 import kotlinx.serialization.json.*
+import org.jetbrains.compose.resources.getString
+import org.koin.core.context.GlobalContext
+
+private fun database() = GlobalContext.get().get<MusicDatabase>()
+
+private suspend fun isHistoryPinned() =
+    database().speedDialDao().getAllOnce()
+        .any { speedDialItemId(it.id) == speedDialItemId(BuiltinPlaylist.HISTORY.id) }
+
+/** The history page's "details" object, which drives the header's Speed Dial action. */
+internal suspend fun historyDetails() = buildJsonObject { put("pinned", isHistoryPinned()) }
 
 internal suspend fun historyRows(limit: Int, payload: String) = with(Json.parseToJsonElement(payload).jsonObject) {
     HistoryRepository.getHistoryPage(
@@ -29,6 +46,13 @@ internal suspend fun changeHistory(action: String, payload: String): Boolean {
     val ids = data.getValue("ids").jsonArray.map { it.jsonPrimitive.long }.toSet()
     when (action) {
         "sync" -> return HistoryRepository.syncFromYouTubeHistory()
+        "pin", "unpin" -> {
+            val dao = database().speedDialDao()
+            val playlist = BuiltinPlaylist.HISTORY.playlist(getString(Res.string.history))
+            if (action == "pin") dao.pin(SpeedDialItem.fromYTItem(playlist)) else dao.unpin(playlist.id)
+            // pin() ignores requests past the Speed Dial limit.
+            return isHistoryPinned() == (action == "pin")
+        }
         "edit" -> {
             val title = data.getValue("title").jsonPrimitive.content.trim()
             val artist = data.getValue("artist").jsonPrimitive.content.trim()
@@ -51,7 +75,7 @@ internal fun statisticsPage(
     known: Map<String, SongItem>,
 ): Pair<List<SongItem>, JsonObject> {
     val byId = snap.songItems.associateBy { it.id }
-    val ranked = snap.songs.take(40)
+    val ranked = snap.songs
     val playable = ranked.filterNot { it.songId.startsWith("lastfm:") }
     val keys = playable.mapIndexed { i, song -> song.songId to i }.toMap()
     val mapped = playable.map { g ->
@@ -96,7 +120,7 @@ internal fun statisticsPage(
                 }
             })
             put("albums", buildJsonArray {
-                snap.albums.take(25).forEach { a ->
+                snap.albums.forEach { a ->
                     add(buildJsonObject {
                         put("id", a.id.orEmpty())
                         put("title", a.name)
@@ -107,12 +131,12 @@ internal fun statisticsPage(
                 }
             })
             put("artists", buildJsonArray {
-                snap.artists.take(25).forEach { a ->
-                    val fallbackArt = snap.songs.firstOrNull { it.artists.contains(a.name) }?.thumbnailUrl.orEmpty()
+                snap.artists.forEach { a ->
                     add(buildJsonObject {
                         put("id", a.id.orEmpty())
                         put("title", a.name)
-                        put("art", a.thumbnailUrl?.takeIf { it.isNotBlank() } ?: fallbackArt)
+                        put("art", a.thumbnailUrl?.takeIf { it.isNotBlank() }
+                            ?: snap.songs.firstOrNull { it.artists.contains(a.name) }?.thumbnailUrl.orEmpty())
                         put("playCount", a.playCount)
                     })
                 }

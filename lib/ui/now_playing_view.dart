@@ -225,6 +225,8 @@ class _NowPlayingViewState extends State<NowPlayingView>
     return ValueListenableBuilder<int>(
       valueListenable: c.activeLyric,
       builder: (_, index, _) => SyncedLyricsList(
+        progress: c.progress,
+        position: () => c.positionMs,
         onShare: c.hasDesktopSettings ? c.shareLyrics : null,
         key: const ValueKey<String>('lyrics'),
         neutral: c.neutralLyrics,

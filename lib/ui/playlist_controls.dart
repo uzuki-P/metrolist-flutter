@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
@@ -20,6 +23,113 @@ String? detailSortKey(MetrolistController ctrl) {
       .firstOrNull
       ?.id;
   return id == null || id.isEmpty ? null : 'playlist:$id';
+}
+
+/// The v14 collection export formats.
+enum PlaylistExportFormat {
+  csv('CSV', 'Spreadsheet with title, artist, album, link and ID'),
+  m3u('M3U', 'Playlist file for other music players');
+
+  const PlaylistExportFormat(this.label, this.description);
+  final String label, description;
+}
+
+/// Returns the chosen save path, or null when cancelled. Replaced in tests.
+Future<String?> Function(String name, String extension) pickExportPath =
+    (name, extension) async => (await getSaveLocation(
+      suggestedName: '$name.$extension',
+      acceptedTypeGroups: [
+        XTypeGroup(label: extension.toUpperCase(), extensions: [extension]),
+      ],
+    ))?.path;
+
+/// Local songs have a path or URI for an ID, which is exported unchanged.
+String _exportUrl(String id) => id.startsWith('LOCAL') || id.contains('/')
+    ? id
+    : 'https://music.youtube.com/watch?v=$id';
+
+/// Quotes a cell and defuses spreadsheet formulas, as v14 does.
+String _csvCell(String value) {
+  final formula =
+      value.startsWith(RegExp(r'[\t\r\n]')) ||
+      value.trimLeft().startsWith(RegExp(r'[=+\-@]'));
+  return '"${(formula ? "'$value" : value).replaceAll('"', '""')}"';
+}
+
+/// The v14 CSV and M3U layouts. CSV adds an ID column after them.
+String renderPlaylist(List<Song> songs, PlaylistExportFormat format) {
+  final out = StringBuffer();
+  if (format == PlaylistExportFormat.csv) {
+    out.writeln('Title,Artist,Album,URL,ID');
+    for (final s in songs) {
+      out.writeln(
+        [
+          s.title,
+          s.artist,
+          s.album,
+          _exportUrl(s.id),
+          s.id,
+        ].map(_csvCell).join(','),
+      );
+    }
+  } else {
+    final breaks = RegExp(r'[\r\n]+');
+    out.writeln('#EXTM3U');
+    for (final s in songs) {
+      final artist = s.artist.replaceAll(breaks, ' ').trim();
+      final title = s.title.replaceAll(breaks, ' ').trim();
+      // These hints let the v14 importer split names that contain " - ".
+      if (artist.isNotEmpty) {
+        out.writeln('#METROLIST:ARTIST-LENGTH:${artist.length}');
+      } else if (title.contains(' - ')) {
+        out.writeln('#METROLIST:TITLE-ONLY');
+      }
+      out.writeln(
+        '#EXTINF:${s.seconds > 0 ? s.seconds : -1},'
+        '${artist.isEmpty ? title : '$artist - $title'}',
+      );
+      out.writeln(_exportUrl(s.id));
+    }
+  }
+  return out.toString();
+}
+
+Future<void> exportPlaylist(
+  BuildContext context,
+  String title,
+  List<Song> songs,
+) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  // A reload while a dialog is open must not change what was asked for.
+  final snapshot = List.of(songs);
+  final format = await showDialog<PlaylistExportFormat>(
+    context: context,
+    builder: (dialog) => SimpleDialog(
+      title: const Text('Export playlist'),
+      children: [
+        for (final value in PlaylistExportFormat.values)
+          ListTile(
+            title: Text(value.label),
+            subtitle: Text(value.description),
+            onTap: () => Navigator.pop(dialog, value),
+          ),
+      ],
+    ),
+  );
+  if (format == null) return;
+  String message;
+  try {
+    final path = await pickExportPath(
+      title.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_'),
+      format.name,
+    );
+    if (path == null) return;
+    File(path).writeAsStringSync(renderPlaylist(snapshot, format), flush: true);
+    message = 'Playlist exported';
+  } catch (_) {
+    message = 'Could not export the playlist';
+  }
+  messenger?.showSnackBar(SnackBar(content: Text(message)));
 }
 
 /// Only the orders that the song data sent over IPC can back.

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:metrolist_flutter/ui/collection_menu.dart';
+import 'package:metrolist_flutter/ui/library_controls.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
@@ -18,11 +21,64 @@ const _libraryTabs = [
   ('tracks', 'Tracks'),
 ];
 
-class LibraryView extends StatelessWidget {
+class LibraryView extends StatefulWidget {
   const LibraryView({super.key, required this.ctrl, required this.compact});
 
   final MetrolistController ctrl;
   final bool compact;
+
+  @override
+  State<LibraryView> createState() => _LibraryViewState();
+}
+
+class _LibraryViewState extends State<LibraryView> {
+  MetrolistController get ctrl => widget.ctrl;
+  bool get compact => widget.compact;
+
+  /// What the engine knows about the songs inside stored collections.
+  Set<String> _matches = const {};
+  Map<String, int> _plays = const {};
+  String _matchedQuery = '';
+  Object? _indexKey;
+  Timer? _indexTimer;
+
+  @override
+  void dispose() {
+    _indexTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Asks again only when the query or the library contents change.
+  void _syncIndex(String tab, LibrarySort sort) {
+    final query = ctrl.query.trim().toLowerCase();
+    final wanted =
+        const {'all', 'playlists', 'artists', 'albums'}.contains(tab) &&
+        (query.isNotEmpty || sort == LibrarySort.playCount);
+    final key = wanted ? (query, ctrl.playlists, ctrl.page) : null;
+    if (key == _indexKey) return;
+    _indexKey = key;
+    _indexTimer?.cancel();
+    if (!wanted) return;
+    _indexTimer = Timer(
+      Duration(milliseconds: query.isEmpty ? 0 : 250),
+      () async {
+        final reply = await ctrl.libraryIndex(query);
+        if (!mounted || _indexKey != key) return;
+        setState(() {
+          _matchedQuery = query;
+          _matches = {
+            if (reply['matches'] case final List<dynamic> keys)
+              ...keys.whereType<String>(),
+          };
+          _plays = {
+            if (reply['plays'] case final Map<String, dynamic> plays)
+              for (final e in plays.entries)
+                if (e.value case final num count) e.key: count.toInt(),
+          };
+        });
+      },
+    );
+  }
 
   Future<void> _showPlaylistDialog(
     BuildContext context, {
@@ -31,34 +87,31 @@ class LibraryView extends StatelessWidget {
     String initial = '',
     required ValueChanged<String> onConfirm,
   }) async {
-    final tc = TextEditingController(text: initial);
-    try {
-      final result = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(title),
-          content: TextField(
-            controller: tc,
-            autofocus: true,
-            decoration: const InputDecoration(hintText: 'Playlist name'),
-            onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(ctrl.label('cancel', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(tc.text.trim()),
-              child: Text(confirmLabel),
-            ),
-          ],
+    var name = initial;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextFormField(
+          initialValue: initial,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Playlist name'),
+          onChanged: (v) => name = v,
+          onFieldSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
         ),
-      );
-      if (result != null && result.isNotEmpty) onConfirm(result);
-    } finally {
-      tc.dispose();
-    }
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(ctrl.label('cancel', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(name.trim()),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    if (result != null && result.isNotEmpty) onConfirm(result);
   }
 
   @override
@@ -77,11 +130,15 @@ class LibraryView extends StatelessWidget {
         LibrarySort.added,
         LibrarySort.name,
         LibrarySort.artist,
+        LibrarySort.playCount,
+        LibrarySort.manual,
       ],
       'playlists' || 'artists' => const [
         LibrarySort.added,
         LibrarySort.name,
         LibrarySort.songCount,
+        LibrarySort.playCount,
+        LibrarySort.manual,
       ],
       _ => const [
         LibrarySort.added,
@@ -91,6 +148,7 @@ class LibraryView extends StatelessWidget {
         LibrarySort.duration,
       ],
     };
+    _syncIndex(tab, sort);
     final grid = ctrl.prefs.playlistGrid;
     final isPlaylists = ctrl.route == 'playlists';
     final isDownloads = ctrl.route == 'downloads';
@@ -133,49 +191,90 @@ class LibraryView extends StatelessWidget {
               descending: descending,
               onSort: (value) =>
                   LibraryPrefs.instance.setTabSort(tab, value, descending),
-              onToggleDirection: () =>
-                  LibraryPrefs.instance.setTabSort(tab, sort, !descending),
+              onToggleDirection: sort == LibrarySort.manual
+                  ? null
+                  : () => LibraryPrefs.instance.setTabSort(
+                      tab,
+                      sort,
+                      !descending,
+                    ),
             ),
-            const Spacer(),
-            IconButton(
-              tooltip: grid ? 'List view' : 'Grid view',
-              icon: Icon(
-                grid ? Icons.view_list_rounded : Icons.grid_view_rounded,
+            const SizedBox(width: 8),
+            Expanded(
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  if (LibraryPrefs.instance.hidden.isNotEmpty &&
+                      const {
+                        'all',
+                        'playlists',
+                        'artists',
+                        'albums',
+                      }.contains(tab))
+                    TextButton.icon(
+                      onPressed: () => showHiddenLibraryItems(context),
+                      icon: const Icon(Icons.visibility_off_outlined, size: 18),
+                      label: Text(
+                        '${LibraryPrefs.instance.hidden.length} hidden',
+                      ),
+                    ),
+                  if (grid) const GridSizeButtons(),
+                  if (ctrl.hasDesktopSettings &&
+                      const {'all', 'playlists'}.contains(tab))
+                    IconButton(
+                      tooltip: 'Import playlist',
+                      icon: const Icon(Icons.file_download_outlined),
+                      onPressed: () =>
+                          ctrl.showDesktopSettings('playlistImport'),
+                    ),
+                  IconButton(
+                    tooltip: grid ? 'List view' : 'Grid view',
+                    icon: Icon(
+                      grid ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                    ),
+                    onPressed: ctrl.togglePlaylistGrid,
+                  ),
+                  if (isPlaylists)
+                    FilledButton.tonalIcon(
+                      onPressed: () => _showPlaylistDialog(
+                        context,
+                        title: ctrl.label('new_playlist', 'New playlist'),
+                        confirmLabel: 'Create',
+                        onConfirm: (name) => createPlaylistAndOpen(ctrl, name),
+                      ),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: Text(ctrl.label('new_playlist', 'New playlist')),
+                    ),
+                  if (isDownloads && ctrl.hasActiveDownloads) ...[
+                    FilledButton.tonalIcon(
+                      onPressed: () =>
+                          _confirmDownloads(context, ctrl, clear: false),
+                      icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                      label: Text(
+                        ctrl.label('download_cancel_all', 'Cancel all'),
+                      ),
+                    ),
+                  ],
+                  if (isDownloads &&
+                      ctrl.downloads.any((s) => s.state == 'DOWNLOADED'))
+                    IconButton(
+                      tooltip: 'Clear downloads',
+                      icon: const Icon(Icons.delete_sweep_outlined),
+                      onPressed: () =>
+                          _confirmDownloads(context, ctrl, clear: true),
+                    ),
+                  if (isTracksList && firstPlayable != null)
+                    FilledButton.icon(
+                      onPressed: () => ctrl.playSong(firstPlayable),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                      label: Text(ctrl.label('artist_play_all', 'Play all')),
+                    ),
+                ],
               ),
-              onPressed: ctrl.togglePlaylistGrid,
             ),
-            if (isPlaylists)
-              FilledButton.tonalIcon(
-                onPressed: () => _showPlaylistDialog(
-                  context,
-                  title: ctrl.label('new_playlist', 'New playlist'),
-                  confirmLabel: 'Create',
-                  onConfirm: ctrl.createPlaylist,
-                ),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(ctrl.label('new_playlist', 'New playlist')),
-              ),
-            if (isDownloads && ctrl.hasActiveDownloads) ...[
-              FilledButton.tonalIcon(
-                onPressed: () => _confirmDownloads(context, ctrl, clear: false),
-                icon: const Icon(Icons.stop_circle_outlined, size: 18),
-                label: Text(ctrl.label('download_cancel_all', 'Cancel all')),
-              ),
-              if (firstPlayable != null) const SizedBox(width: 8),
-            ],
-            if (isDownloads &&
-                ctrl.downloads.any((s) => s.state == 'DOWNLOADED'))
-              IconButton(
-                tooltip: 'Clear downloads',
-                icon: const Icon(Icons.delete_sweep_outlined),
-                onPressed: () => _confirmDownloads(context, ctrl, clear: true),
-              ),
-            if (isTracksList && firstPlayable != null)
-              FilledButton.icon(
-                onPressed: () => ctrl.playSong(firstPlayable),
-                icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: Text(ctrl.label('artist_play_all', 'Play all')),
-              ),
           ],
         ),
         const SizedBox(height: 10),
@@ -248,9 +347,14 @@ class LibraryView extends StatelessWidget {
   ) {
     final (sort, descending) = LibraryPrefs.instance.tabSort(tab);
     final q = ctrl.query.trim().toLowerCase();
-    bool matches(String text) => q.isEmpty || text.toLowerCase().contains(q);
+    bool matches(String text, [String? key]) =>
+        q.isEmpty ||
+        text.toLowerCase().contains(q) ||
+        (q == _matchedQuery && _matches.contains(key));
     final grid = ctrl.prefs.playlistGrid;
+    final artSize = LibraryPrefs.instance.gridSize ?? 196;
     final entries = <_Entry>[];
+    final prefs = LibraryPrefs.instance;
 
     void special(
       String title,
@@ -261,9 +365,11 @@ class LibraryView extends StatelessWidget {
       Color fg,
       VoidCallback open,
     ) {
-      if (!matches(title)) return;
+      final key = LibraryPrefs.itemKey('auto', kind);
+      if (!matches(title) || prefs.isHidden(key)) return;
       entries.add(
         _Entry(
+          key,
           title,
           subtitle,
           ColoredBox(
@@ -279,6 +385,7 @@ class LibraryView extends StatelessWidget {
             ctrl,
             CardItem(kind: kind, id: kind, title: title, artist: subtitle),
             open: open,
+            library: libraryItemActions(key, title),
           ),
         ),
       );
@@ -351,14 +458,29 @@ class LibraryView extends StatelessWidget {
 
     if (tab == 'all' || tab == 'playlists') {
       for (final pl in ctrl.playlists) {
-        if (!matches(pl.title)) continue;
+        final key = LibraryPrefs.itemKey(
+          'playlist',
+          pl.id.isEmpty ? pl.title : pl.id,
+        );
+        if (!matches(pl.title, key) || prefs.isHidden(key)) continue;
         entries.add(
           _Entry(
+            key,
             pl.title,
             '${pl.count} ${pl.count == 1 ? 'song' : 'songs'}',
-            MetrolistArtwork(url: pl.art, size: grid ? 196 : 52, radius: 12),
+            MetrolistArtwork(
+              url: pl.art,
+              size: grid ? artSize : 52,
+              radius: 12,
+            ),
             () => ctrl.open('playlist ${pl.index}', pl.title),
-            (context, pos) => showPlaylistMenu(context, pos, ctrl, pl),
+            (context, pos) => showLibraryPlaylistMenu(
+              context,
+              pos,
+              ctrl,
+              pl,
+              library: libraryItemActions(key, pl.title),
+            ),
             count: pl.count,
           ),
         );
@@ -367,14 +489,19 @@ class LibraryView extends StatelessWidget {
     if (const {'all', 'artists', 'albums'}.contains(tab)) {
       for (final shelf in ctrl.page?.shelves ?? const <Shelf>[]) {
         for (final card in shelf.items) {
-          if (!matches('${card.title} ${card.artist}')) continue;
+          final key = LibraryPrefs.itemKey(card.kind, card.id);
+          if (!matches('${card.title} ${card.artist}', key) ||
+              prefs.isHidden(key)) {
+            continue;
+          }
           entries.add(
             _Entry(
+              key,
               card.title,
               card.artist,
               MetrolistArtwork(
                 url: card.art,
-                size: grid ? 196 : 52,
+                size: grid ? artSize : 52,
                 radius: 12,
                 circle: card.kind == 'artist',
               ),
@@ -388,7 +515,13 @@ class LibraryView extends StatelessWidget {
                     showSongContextMenu(context, pos, ctrl, song!);
                   }
                 } else {
-                  showCollectionMenu(context, pos, ctrl, card);
+                  showCollectionMenu(
+                    context,
+                    pos,
+                    ctrl,
+                    card,
+                    library: libraryItemActions(key, card.title),
+                  );
                 }
               },
               artist: card.artist,
@@ -403,9 +536,14 @@ class LibraryView extends StatelessWidget {
       final playable = ctrl.route != 'downloads' || song.state == 'DOWNLOADED';
       entries.add(
         _Entry(
+          LibraryPrefs.itemKey('song', song.id),
           song.title,
           playable ? song.artist : song.state,
-          MetrolistArtwork(url: song.art, size: grid ? 196 : 52, radius: 12),
+          MetrolistArtwork(
+            url: song.art,
+            size: grid ? artSize : 52,
+            radius: 12,
+          ),
           playable
               ? () => ctrl.playSong(song)
               : () {
@@ -417,27 +555,54 @@ class LibraryView extends StatelessWidget {
     }
 
     // Tracks arrive already sorted.
+    var manual = false;
+    var shown = const <String>[];
     if (libraryTabOfRoute(ctrl.route)
         case 'all' || 'playlists' || 'artists' || 'albums') {
+      final automatic = entries.sublist(0, pinned);
       var rest = entries.sublist(pinned);
-      if (sort != LibrarySort.added) {
-        int compare(_Entry a, _Entry b) {
-          final result = switch (sort) {
-            LibrarySort.artist => a.artist.toLowerCase().compareTo(
-              b.artist.toLowerCase(),
-            ),
-            LibrarySort.songCount => a.count.compareTo(b.count),
-            _ => 0,
-          };
-          return result != 0
-              ? result
-              : a.title.toLowerCase().compareTo(b.title.toLowerCase());
-        }
+      manual = sort == LibrarySort.manual;
+      if (manual) {
+        final rank = {for (final (i, key) in prefs.order(tab).indexed) key: i};
+        // New items follow the ordered ones in their default order.
+        final ranked = [
+          for (final (i, entry) in rest.indexed)
+            (rank[entry.key] ?? rank.length + i, entry),
+        ]..sort((a, b) => a.$1.compareTo(b.$1));
+        rest = [for (final r in ranked) r.$2];
+      } else {
+        if (sort != LibrarySort.added) {
+          int compare(_Entry a, _Entry b) {
+            final result = switch (sort) {
+              LibrarySort.artist => a.artist.toLowerCase().compareTo(
+                b.artist.toLowerCase(),
+              ),
+              LibrarySort.songCount => a.count.compareTo(b.count),
+              LibrarySort.playCount => (_plays[a.key] ?? 0).compareTo(
+                _plays[b.key] ?? 0,
+              ),
+              _ => 0,
+            };
+            return result != 0
+                ? result
+                : a.title.toLowerCase().compareTo(b.title.toLowerCase());
+          }
 
-        rest.sort(compare);
+          rest.sort(compare);
+        }
+        if (descending) rest = rest.reversed.toList();
       }
-      if (descending) rest = rest.reversed.toList();
-      entries.replaceRange(pinned, entries.length, rest);
+      final all = [...automatic, ...rest];
+      final top = all.where((e) => prefs.isPinned(e.key)).toList()
+        ..sort((a, b) => prefs.pinIndex(a.key) - prefs.pinIndex(b.key));
+      entries
+        ..clear()
+        ..addAll(top)
+        ..addAll(all.where((e) => !prefs.isPinned(e.key)));
+      shown = [
+        for (final e in rest)
+          if (!prefs.isPinned(e.key)) e.key,
+      ];
     }
     if (entries.isEmpty) {
       return Center(
@@ -511,7 +676,28 @@ class LibraryView extends StatelessWidget {
               subtitle: subtitle,
               trailing: overflow,
             );
-      return MediaMenuTarget(open: menu, child: child);
+      var result = child;
+      if (manual && shown.contains(entry.key)) {
+        result = ReorderTile(
+          id: entry.key,
+          label: title,
+          onMove: (from) => prefs.move(tab, shown, from, entry.key),
+          onStep: (delta) {
+            final next = shown.indexOf(entry.key) + delta;
+            if (next >= 0 && next < shown.length) {
+              prefs.move(tab, shown, entry.key, shown[next]);
+            }
+          },
+          child: child,
+        );
+      }
+      return KeyedSubtree(
+        key: ValueKey(entry.key),
+        child: MediaMenuTarget(
+          open: menu,
+          child: grid ? GridZoomTarget(child: result) : result,
+        ),
+      );
     }
 
     if (!grid) {
@@ -523,21 +709,25 @@ class LibraryView extends StatelessWidget {
     }
     return LayoutBuilder(
       builder: (context, c) {
-        final targetWidth = (c.maxHeight - 60).clamp(132.0, 184.0);
+        final targetWidth =
+            prefs.gridSize ?? (c.maxHeight - 60).clamp(132.0, 184.0);
         final columns = ((c.maxWidth + 16) / (targetWidth + 16)).ceil().clamp(
           1,
           12,
         );
         final size = (c.maxWidth - (columns - 1) * 16) / columns;
-        return GridView.builder(
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            mainAxisExtent: size + 60,
-            crossAxisSpacing: 16,
-            mainAxisSpacing: 12,
+        return GridPinch(
+          size: targetWidth,
+          child: GridView.builder(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisExtent: size + 60,
+              crossAxisSpacing: 16,
+              mainAxisSpacing: 12,
+            ),
+            itemCount: entries.length,
+            itemBuilder: tile,
           ),
-          itemCount: entries.length,
-          itemBuilder: tile,
         );
       },
     );
@@ -546,6 +736,7 @@ class LibraryView extends StatelessWidget {
 
 class _Entry {
   const _Entry(
+    this.key,
     this.title,
     this.subtitle,
     this.art,
@@ -556,7 +747,7 @@ class _Entry {
     this.circle = false,
   });
 
-  final String title, subtitle, artist;
+  final String key, title, subtitle, artist;
   final Widget art;
   final VoidCallback open;
   final void Function(BuildContext, Offset) menu;
@@ -650,7 +841,7 @@ class _SplitSortControl extends StatefulWidget {
   final List<LibrarySort> sorts;
   final ValueChanged<LibrarySort> onSort;
   final bool descending;
-  final VoidCallback onToggleDirection;
+  final VoidCallback? onToggleDirection;
 
   @override
   State<_SplitSortControl> createState() => _SplitSortControlState();
@@ -730,7 +921,9 @@ class _SplitSortControlState extends State<_SplitSortControl> {
                   child: Icon(
                     Icons.keyboard_arrow_down_rounded,
                     size: 20,
-                    color: cs.onSecondaryContainer,
+                    color: cs.onSecondaryContainer.withValues(
+                      alpha: widget.onToggleDirection == null ? 0.38 : 1,
+                    ),
                   ),
                 ),
               ),

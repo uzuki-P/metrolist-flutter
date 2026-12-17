@@ -1040,7 +1040,11 @@ class _ExpressivePlayerControlsState extends State<ExpressivePlayerControls>
 /// - Manual scroll pause detection + animated "Auto-scroll" resume pill
 /// - Reduced-motion jumpTo fallback and no scale animations
 class SyncedLyricsList extends StatefulWidget {
+  final ValueListenable<double>? progress;
+  final int Function()? position;
   const SyncedLyricsList({
+    this.progress,
+    this.position,
     super.key,
     this.onShare,
     required this.lines,
@@ -1094,6 +1098,7 @@ typedef _LyricsListConfig = ({
 });
 
 typedef _LyricLineStyle = ({
+  bool active,
   Color bgColor,
   double scale,
   Color textColor,
@@ -1176,6 +1181,7 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
       textColor: textColor,
       fontSize: isActive ? activeSize : baseSize,
       fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+      active: isActive,
       selected: selected,
     );
   }
@@ -1831,7 +1837,9 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
             vertical: widget.compact ? 10 : 12,
           ),
           reduced: reduced,
-          text: line.text,
+          line: line,
+          progress: widget.progress,
+          position: widget.position,
         ),
       ),
     );
@@ -1891,14 +1899,19 @@ class _LyricsResumePill extends StatelessWidget {
 /// AnimatedDefaultTextStyle). Driven by per-line [styleListenable] so active
 /// line ticks never rebuild unchanged rows or parent scroll/InkWell trees.
 class _AnimatedLyricLine extends StatefulWidget {
+  final LyricLine line;
+  final ValueListenable<double>? progress;
+  final int Function()? position;
   const _AnimatedLyricLine({
+    required this.progress,
+    required this.position,
+    required this.line,
     required this.styleListenable,
     required this.scaleAlignment,
     required this.lineSpacing,
     required this.textAlign,
     required this.padding,
     required this.reduced,
-    required this.text,
   });
 
   final ValueListenable<_LyricLineStyle> styleListenable;
@@ -1907,7 +1920,6 @@ class _AnimatedLyricLine extends StatefulWidget {
   final TextAlign textAlign;
   final EdgeInsets padding;
   final bool reduced;
-  final String text;
 
   @override
   State<_AnimatedLyricLine> createState() => _AnimatedLyricLineState();
@@ -2038,18 +2050,51 @@ class _AnimatedLyricLineState extends State<_AnimatedLyricLine>
     _lastScale = scale;
     _lastTextColor = textColor;
 
+    final style = TextStyle(
+      fontSize: _target.fontSize,
+      height: widget.lineSpacing,
+      fontWeight: _target.fontWeight,
+      color: textColor,
+    );
+    final line = widget.line;
+    final plain = Text(line.text, textAlign: widget.textAlign, style: style);
     Widget content = Semantics(
       selected: _target.selected,
-      child: Text(
-        widget.text,
-        textAlign: widget.textAlign,
-        style: TextStyle(
-          fontSize: _target.fontSize,
-          height: widget.lineSpacing,
-          fontWeight: _target.fontWeight,
-          color: textColor,
-        ),
-      ),
+      child:
+          !_target.active ||
+              line.words.isEmpty ||
+              widget.progress == null ||
+              widget.position == null
+          ? plain
+          : ValueListenableBuilder<double>(
+              valueListenable: widget.progress!,
+              builder: (context, _, child) {
+                final ms = widget.position!();
+                final active = line.words
+                    .where((w) => w.start <= ms && ms < w.end)
+                    .firstOrNull;
+                if (active == null) return plain;
+                return Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(text: line.text.substring(0, active.from)),
+                      TextSpan(
+                        text: line.text.substring(active.from, active.to),
+                        style: TextStyle(
+                          color: textColor,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                      TextSpan(text: line.text.substring(active.to)),
+                    ],
+                  ),
+                  textAlign: widget.textAlign,
+                  style: style.copyWith(
+                    color: textColor.withValues(alpha: .65),
+                  ),
+                );
+              },
+            ),
     );
     if ((scale - 1.0).abs() > 0.0005) {
       content = Transform.scale(

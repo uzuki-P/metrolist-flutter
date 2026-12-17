@@ -1,18 +1,33 @@
 # Run from an interactive Windows PowerShell session with Metrolist closed.
 # Silent playback check for a test VM. This online integration test uses a
 # fresh, signed-out portable profile and mutes the player before it plays.
+# -Extended adds: download one search track, replay it from Downloads, Library
+# and search, then at least 5 minutes of repeat-one playback with engine memory
+# samples (recorded, no pass/fail limit). Allow up to 26 minutes in total.
+# -NetworkRecovery runs a separate outage check. Only use a disposable engine
+# copy. A temporary outbound firewall block targets its executable alone.
 param(
     [switch]$SilentVm,
+    [switch]$Extended,
+    [switch]$NetworkRecovery,
+    [switch]$InterruptStream,
     [string]$Engine = "$env:LOCALAPPDATA\Programs\Metrolist Flutter\backend\Metrolist.exe"
 )
 $ErrorActionPreference = "Stop"
 if (!$SilentVm) { throw "This test starts real playback. Pass -SilentVm to confirm you are on a silent test VM." }
 if (Get-Process -Name Metrolist -ErrorAction SilentlyContinue) { throw "Close Metrolist before running this test." }
+if ($InterruptStream) { $NetworkRecovery = $true }
+if ($NetworkRecovery -and ($Extended -or !$PSBoundParameters.ContainsKey('Engine'))) {
+    throw 'Pass a disposable -Engine path and omit -Extended for the network check.'
+}
 $Engine = (Resolve-Path $Engine).Path
+if ($NetworkRecovery -and $Engine -eq "$env:LOCALAPPDATA\Programs\Metrolist Flutter\backend\Metrolist.exe") {
+    throw 'Use a separate test engine copy.'
+}
 $root = Join-Path $env:TEMP ("metrolist-check-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $root | Out-Null
 New-Item -ItemType File -Path "$root\portable.txt" | Out-Null
-Add-Type -ReferencedAssemblies System,System.Core,System.Web.Extensions -OutputAssembly "$root\check.exe" -OutputType ConsoleApplication -TypeDefinition @'
+Add-Type -ReferencedAssemblies System,System.Core,System.Management,System.Web.Extensions -OutputAssembly "$root\check.exe" -OutputType ConsoleApplication -TypeDefinition @'
 using System;
 using System.Linq;
 using System.IO;
@@ -26,7 +41,8 @@ using Dict=System.Collections.Generic.Dictionary<string,object>;
 public class Test {
   static JavaScriptSerializer json = new JavaScriptSerializer(){MaxJsonLength=20000000};
   static BlockingCollection<string> inbox = new BlockingCollection<string>();
-  static Dict state, results, queue, lyrics, sleep;
+  static Dict state, results, queue, lyrics, sleep, reply;
+  static Dict[] downloads = new Dict[0];
   static string stage = "startup";
   static int messages, advances;
   static void Log(string s){File.AppendAllText(Environment.GetEnvironmentVariable("CHECKLOG"),s+"\r\n");}
@@ -53,12 +69,14 @@ public class Test {
       if(Position()>previous) advances++;
     }
     if(e.ContainsKey("results") && e.ContainsKey("request")) results=e;
-    if(e.ContainsKey("queue")) queue=e;
+    if(e.ContainsKey("queue") && !(e["queue"] is string)) queue=e;
     if(e.ContainsKey("sleepTimer")) sleep=(Dict)e["sleepTimer"];
     if(e.ContainsKey("sheetLines")) lyrics=e;
+    if(e.ContainsKey("downloads") && !(e["downloads"] is string)) downloads=Rows(e,"downloads");
+    if(e.ContainsKey("mediaId")) reply=e;
     if(e.ContainsKey("failed")) throw new Exception("engine reported a failed view");
     if(e.ContainsKey("collectionError")) throw new Exception("engine reported a collection error");
-    if(e.ContainsKey("position") && e.ContainsKey("error")) throw new Exception("player error: "+Safe(e["error"]));
+    if(e.ContainsKey("position") && e.ContainsKey("error") && stage!="network recovery") throw new Exception("player error: "+Safe(e["error"]));
   }
   // The engine only sends state when it changes, so reads must never block forever.
   static void Pump(int milliseconds){
@@ -128,6 +146,178 @@ public class Test {
     Send("seek "+(end-6000));
     Until(()=>Running() && Position()>=end-8000,30,"playing near end");
   }
+  static int serial = 9000, view = 1;
+  static Dict Media(string id,string action){
+    int sent=++serial;
+    Send("media "+sent+" "+id+" "+action);
+    Until(()=>reply!=null && Convert.ToInt32(reply["mediaId"])==sent,30,"media "+action+" reply");
+    return reply;
+  }
+  static string DownloadState(string id){
+    var row=downloads.FirstOrDefault(d=>Id(d)==id);
+    return row==null ? "" : (string)row["state"];
+  }
+  static void Replayed(string id,string source){
+    Until(()=>Track()==id && Running() && Position()<15000,60,source+" restarted the downloaded track");
+    Advancing(source+" playback");
+    Check(Flag("downloadPlayback"),source+" uses downloaded audio");
+    // Move away from the start so the next source has to visibly restart it.
+    Send("seek 60000");
+    Until(()=>Running() && Position()>=55000,30,"seek before next source");
+  }
+  static void PlayFromView(string route,string id,string source){
+    int request=++view;
+    Send("view "+request+" "+route);
+    Until(()=>Convert.ToInt32(results["request"])==request && List(results,"results").Length>0,60,source+" view loaded");
+    int index=Array.FindIndex(Rows(results,"results"),r=>Id(r)==id);
+    Check(index>=0,"downloaded track listed in "+source);
+    Send("collection "+request+" play shelf "+index);
+    Replayed(id,source);
+  }
+  // The harness is started by the engine JVM, so its parent is the playing process.
+  static Process Engine(){
+    int self=Process.GetCurrentProcess().Id;
+    using(var search=new System.Management.ManagementObjectSearcher(
+        "SELECT ParentProcessId FROM Win32_Process WHERE ProcessId="+self))
+      foreach(System.Management.ManagementObject row in search.Get())
+        return Process.GetProcessById(Convert.ToInt32(row["ParentProcessId"]));
+    throw new Exception("parent process not found");
+  }
+  static void Extended(Dict[] found,string[] used){
+    Stage("download");
+    int pick=Array.FindIndex(found,r=>Convert.ToInt64(r["seconds"])>=180 && !used.Contains(Id(r)));
+    Check(pick>=0,"unplayed search track to download");
+    string id=Id(found[pick]);
+    Send("download 1 "+pick);
+    Until(()=>{
+      if(DownloadState(id)=="FAILED") throw new Exception("download failed");
+      return DownloadState(id)=="DOWNLOADED";
+    },300,"download completed");
+
+    Stage("format");
+    var format=Media(id,"format");
+    long bytes=format.ContainsKey("bytes") ? Convert.ToInt64(format["bytes"]) : 0L;
+    Log("INFO format bytes="+bytes+
+      " mime="+(format.ContainsKey("mime") ? Safe(format["mime"]) : "none")+
+      " codec="+(format.ContainsKey("codec") ? Safe(format["codec"]) : "none"));
+    Check(bytes>100000,"format reports audio bytes");
+    // The command falls back to the stream length, so require a file of that exact size.
+    var files=new DirectoryInfo(Environment.GetEnvironmentVariable("CHECKROOT"))
+      .GetFiles("*",SearchOption.AllDirectories).Where(f=>f.Length==bytes).ToArray();
+    Check(files.Length>0,"format bytes match a file in the test profile");
+    Log("INFO matching file extension="+files[0].Extension);
+
+    Check((bool)Media(id,"addLibrary")["success"],"add downloaded track to library");
+
+    Stage("play from downloads");
+    Send("view "+(++view)+" downloads");
+    Send("playDownload "+id);
+    Replayed(id,"downloads");
+    Stage("play from library");
+    PlayFromView("library",id,"library");
+    Stage("play from search");
+    PlayFromView("search 0 ed sheeran",id,"search");
+
+    Stage("offline");
+    Log("INFO network outage not simulated: the app has no offline API, offline playback untested");
+
+    Stage("long playback");
+    Cycle("ALL");
+    Cycle("ONE");
+    var engine=Engine();
+    Log("INFO memory process="+engine.ProcessName+" pid="+engine.Id);
+    var working=new List<long>();
+    var owned=new List<long>();
+    long played=0, previous=Position(), stalled=0, sampled=0, last=0;
+    var clock=Stopwatch.StartNew();
+    while(clock.ElapsedMilliseconds<310000){
+      Pump(1000);
+      long now=clock.ElapsedMilliseconds, at=Position(), step=at-previous;
+      bool wrapped=step<0 && at<10000 && previous>Number("duration")-10000;
+      if(step<0 && !wrapped) throw new Exception("position jumped back at ms="+now);
+      if(Track()!=id) throw new Exception("track changed at ms="+now);
+      if(Running() && (step>0 || wrapped)){played+=wrapped ? at : step;stalled=0;}
+      else stalled+=now-last;
+      if(stalled>5000) throw new Exception("playback stalled at ms="+now);
+      previous=at; last=now;
+      if(now>=sampled){
+        engine.Refresh();
+        working.Add(engine.WorkingSet64/1048576);
+        owned.Add(engine.PrivateMemorySize64/1048576);
+        Log("memory s="+(now/1000)+" workingSetMB="+working.Last()+" privateMB="+owned.Last()+" position="+at);
+        sampled+=10000;
+      }
+    }
+    Log("long ms played="+played+" wall="+clock.ElapsedMilliseconds);
+    Check(played>=300000,"at least five minutes of playback");
+    Log("INFO working set MB first="+working.First()+" min="+working.Min()+" max="+working.Max()+" last="+working.Last());
+    Log("INFO private MB first="+owned.First()+" min="+owned.Min()+" max="+owned.Max()+" last="+owned.Last());
+    Cycle("OFF");
+  }
+  static void InterruptStream(Dict[] found,int[] picks){
+    Stage("start remote stream");
+    var id=Id(found[picks[0]]);
+    Send("collection 1 play shelf "+picks[0]);
+    Until(()=>Track()==id && Running() && !Flag("downloadPlayback"),60,"remote stream selected");
+    Advancing("stream before interruption");
+    string root=Environment.GetEnvironmentVariable("CHECKROOT");
+    File.WriteAllText(Path.Combine(root,"block"),"");
+    Until(()=>File.Exists(Path.Combine(root,"blocked")),30,"outbound block applied");
+    Stage("network recovery");
+    long target=Number("duration")*2/3;
+    Send("seek "+target);
+    Pump(8000);
+    long held=Position();
+    Pump(4000);
+    bool stalled=!Running() || Flag("reconnecting") || Position()<target-1000 || Position()-held<1000;
+    Log("INFO interrupted seek target="+target+" held="+held+" position="+Position());
+    Log(stalled ? "INFO interruption observed" : "INFO stream continued from buffer");
+    File.WriteAllText(Path.Combine(root,"resume"),"");
+    Until(()=>File.Exists(Path.Combine(root,"online")),20,"outbound block removed");
+    Until(()=>Track()==id && Running() && Position()>target+2000,75,"original stream advancing without user input");
+    Advancing("stream after interruption");
+  }
+  static void NetworkRecovery(Dict[] found,int[] picks){
+    string id=Id(found[picks[0]]);
+    Stage("prepare offline copy");
+    Send("download 1 "+picks[0]);
+    Until(()=>{
+      if(DownloadState(id)=="FAILED") throw new Exception("download failed");
+      return DownloadState(id)=="DOWNLOADED";
+    },300,"offline copy ready");
+    Check((bool)Media(id,"addLibrary")["success"],"added to library");
+    var remote=Id(found[picks[1]]);
+    Check((bool)Media(remote,"addLibrary")["success"],"streaming song in library");
+    string root=Environment.GetEnvironmentVariable("CHECKROOT");
+    File.WriteAllText(Path.Combine(root,"block"),"");
+    Until(()=>File.Exists(Path.Combine(root,"blocked")),30,"outbound block applied");
+    Stage("offline playback");
+    Send("playDownload "+id);
+    Replayed(id,"downloads");
+    // The search response is still loaded. Do not run a new search offline.
+    Send("collection 1 play shelf "+picks[0]);
+    Replayed(id,"search");
+    PlayFromView("library",id,"library");
+    Stage("network recovery");
+    Send("toggle");
+    Until(()=>!Flag("playing"),10,"paused offline track");
+    // This result was never played or downloaded. It needs a new network request.
+    int index=Array.FindIndex(Rows(results,"results"),r=>Id(r)==remote);
+    Check(index>=0,"streaming song available for outage test");
+    Send("collection "+view+" play shelf "+index);
+    Pump(8000);
+    Check(!(Track()==Id(found[picks[1]]) && Running() && Position()>1000),"unavailable stream did not advance");
+    File.WriteAllText(Path.Combine(root,"resume"),"");
+    Until(()=>File.Exists(Path.Combine(root,"online")),20,"outbound block removed");
+    var recovery=Stopwatch.StartNew();
+    while(recovery.ElapsedMilliseconds<45000 && !(Track()==remote && Running())) Pump(200);
+    if(!Running()){
+      Log("INFO initial stream request did not recover automatically within 45 seconds");
+      Send("toggle");
+      Until(()=>Track()==remote && Running(),75,"manual retry recovered stream");
+    } else Check(Track()==remote,"stream recovered without user input");
+    Advancing("recovered stream");
+  }
   static void Run(){
     Stage("startup");
     Until(()=>state!=null && results!=null,120,"engine ready");
@@ -137,15 +327,26 @@ public class Test {
     Until(()=>state.ContainsKey("volume") && Convert.ToDouble(state["volume"])==0,15,"player muted");
 
     Stage("search");
-    Send("view 1 search 0 ed sheeran");
+    bool interrupt=Environment.GetEnvironmentVariable("CHECKINTERRUPT")=="1";
+    Send("view 1 search 0 "+(interrupt ? "1 hour relaxing piano music" : "ed sheeran"));
     Until(()=>Convert.ToInt32(results["request"])==1 && List(results,"results").Length>0,60,"search results");
     var found=Rows(results,"results");
+    if(interrupt) {
+      int pick=Array.FindIndex(found,r=>Convert.ToInt64(r["seconds"])>=1800);
+      Check(pick>=0,"long track for unbuffered seek");
+      InterruptStream(found,new[]{pick});
+      return;
+    }
     var picks=Enumerable.Range(0,found.Length)
       .Where(i=>Convert.ToInt64(found[i]["seconds"])>=180)
       .GroupBy(i=>Id(found[i])).Select(g=>g.First()).Take(4).ToArray();
     Check(picks.Length==4,"four distinct search results");
     var ids=picks.Select(i=>Id(found[i])).ToArray();
 
+    if(Environment.GetEnvironmentVariable("CHECKNETWORK")=="1"){
+      NetworkRecovery(found,picks);
+      return;
+    }
     Stage("play");
     Send("sheet queue");
     Send("collection 1 play shelf "+String.Join(",",picks.Take(3)));
@@ -246,9 +447,12 @@ public class Test {
     Until(()=>!(bool)sleep["active"] && !Flag("playing"),40,"stopped");
     Pump(1500);
     Check(!Flag("playing") && Track()==ids[1],"sleep prevents automatic next song");
+
+    if(Environment.GetEnvironmentVariable("CHECKEXTENDED")=="1") Extended(found,ids);
   }
   static void Main(){
-    var watchdog=new Timer(_=>{Log("FAIL TIMEOUT watchdog at stage "+stage);Environment.Exit(1);},null,480000,Timeout.Infinite);
+    int limit=Environment.GetEnvironmentVariable("CHECKEXTENDED")=="1" ? 1500000 : 480000;
+    var watchdog=new Timer(_=>{Log("FAIL TIMEOUT watchdog at stage "+stage);Environment.Exit(1);},null,limit,Timeout.Infinite);
     var reader=new Thread(()=>{
       try{string line;while((line=Console.ReadLine())!=null)inbox.Add(line);}
       finally{inbox.CompleteAdding();}
@@ -274,12 +478,35 @@ $start.EnvironmentVariables["APPIMAGE"] = "$root\launcher"
 $start.EnvironmentVariables["METROLIST_MYGO"] = "$root\check.exe"
 $start.EnvironmentVariables["METROLIST_BACKUP"] = ""
 $start.EnvironmentVariables["CHECKLOG"] = "$root\checks.log"
+$start.EnvironmentVariables["CHECKROOT"] = $root
+$start.EnvironmentVariables["CHECKEXTENDED"] = if ($Extended) { "1" } else { "" }
+$start.EnvironmentVariables["CHECKINTERRUPT"] = if ($InterruptStream) { "1" } else { "" }
+$start.EnvironmentVariables["CHECKNETWORK"] = if ($NetworkRecovery) { "1" } else { "" }
+$seconds = if ($Extended) { 1560 } else { 540 }
 Write-Output "Test files in $root"
 $process = [System.Diagnostics.Process]::Start($start)
-$exited = $process.WaitForExit(540000)
+if ($NetworkRecovery) {
+    $rule = 'MetrolistTest-' + [guid]::NewGuid().ToString('N')
+    $deadline = (Get-Date).AddSeconds($seconds)
+    try {
+        while (!$process.WaitForExit(250) -and (Get-Date) -lt $deadline) {
+            if (Test-Path "$root\block") {
+                New-NetFirewallRule -Name $rule -DisplayName $rule -Program $Engine -Action Block -Direction Outbound | Out-Null
+                New-Item -ItemType File -Path "$root\blocked" | Out-Null
+                $stop = (Get-Date).AddSeconds(90)
+                while (!$process.WaitForExit(250) -and !(Test-Path "$root\resume") -and (Get-Date) -lt $stop) {}
+                break
+            }
+        }
+    } finally {
+        Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+        New-Item -ItemType File -Path "$root\online" | Out-Null
+    }
+}
+$exited = $process.WaitForExit($seconds * 1000)
 if (!$exited) { $process.Kill() }
 if (!(Test-Path "$root\checks.log")) { throw "Engine never started the test harness (exited=$exited)." }
 $checks = @(Get-Content "$root\checks.log")
 $checks
 if ($checks[-1] -ne "DONE") { throw "Playback checks failed." }
-if (!$exited) { throw "Engine did not exit within 540 seconds." }
+if (!$exited) { throw "Engine did not exit within $seconds seconds." }

@@ -262,6 +262,32 @@ class _QueuePanelState extends State<QueuePanel> {
               run: () => _toggleSelected(t.key),
             ),
           ],
+        if (index >= 0 && t.id.isNotEmpty)
+          [
+            (
+              icon: _isLiked(t) ? Icons.favorite : Icons.favorite_border,
+              title: _isLiked(t) ? 'Unlike' : 'Like',
+              run: () => ctrl.send('songAction ${ctrl.requestId} ${t.id} like'),
+            ),
+            if (_canDownload(t))
+              (
+                icon: Icons.download,
+                title: 'Download',
+                run: () => _downloadState(t) == 'FAILED'
+                    ? ctrl.retryDownload(t.id)
+                    : ctrl.send('queueDownload ${t.key}'),
+              ),
+            (
+              icon: Icons.playlist_add,
+              title: 'Add to playlist',
+              run: () async {
+                final playlist = await pickPlaylist(context, ctrl);
+                if (mounted && playlist != null) {
+                  ctrl.send('queueAddToPlaylist ${playlist.id} ${t.key}');
+                }
+              },
+            ),
+          ],
         if (movable)
           [
             if (index > 0) ...[

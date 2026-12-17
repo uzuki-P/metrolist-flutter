@@ -1,0 +1,216 @@
+waiting playlists
+PASS empty isolated profile
+waiting signedIn
+PASS signed out
+waiting settings
+PASS playlist defaults to locked
+PASS swipe and recommendation settings
+PASS pure black theme
+PASS independent lyric alignment
+PASS seek interval
+PASS lyric size and spacing
+waiting surprisePinned
+waiting surprisePinned
+PASS surprise tile pin and unpin
+waiting mediaId
+PASS pinHistory
+waiting request
+PASS load 48
+PASS history header pinned
+waiting mediaId
+PASS unpinHistory
+waiting request
+PASS load 40
+Loaded 200 entries, more=True
+PASS history first page
+waiting request
+PASS load 41
+PASS history next page
+PASS distinct listen IDs
+waiting request
+PASS load 42
+PASS stats count repeated plays
+PASS daily buckets
+PASS hourly buckets
+waiting request
+PASS load 48
+PASS inclusive custom range
+waiting request
+PASS load 45
+PASS history filter includes final page
+waiting request
+PASS load 46
+PASS oldest first across pages
+waiting mediaId
+PASS editHistory
+waiting request
+PASS load 43
+PASS single listen edit
+waiting mediaId
+PASS deleteHistory
+waiting request
+PASS load 44
+PASS delete exact listens
+waiting request
+PASS load 47
+PASS previous play survives
+waiting suggestionId
+PASS text suggestions
+rich cards 5
+waiting request
+PASS load 1
+waiting mediaId
+PASS initial pinned
+waiting mediaId
+PASS pin
+waiting mediaId
+PASS applied pinned
+waiting mediaId
+PASS unpin
+waiting mediaId
+PASS restored pinned
+waiting mediaId
+PASS initial disliked
+waiting mediaId
+PASS dislike
+waiting mediaId
+PASS applied disliked
+waiting mediaId
+PASS undislike
+waiting mediaId
+PASS restored disliked
+waiting mediaId
+PASS initial artistBlocked
+waiting mediaId
+PASS blockArtist
+waiting mediaId
+PASS applied artistBlocked
+waiting mediaId
+PASS unblockArtist
+waiting mediaId
+PASS restored artistBlocked
+waiting mediaId
+PASS addLibrary
+waiting request
+PASS load 2
+PASS library added
+waiting mediaId
+PASS edit
+waiting request
+PASS load 3
+PASS custom metadata
+waiting mediaId
+PASS resetMetadata
+waiting request
+PASS load 4
+PASS reset metadata
+waiting mediaId
+PASS removeLibrary
+waiting request
+PASS load 5
+PASS library removed
+waiting request
+PASS load 6
+artist description characters 1350
+waiting mediaId
+PASS save
+waiting request
+PASS load 7
+PASS subscribed artist
+waiting request
+PASS load 8
+waiting mediaId
+PASS unsave
+waiting request
+PASS load 9
+waiting request
+PASS load 10
+versions 1
+PASS album credits
+waiting mediaId
+PASS save
+waiting request
+PASS load 11
+PASS favorite listed
+waiting request
+PASS load 12
+PASS favorite persisted
+waiting mediaId
+PASS unsave
+waiting playlists
+waiting request
+PASS load 13
+waiting playlistChanged
+PASS store cover
+waiting request
+PASS load 14
+PASS cover and description
+waiting playlistChanged
+PASS remove cover
+waiting request
+PASS load 15
+PASS top100
+waiting request
+PASS load 16
+PASS cached
+waiting request
+PASS load 17
+PASS uploaded
+waiting queue
+waiting queue
+PASS artist mix
+waiting request
+PASS load 18
+PASS queue loaded
+waiting request
+PASS load 19
+PASS queue lock guards edits
+waiting request
+PASS load 20
+PASS reorder by occurrence
+waiting request
+PASS load 21
+PASS remove by occurrence
+waiting sheetLines
+PASS now playing requests lyrics without drawer
+waiting playlists
+waiting queueSaved
+PASS save queue
+PASS saved playlist listed
+waiting request
+PASS load 23
+PASS saved playlist order
+waiting request
+PASS load 24
+PASS clear queue
+waiting request
+PASS load 25
+waiting queue
+waiting queue
+PASS distinct duplicate occurrences
+waiting playlists
+waiting queueSaved
+PASS save repeated tracks
+waiting request
+PASS load 26
+PASS repeated tracks persist in order
+PASS unique insertion order
+waiting playlistChanged
+PASS blocked locked playlist move
+waiting playlistChanged
+PASS unlocked playlist move
+waiting request
+PASS load 28
+PASS reorder keeps insertion keys
+waiting queueRemoved
+waiting request
+PASS load 27
+PASS only requested duplicate removed
+waiting request
+PASS load 29
+PASS undo restores duplicate order
+waiting mediaId
+PASS find playlist by song title
+waiting mediaId
+PASS create from picker
+DONE

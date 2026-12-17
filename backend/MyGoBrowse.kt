@@ -332,6 +332,12 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
         val data = buildPage(
             title = header?.title?.ifBlank { null } ?: hint?.title.orEmpty(),
             subtitle = subtitle,
+            actions = shelves.map { (title, _) ->
+                val section = result.sectionBrowseIds[title]
+                val id = section?.first
+                if (id.isNullOrBlank()) "LOCAL" to ""
+                else "BROWSE" to registerBrowse(id, section.second, title, false)
+            },
             art = (header?.thumbnail ?: header?.banner)?.takeIf { it.isNotBlank() } ?: hint?.art.orEmpty(),
             shelves = shelves,
         )
@@ -361,10 +367,24 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
                     ?.takeIf { it.isNotBlank() }
                     ?: hint?.art.orEmpty(),
         )
-        val editable = FlutterRemote.editableId(page) ?: return result
+        val editable = FlutterRemote.editableId(page)
+        if (editable == null && (header == null || playlistId.removePrefix("VL") == "LM")) return result
+        val saved = if (editable == null) withContext(Dispatchers.IO) {
+            val dao = org.koin.core.context.GlobalContext.get().get<com.metrolist.shared.db.MusicDatabase>().dao()
+            (dao.findPlaylistEntity(playlistId) ?: dao.findPlaylistEntity(playlistId.removePrefix("VL")))?.bookmarkedAt != null
+        } else false
         return result.first to buildJsonObject {
             result.second.forEach { (key, value) -> put(key, value) }
-            put("details", buildJsonObject { put("editableRemoteId", editable) })
+            put("details", buildJsonObject {
+                if (editable != null) put("editableRemoteId", editable)
+                else {
+                    put("id", playlistId)
+                    put("saved", saved)
+                    put("count", playable.size)
+                    put("playParams", header?.playEndpointParams.orEmpty())
+                    put("radioParams", header?.radioEndpointParams.orEmpty())
+                }
+            })
         }
     }
 
@@ -409,35 +429,44 @@ internal class MyGoBrowse(private val library: List<SongItem>) {
             withContext(Dispatchers.IO) {
                 repository.getBrowsePageData(target.browseId, target.params, target.title, loadAllPages = false)
             }
-        val sections = page.sections.toMutableList()
-        if (sections.isEmpty() && page.continuation != null) {
-            val setLogin =
-                GlobalYouTube.innerTube.useLoginForBrowse ||
-                    target.browseId.startsWith("FEmusic_library") ||
-                    target.browseId.startsWith("FEmusic_moods_and_genres") ||
-                    target.browseId == "VLSE" ||
-                    target.browseId == "VLRDPN"
-            try {
-                val (extra, _) =
-                    withContext(Dispatchers.IO) {
-                        repository.getHomeSectionsContinuation(page.continuation!!, isPersonal = setLogin, loadAllPages = false)
-                    }
-                sections += extra
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // Keep initial browse response if continuation fails.
-            }
+        val personal = GlobalYouTube.innerTube.useLoginForBrowse ||
+            target.browseId.startsWith("FEmusic_library") ||
+            target.browseId.startsWith("FEmusic_moods_and_genres") ||
+            target.browseId in setOf("VLSE", "VLRDPN")
+        val initial = BrowseCursor(page.title ?: target.title.orEmpty(), page.sections, page.continuation, personal)
+        browseCursor = initial
+        return if (initial.sections.isEmpty() && !initial.next.isNullOrBlank()) moreBrowse() else browsePage(initial)
+    }
+
+    private data class BrowseCursor(
+        val title: String,
+        val sections: List<com.metrolist.shared.model.HomeSection>,
+        val next: String?,
+        val personal: Boolean,
+    )
+    private var browseCursor: BrowseCursor? = null
+
+    suspend fun moreBrowse(): Pair<List<SongItem>, JsonObject> {
+        val current = checkNotNull(browseCursor)
+        val token = checkNotNull(current.next)
+        val (extra, next) = withContext(Dispatchers.IO) {
+            GlobalYouTubeRepository.instance.getHomeSectionsContinuation(token, isPersonal = current.personal, loadAllPages = false)
         }
-        val filtered = BlockedContent.filterSections(sections)
-        val fallbackTitle = page.title ?: target.title.orEmpty()
-        val shelves =
-            filtered.mapNotNull { section ->
-                if (section.items.isEmpty()) null else (section.title.ifBlank { fallbackTitle } to section.items)
-            }
+        val updated = current.copy(sections = current.sections + extra, next = next?.takeUnless { it == token })
+        return browsePage(updated).also { browseCursor = updated }
+    }
+
+    private fun browsePage(state: BrowseCursor): Pair<List<SongItem>, JsonObject> {
+        val sections = BlockedContent.filterSections(state.sections).filter { it.items.isNotEmpty() }
         return buildPage(
-            title = fallbackTitle,
-            shelves = shelves,
+            title = state.title,
+            shelves = sections.map { it.title.ifBlank { state.title } to it.items },
+            actions = sections.map { section ->
+                val id = section.browseId
+                if (id.isNullOrBlank()) "LOCAL" to ""
+                else "BROWSE" to registerBrowse(id, section.params, section.title, false)
+            },
+            hasMore = !state.next.isNullOrBlank(),
         )
     }
 

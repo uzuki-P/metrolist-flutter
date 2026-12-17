@@ -74,6 +74,14 @@ class _Phase4HeaderState extends State<Phase4Header> {
       );
     }
     final id = page?.details['id'];
+    if (ctrl.route.startsWith('remote ') && id is String && id.isNotEmpty) {
+      final saved = page!.details['saved'] == true;
+      return FilledButton.tonalIcon(
+        onPressed: pending ? null : () => toggle(id, !saved),
+        icon: Icon(saved ? Icons.bookmark : Icons.bookmark_outline),
+        label: Text(saved ? 'Remove bookmark' : 'Bookmark'),
+      );
+    }
     final album = ctrl.route.startsWith('album ');
     if (page == null ||
         id is! String ||
@@ -89,6 +97,9 @@ class _Phase4HeaderState extends State<Phase4Header> {
             .toList();
     final artists = entries('artists');
     final versions = entries('versions');
+    final photos = (page.details['photos'] as List? ?? const [])
+        .whereType<String>()
+        .toList();
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Wrap(
@@ -137,6 +148,56 @@ class _Phase4HeaderState extends State<Phase4Header> {
             TextButton(
               onPressed: () => choose('Other versions', versions, 'album'),
               child: const Text('Other versions'),
+            ),
+          if (photos.isNotEmpty)
+            TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (dialog) {
+                  var index = 0;
+                  return StatefulBuilder(
+                    builder: (context, update) => AlertDialog(
+                      title: Text(page.title),
+                      content: SizedBox(
+                        width: 580,
+                        height: 380,
+                        child: InteractiveViewer(
+                          key: ValueKey(index),
+                          child: Image.network(
+                            photos[index],
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, _, _) =>
+                                const Icon(Icons.broken_image_outlined),
+                          ),
+                        ),
+                      ),
+                      actions: [
+                        if (photos.length > 1) ...[
+                          IconButton(
+                            tooltip: 'Previous photo',
+                            onPressed: index > 0
+                                ? () => update(() => index--)
+                                : null,
+                            icon: const Icon(Icons.chevron_left),
+                          ),
+                          IconButton(
+                            tooltip: 'Next photo',
+                            onPressed: index < photos.length - 1
+                                ? () => update(() => index++)
+                                : null,
+                            icon: const Icon(Icons.chevron_right),
+                          ),
+                        ],
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialog),
+                          child: const Text('Close'),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              child: const Text('Photos'),
             ),
           if (about.isNotEmpty)
             TextButton(

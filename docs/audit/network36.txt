@@ -1,0 +1,51 @@
+stage startup
+PASS engine ready
+PASS signed out
+PASS fresh profile is idle
+PASS player muted
+stage search
+PASS search results
+PASS four distinct search results
+stage prepare offline copy
+PASS offline copy ready
+PASS media addLibrary reply
+PASS added to library
+PASS media addLibrary reply
+PASS streaming song in library
+PASS outbound block applied
+stage offline playback
+PASS downloads restarted the downloaded track
+PASS downloads playback started
+downloads playback samples ms=643,1643,2653,3653,4413 wall=4016
+PASS downloads playback position advances every sample
+PASS downloads playback advances near real time
+PASS downloads uses downloaded audio
+PASS seek before next source
+PASS search restarted the downloaded track
+PASS search playback started
+search playback samples ms=560,1320,2320,3330,4340 wall=4024
+PASS search playback position advances every sample
+PASS search playback advances near real time
+PASS search uses downloaded audio
+PASS seek before next source
+PASS library view loaded
+PASS downloaded track listed in library
+PASS library restarted the downloaded track
+PASS library playback started
+library playback samples ms=580,1590,2590,3600,4600 wall=4027
+PASS library playback position advances every sample
+PASS library playback advances near real time
+PASS library uses downloaded audio
+PASS seek before next source
+stage network recovery
+PASS paused offline track
+PASS streaming song available for outage test
+PASS unavailable stream did not advance
+PASS outbound block removed
+INFO initial stream request did not recover automatically within 45 seconds
+PASS manual retry recovered stream
+PASS recovered stream started
+recovered stream samples ms=620,1630,2630,3640,4640 wall=4026
+PASS recovered stream position advances every sample
+PASS recovered stream advances near real time
+DONE

@@ -38,6 +38,7 @@ import org.jetbrains.compose.resources.stringResource
 
 private var onboardingFrame: JFrame? = null
 private var lyricsFrame: JFrame? = null
+private var roomFrame: JFrame? = null
 private var castFrame: JFrame? = null
 private var lyricsToolsFrame: JFrame? = null
 
@@ -53,6 +54,7 @@ private fun flutterFrame(title: String, width: Int, height: Int, content: @Compo
     frame.addWindowListener(object : WindowAdapter() {
         override fun windowClosed(e: WindowEvent) {
             if (onboardingFrame === frame) onboardingFrame = null
+            if (roomFrame === frame) roomFrame = null
             if (castFrame === frame) castFrame = null
             if (lyricsToolsFrame === frame) lyricsToolsFrame = null
             if (lyricsFrame === frame) lyricsFrame = null
@@ -128,6 +130,22 @@ internal fun showFlutterCast() {
     }
 }
 
+internal fun showFlutterRoom() {
+    EventQueue.invokeLater {
+        roomFrame?.takeIf { it.isDisplayable }?.let {
+            it.raiseWindow()
+            return@invokeLater
+        }
+        roomFrame = flutterFrame("Metrolist Listen Together", 720, 700) { frame ->
+            if (com.metrolist.shared.settings.Settings.shared.listenTogetherEnabled) {
+                com.metrolist.desktop.ui.screens.ListenTogetherScreen(
+                    com.metrolist.desktop.state.playback.ListenTogetherState.listenTogetherManager
+                )
+            } else androidx.compose.runtime.LaunchedEffect(Unit) { frame.dispose() }
+        }
+    }
+}
+
 internal fun showFlutterLyricsTools(trackId: String) {
     EventQueue.invokeLater {
         if (PlayerState.currentTrack?.id != trackId) return@invokeLater
@@ -177,6 +195,8 @@ internal fun shareFlutterLyrics(text: String) {
 internal fun closeFlutterFirstRunWindows() {
     onboardingFrame?.dispose()
     onboardingFrame = null
+    roomFrame?.dispose()
+    roomFrame = null
     castFrame?.dispose()
     castFrame = null
     lyricsToolsFrame?.dispose()

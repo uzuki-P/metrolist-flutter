@@ -123,8 +123,30 @@ Future<void> addPlaylistSong(
     context: context,
     builder: (_) => _Picker(ctrl: ctrl),
   );
-  if (song != null && context.mounted && request == ctrl.requestId) {
+  if (song == null || !context.mounted || request != ctrl.requestId) return;
+  if (!ctrl.songs.any((s) => s.id == song.id)) {
     ctrl.insertCandidate(song);
+    return;
+  }
+  final again = await showDialog<bool>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      title: const Text('Add duplicate?'),
+      content: Text('"${song.title}" is already in this playlist.'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialog, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialog, true),
+          child: const Text('Add anyway'),
+        ),
+      ],
+    ),
+  );
+  if (again == true && context.mounted && request == ctrl.requestId) {
+    ctrl.insertCandidate(song, allowDuplicate: true);
   }
 }
 

@@ -1,0 +1,21 @@
+stage startup
+PASS engine ready
+PASS signed out
+PASS fresh profile is idle
+PASS player muted
+stage search
+PASS search results
+PASS long track for unbuffered seek
+stage start remote stream
+PASS remote stream selected
+PASS stream before interruption started
+stream before interruption samples ms=693,1713,2713,3723,4733 wall=4035
+PASS stream before interruption position advances every sample
+PASS stream before interruption advances near real time
+PASS outbound block applied
+stage network recovery
+INFO interrupted seek target=2591787 held=6574 position=10314
+INFO interruption observed
+PASS outbound block removed
+FAIL stage=network recovery TimeoutException: timed out after 75s: original stream advancing without user input
+diagnostics messages=272 playing=False loading=False position=65574 duration=3887681 track=4OOrjHnrdWI queue=0 lyrics=False

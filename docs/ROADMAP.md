@@ -4,11 +4,14 @@ See [Phase 6 history, statistics and settings](PHASE_6.md), [Phase 7 performance
 
 See [Phase 8](PHASE_8.md) and [Phases 9 through 12](PHASES_9_12.md) for earlier Windows checks. [Phase 13](PHASE_13.md) records the desktop audit before the [Phase 14 player changes](PHASE_14.md).
 
+See [Phases 15 through 19](PHASES_15_19.md) for the 14.2.37 feature list, Windows results and limitations.
+
 ## Remaining checks
 
 1. Check session recovery using an original signed-in backup in an isolated profile. Keep the archive off the repository. Use a disposable remote playlist with edit permission.
 2. Compare the remaining advanced controls and dialogs against v14. Check settings changes in both windows and across restarts.
-3. Repeat playback, menu and animation checks on physical Windows hardware. Include a long playback run and recovery after a forced network interruption.
+3. Repeat playback, menu and animation checks on physical Windows hardware. Include a multi-hour playback run.
+4. Fix the lost seek position after an offline seek and retry the long-stream test. A new stream requested offline also required manual retry.
 
 ## Scope
 
