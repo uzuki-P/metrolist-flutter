@@ -25,6 +25,22 @@ class _MenuEntry {
   bool get interactive => enabled && onRun != null;
 }
 
+class _MenuGroupSpec {
+  const _MenuGroupSpec.static(this.entries) : future = null, build = null;
+
+  const _MenuGroupSpec.async({
+    required this.entries,
+    required Future<Map<String, dynamic>> this.future,
+    required List<_MenuEntry> Function(Map<String, dynamic>?) this.build,
+  });
+
+  final List<_MenuEntry> entries;
+  final Future<Map<String, dynamic>>? future;
+  final List<_MenuEntry> Function(Map<String, dynamic>?)? build;
+
+  bool get isAsync => future != null && build != null;
+}
+
 class _MenuFocusIntent extends Intent {
   const _MenuFocusIntent(this.delta, {this.edge = false});
   final int delta;
@@ -39,17 +55,15 @@ class _PopupScaleAnimation extends Animation<double>
   final Animation<double> parent;
   final bool reduced;
 
-  static const Curve _enterCurve = Cubic(0.2, 0.0, 0.0, 1.0);
-  static const Curve _exitCurve = Curves.easeInCubic;
-
   @override
   double get value {
     if (reduced) return 1.0;
     final v = parent.value;
     if (parent.status == AnimationStatus.reverse) {
-      return 0.95 + 0.05 * (1.0 - _exitCurve.transform(1.0 - v));
+      return 0.95 +
+          0.05 * (1.0 - MetrolistMotion.popupExitCurve.transform(1.0 - v));
     }
-    return 0.93 + 0.07 * _enterCurve.transform(v);
+    return 0.93 + 0.07 * MetrolistMotion.popupEnterCurve.transform(v);
   }
 }
 
@@ -61,13 +75,13 @@ class _PopupOpacityAnimation extends Animation<double>
   final Animation<double> parent;
   final bool reduced;
 
-  static const Curve _exitCurve = Curves.easeInCubic;
-
   @override
   double get value {
     if (reduced) return 1.0;
     if (parent.status == AnimationStatus.reverse) {
-      return (1.0 - _exitCurve.transform(1.0 - parent.value)).clamp(0.0, 1.0);
+      return (1.0 -
+              MetrolistMotion.popupExitCurve.transform(1.0 - parent.value))
+          .clamp(0.0, 1.0);
     }
     // Stay fully opaque on enter so frame 1 is immediately crisp without an
     // offscreen SaveLayer pass.
@@ -84,6 +98,10 @@ class _MediaPopup extends PopupRoute<VoidCallback> {
   final Widget content;
   final bool reduced;
 
+  Animation<double>? _sourceAnimation;
+  _PopupScaleAnimation? _scaleAnimation;
+  _PopupOpacityAnimation? _opacityAnimation;
+
   @override
   Color? get barrierColor => null;
   @override
@@ -92,10 +110,10 @@ class _MediaPopup extends PopupRoute<VoidCallback> {
   String get barrierLabel => 'Dismiss menu';
   @override
   Duration get transitionDuration =>
-      reduced ? Duration.zero : const Duration(milliseconds: 150);
+      reduced ? Duration.zero : MetrolistMotion.popupEnterDuration;
   @override
   Duration get reverseTransitionDuration =>
-      reduced ? Duration.zero : const Duration(milliseconds: 100);
+      reduced ? Duration.zero : MetrolistMotion.popupExitDuration;
 
   @override
   Widget buildPage(
@@ -103,18 +121,18 @@ class _MediaPopup extends PopupRoute<VoidCallback> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
+    if (!identical(_sourceAnimation, animation)) {
+      _sourceAnimation = animation;
+      _scaleAnimation = reduced ? null : _PopupScaleAnimation(animation, false);
+      _opacityAnimation = reduced
+          ? null
+          : _PopupOpacityAnimation(animation, false);
+    }
     final cached = RepaintBoundary(child: content);
     final body = reduced
         ? cached
-        : FadeTransition(
-            opacity: _PopupOpacityAnimation(animation, false),
-            child: cached,
-          );
-    return _CursorPopupBox(
-      anchor: anchor,
-      scale: _PopupScaleAnimation(animation, reduced),
-      child: body,
-    );
+        : FadeTransition(opacity: _opacityAnimation!, child: cached);
+    return _CursorPopupBox(anchor: anchor, scale: _scaleAnimation, child: body);
   }
 }
 
@@ -126,7 +144,7 @@ class _CursorPopupBox extends SingleChildRenderObjectWidget {
   });
 
   final Offset anchor;
-  final Animation<double> scale;
+  final Animation<double>? scale;
 
   @override
   _RenderCursorPopup createRenderObject(BuildContext context) =>
@@ -144,18 +162,21 @@ class _CursorPopupBox extends SingleChildRenderObjectWidget {
 }
 
 class _RenderCursorPopup extends RenderShiftedBox {
-  _RenderCursorPopup({required Offset anchor, required Animation<double> scale})
-    : _anchor = anchor,
-      _scale = scale,
-      super(null);
+  _RenderCursorPopup({
+    required Offset anchor,
+    required Animation<double>? scale,
+  }) : _anchor = anchor,
+       _scale = scale,
+       super(null);
 
   static const double _margin = 8.0;
   static const double _maxWidth = 360.0;
   static const double _maxHeight = 720.0;
 
   Offset _anchor;
-  Animation<double> _scale;
+  Animation<double>? _scale;
   Offset _pivot = Offset.zero;
+  double _lastPaintedScale = 1.0;
   final LayerHandle<TransformLayer> _transformLayer =
       LayerHandle<TransformLayer>();
 
@@ -166,26 +187,34 @@ class _RenderCursorPopup extends RenderShiftedBox {
     markNeedsLayout();
   }
 
-  Animation<double> get scale => _scale;
-  set scale(Animation<double> value) {
+  Animation<double>? get scale => _scale;
+  set scale(Animation<double>? value) {
     if (_scale == value) return;
-    if (attached) _scale.removeListener(_handleScaleChanged);
+    if (attached) _scale?.removeListener(_handleScaleChanged);
     _scale = value;
-    if (attached) _scale.addListener(_handleScaleChanged);
+    if (attached) _scale?.addListener(_handleScaleChanged);
     markNeedsPaint();
   }
 
-  void _handleScaleChanged() => markNeedsPaint();
+  void _handleScaleChanged() {
+    final next = _scale?.value ?? 1.0;
+    if ((next - _lastPaintedScale).abs() < 0.0005 &&
+        ((next - 1.0).abs() < 0.0005) ==
+            ((_lastPaintedScale - 1.0).abs() < 0.0005)) {
+      return;
+    }
+    markNeedsPaint();
+  }
 
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
-    _scale.addListener(_handleScaleChanged);
+    _scale?.addListener(_handleScaleChanged);
   }
 
   @override
   void detach() {
-    _scale.removeListener(_handleScaleChanged);
+    _scale?.removeListener(_handleScaleChanged);
     super.detach();
   }
 
@@ -196,7 +225,7 @@ class _RenderCursorPopup extends RenderShiftedBox {
   }
 
   @override
-  bool get alwaysNeedsCompositing => true;
+  bool get alwaysNeedsCompositing => _scale != null;
 
   @override
   void performLayout() {
@@ -242,7 +271,7 @@ class _RenderCursorPopup extends RenderShiftedBox {
   }
 
   Matrix4? _currentMatrix(Offset childOffset) {
-    final s = _scale.value;
+    final s = _scale?.value ?? 1.0;
     if ((s - 1.0).abs() < 0.0005) return null;
     final px = childOffset.dx + _pivot.dx;
     final py = childOffset.dy + _pivot.dy;
@@ -254,6 +283,7 @@ class _RenderCursorPopup extends RenderShiftedBox {
   void paint(PaintingContext context, Offset offset) {
     final c = child;
     if (c == null) return;
+    _lastPaintedScale = _scale?.value ?? 1.0;
     final childOffset = (c.parentData! as BoxParentData).offset;
     final matrix = _currentMatrix(childOffset);
     if (matrix == null) {
@@ -327,7 +357,8 @@ Future<void> showMediaMenu(
     primary: [for (final a in primary) _MenuEntry.fromAction(a)],
     groups: [
       for (final g in groups)
-        if (g.isNotEmpty) [for (final a in g) _MenuEntry.fromAction(a)],
+        if (g.isNotEmpty)
+          _MenuGroupSpec.static([for (final a in g) _MenuEntry.fromAction(a)]),
     ],
   );
 }
@@ -340,9 +371,7 @@ Future<void> _showMediaMenuEntries(
   required String art,
   List<_MenuEntry> headerActions = const [],
   required List<_MenuEntry> primary,
-  required List<List<_MenuEntry>> groups,
-  Future<Map<String, dynamic>>? state,
-  List<List<_MenuEntry>> Function(Map<String, dynamic>? state)? stateGroups,
+  required List<_MenuGroupSpec> groups,
 }) async {
   final nav = Navigator.of(context);
   final overlay = nav.overlay!.context.findRenderObject()! as RenderBox;
@@ -362,34 +391,88 @@ Future<void> _showMediaMenuEntries(
     effectivePrimary = primary.take(3).toList(growable: false);
     promotedGroup = <_MenuEntry>[...headerActions, ...primary.skip(3)];
   }
-  Widget surface(List<List<_MenuEntry>> groups) => _MediaMenuSurface(
+  final allGroups = <_MenuGroupSpec>[
+    if (promotedGroup.isNotEmpty) _MenuGroupSpec.static(promotedGroup),
+    for (final g in groups)
+      if (g.isAsync || g.entries.isNotEmpty) g,
+  ];
+  final content = _MediaMenuSurface(
     colorScheme: cs,
     title: title,
     subtitle: subtitle,
     art: art,
     primary: effectivePrimary,
-    groups: [
-      if (promotedGroup.isNotEmpty) promotedGroup,
-      for (final g in groups)
-        if (g.isNotEmpty) g,
-    ],
+    groups: allGroups,
   );
-
-  // The menu paints at once; state-dependent rows fill in when [state] lands.
-  final initialSurface = surface(groups);
-  final content = stateGroups == null
-      ? initialSurface
-      : FutureBuilder<Map<String, dynamic>>(
-          future: state,
-          builder: (_, snapshot) => snapshot.data?.isNotEmpty == true
-              ? surface(stateGroups(snapshot.data))
-              : initialSurface,
-        );
   final run = await nav.push(_MediaPopup(anchor, content, reduced));
   if (context.mounted) run?.call();
 }
 
-class _MediaMenuSurface extends StatelessWidget {
+typedef _MenuItemKey = (int group, int item);
+
+class _MenuItemHandle {
+  const _MenuItemHandle({required this.activate, required this.ensureVisible});
+  final VoidCallback activate;
+  final ValueChanged<ScrollPositionAlignmentPolicy> ensureVisible;
+}
+
+class _MenuFocusController {
+  final ValueNotifier<_MenuItemKey?> focused = ValueNotifier<_MenuItemKey?>(
+    null,
+  );
+  final Map<_MenuItemKey, _MenuItemHandle> _handles = {};
+
+  void register(_MenuItemKey key, _MenuItemHandle handle) {
+    _handles[key] = handle;
+  }
+
+  void unregister(_MenuItemKey key, _MenuItemHandle handle) {
+    if (identical(_handles[key], handle)) {
+      _handles.remove(key);
+      if (focused.value == key) focused.value = null;
+    }
+  }
+
+  void move(_MenuFocusIntent intent) {
+    if (_handles.isEmpty) return;
+    final keys = _handles.keys.toList(growable: false)
+      ..sort((a, b) {
+        final cmp = a.$1.compareTo(b.$1);
+        return cmp != 0 ? cmp : a.$2.compareTo(b.$2);
+      });
+    final _MenuItemKey target;
+    if (intent.edge) {
+      target = intent.delta < 0 ? keys.first : keys.last;
+    } else {
+      final current = focused.value == null ? -1 : keys.indexOf(focused.value!);
+      if (current < 0) {
+        target = intent.delta >= 0 ? keys.first : keys.last;
+      } else {
+        final next = (current + intent.delta) % keys.length;
+        target = keys[next < 0 ? next + keys.length : next];
+      }
+    }
+    focused.value = target;
+    _handles[target]?.ensureVisible(
+      intent.delta >= 0
+          ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+          : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    );
+  }
+
+  void activateFocused() {
+    final key = focused.value;
+    if (key == null) return;
+    _handles[key]?.activate();
+  }
+
+  void dispose() {
+    _handles.clear();
+    focused.dispose();
+  }
+}
+
+class _MediaMenuSurface extends StatefulWidget {
   const _MediaMenuSurface({
     required this.colorScheme,
     required this.title,
@@ -404,209 +487,46 @@ class _MediaMenuSurface extends StatelessWidget {
   final String subtitle;
   final String art;
   final List<_MenuEntry> primary;
-  final List<List<_MenuEntry>> groups;
+  final List<_MenuGroupSpec> groups;
 
-  void _moveFocus(BuildContext context, _MenuFocusIntent intent) {
-    final scope = FocusScope.of(context);
-    final nodes = scope.traversalDescendants
-        .where((n) => n.canRequestFocus && !n.skipTraversal)
-        .toList(growable: false);
-    if (nodes.isEmpty) return;
-    final FocusNode target;
-    if (intent.edge) {
-      target = intent.delta < 0 ? nodes.first : nodes.last;
-    } else {
-      final current = nodes.indexWhere((n) => n.hasPrimaryFocus);
-      if (current < 0) {
-        target = intent.delta >= 0 ? nodes.first : nodes.last;
-      } else {
-        final next = (current + intent.delta) % nodes.length;
-        target = nodes[next < 0 ? next + nodes.length : next];
-      }
-    }
-    target.requestFocus();
-    final targetCtx = target.context;
-    if (targetCtx != null) {
-      Scrollable.ensureVisible(
-        targetCtx,
-        alignmentPolicy: intent.delta >= 0
-            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
-            : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
-      );
-    }
+  @override
+  State<_MediaMenuSurface> createState() => _MediaMenuSurfaceState();
+}
+
+class _MediaMenuSurfaceState extends State<_MediaMenuSurface> {
+  final _MenuFocusController _focusCtrl = _MenuFocusController();
+
+  static const _shortcuts = <ShortcutActivator, Intent>{
+    SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+    SingleActivator(LogicalKeyboardKey.arrowDown): _MenuFocusIntent(1),
+    SingleActivator(LogicalKeyboardKey.arrowUp): _MenuFocusIntent(-1),
+    SingleActivator(LogicalKeyboardKey.arrowRight): _MenuFocusIntent(1),
+    SingleActivator(LogicalKeyboardKey.arrowLeft): _MenuFocusIntent(-1),
+    SingleActivator(LogicalKeyboardKey.tab): _MenuFocusIntent(1),
+    SingleActivator(LogicalKeyboardKey.tab, shift: true): _MenuFocusIntent(-1),
+    SingleActivator(LogicalKeyboardKey.home): _MenuFocusIntent(-1, edge: true),
+    SingleActivator(LogicalKeyboardKey.end): _MenuFocusIntent(1, edge: true),
+    SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+    SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+    SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+  };
+
+  @override
+  void dispose() {
+    _focusCtrl.dispose();
+    super.dispose();
+  }
+
+  void _choose(_MenuEntry entry) {
+    if (!entry.interactive) return;
+    Navigator.of(context).pop(entry.onRun);
   }
 
   @override
   Widget build(BuildContext context) {
-    final cs = colorScheme;
-    void choose(_MenuEntry entry) {
-      if (!entry.interactive) return;
-      Navigator.of(context).pop(entry.onRun);
-    }
-
-    Widget buildPrimaryRow(List<_MenuEntry> actions) {
-      final tiles = <Widget>[];
-      for (var i = 0; i < actions.length; i++) {
-        final a = actions[i];
-        final BorderRadius radius;
-        if (actions.length == 1) {
-          radius = BorderRadius.circular(20);
-        } else {
-          final start = Radius.circular(i == 0 ? 20 : 5);
-          final end = Radius.circular(i == actions.length - 1 ? 20 : 5);
-          radius = BorderRadius.horizontal(left: start, right: end);
-        }
-        final fg = a.enabled
-            ? cs.onSecondaryContainer
-            : cs.onSecondaryContainer.withValues(alpha: 0.42);
-        final tile = Ink(
-          decoration: BoxDecoration(
-            color: cs.secondaryContainer,
-            borderRadius: radius,
-          ),
-          child: InkWell(
-            borderRadius: radius,
-            canRequestFocus: a.interactive,
-            onTap: a.interactive ? () => choose(a) : null,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 74),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 10,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(a.icon, size: 22, color: fg),
-                    const SizedBox(height: 6),
-                    Text(
-                      a.title,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: fg,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-        if (i > 0) tiles.add(const SizedBox(width: 4));
-        tiles.add(Expanded(child: tile));
-      }
-      return Row(children: tiles);
-    }
-
-    Widget buildGroup(List<_MenuEntry> actions) {
-      final rows = <Widget>[];
-      for (var i = 0; i < actions.length; i++) {
-        final a = actions[i];
-        final isFirst = i == 0;
-        final isLast = i == actions.length - 1;
-        final radius = actions.length == 1
-            ? BorderRadius.circular(20)
-            : BorderRadius.vertical(
-                top: Radius.circular(isFirst ? 20 : 4),
-                bottom: Radius.circular(isLast ? 20 : 4),
-              );
-        final hasDesc = a.description != null && a.description!.isNotEmpty;
-        final titleColor = a.enabled
-            ? cs.onSurface
-            : cs.onSurface.withValues(alpha: 0.45);
-        final iconColor = !a.enabled
-            ? cs.onSurface.withValues(alpha: 0.42)
-            : a.selected
-            ? cs.primary
-            : cs.onSurfaceVariant;
-        rows.add(
-          InkWell(
-            borderRadius: radius,
-            canRequestFocus: a.interactive,
-            onTap: a.interactive ? () => choose(a) : null,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 44),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: hasDesc ? 9 : 10,
-                ),
-                child: Row(
-                  children: [
-                    Icon(a.icon, size: 21, color: iconColor),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            a.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w500,
-                              color: titleColor,
-                            ),
-                          ),
-                          if (hasDesc) ...[
-                            const SizedBox(height: 1),
-                            Text(
-                              a.description!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: a.enabled
-                                    ? cs.onSurfaceVariant
-                                    : cs.onSurfaceVariant.withValues(
-                                        alpha: 0.45,
-                                      ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      }
-      return Ink(
-        decoration: BoxDecoration(
-          color: cs.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Column(mainAxisSize: MainAxisSize.min, children: rows),
-      );
-    }
-
+    final cs = widget.colorScheme;
     return Shortcuts(
-      shortcuts: const <ShortcutActivator, Intent>{
-        SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
-        SingleActivator(LogicalKeyboardKey.arrowDown): _MenuFocusIntent(1),
-        SingleActivator(LogicalKeyboardKey.arrowUp): _MenuFocusIntent(-1),
-        SingleActivator(LogicalKeyboardKey.arrowRight): _MenuFocusIntent(1),
-        SingleActivator(LogicalKeyboardKey.arrowLeft): _MenuFocusIntent(-1),
-        SingleActivator(LogicalKeyboardKey.home): _MenuFocusIntent(
-          -1,
-          edge: true,
-        ),
-        SingleActivator(LogicalKeyboardKey.end): _MenuFocusIntent(
-          1,
-          edge: true,
-        ),
-      },
+      shortcuts: _shortcuts,
       child: Actions(
         actions: <Type, Action<Intent>>{
           DismissIntent: CallbackAction<DismissIntent>(
@@ -617,7 +537,13 @@ class _MediaMenuSurface extends StatelessWidget {
           ),
           _MenuFocusIntent: CallbackAction<_MenuFocusIntent>(
             onInvoke: (intent) {
-              _moveFocus(context, intent);
+              _focusCtrl.move(intent);
+              return null;
+            },
+          ),
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              _focusCtrl.activateFocused();
               return null;
             },
           ),
@@ -626,74 +552,544 @@ class _MediaMenuSurface extends StatelessWidget {
           autofocus: true,
           skipTraversal: true,
           debugLabel: 'MediaMenuRoot',
-          child: FocusTraversalGroup(
-            policy: OrderedTraversalPolicy(),
-            child: Semantics(
-              scopesRoute: true,
-              explicitChildNodes: true,
-              label: title.isEmpty ? 'Context menu' : '$title menu',
-              child: Material(
-                color: cs.surfaceContainerLow,
-                elevation: 3,
-                shadowColor: cs.shadow,
-                borderRadius: BorderRadius.circular(28),
-                clipBehavior: Clip.antiAlias,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(8),
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 6,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 6,
-                          ),
-                          child: Row(
-                            children: [
-                              MetrolistArtwork(url: art, size: 52, radius: 12),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 16,
-                                      ),
-                                    ),
-                                    if (subtitle.isNotEmpty)
-                                      Text(
-                                        subtitle,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: cs.onSurfaceVariant,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (primary.isNotEmpty) buildPrimaryRow(primary),
-                        for (final actions in groups) buildGroup(actions),
-                      ],
+          child: Semantics(
+            scopesRoute: true,
+            explicitChildNodes: true,
+            label: widget.title.isEmpty
+                ? 'Context menu'
+                : '${widget.title} menu',
+            child: Material(
+              color: cs.surfaceContainerLow,
+              elevation: 3,
+              shadowColor: cs.shadow,
+              borderRadius: BorderRadius.circular(28),
+              clipBehavior: Clip.antiAlias,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 6,
+                  children: [
+                    _MenuHeader(
+                      colorScheme: cs,
+                      title: widget.title,
+                      subtitle: widget.subtitle,
+                      art: widget.art,
                     ),
-                  ),
+                    if (widget.primary.isNotEmpty)
+                      _MenuPrimaryRow(
+                        colorScheme: cs,
+                        actions: widget.primary,
+                        focusCtrl: _focusCtrl,
+                        onChoose: _choose,
+                      ),
+                    for (var g = 0; g < widget.groups.length; g++)
+                      if (widget.groups[g].isAsync)
+                        _AsyncMenuGroup(
+                          colorScheme: cs,
+                          groupIndex: g + 1,
+                          spec: widget.groups[g],
+                          focusCtrl: _focusCtrl,
+                          onChoose: _choose,
+                        )
+                      else
+                        _MenuGroupCard(
+                          colorScheme: cs,
+                          groupIndex: g + 1,
+                          actions: widget.groups[g].entries,
+                          focusCtrl: _focusCtrl,
+                          onChoose: _choose,
+                        ),
+                  ],
                 ),
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MenuHeader extends StatelessWidget {
+  const _MenuHeader({
+    required this.colorScheme,
+    required this.title,
+    required this.subtitle,
+    required this.art,
+  });
+
+  final ColorScheme colorScheme;
+  final String title;
+  final String subtitle;
+  final String art;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Row(
+        children: [
+          MetrolistArtwork(url: art, size: 52, radius: 12),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 16,
+                  ),
+                ),
+                if (subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: colorScheme.onSurfaceVariant,
+                      fontSize: 13,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MenuPrimaryRow extends StatelessWidget {
+  const _MenuPrimaryRow({
+    required this.colorScheme,
+    required this.actions,
+    required this.focusCtrl,
+    required this.onChoose,
+  });
+
+  final ColorScheme colorScheme;
+  final List<_MenuEntry> actions;
+  final _MenuFocusController focusCtrl;
+  final ValueChanged<_MenuEntry> onChoose;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = colorScheme;
+    final tiles = <Widget>[];
+    for (var i = 0; i < actions.length; i++) {
+      final a = actions[i];
+      final BorderRadius radius;
+      if (actions.length == 1) {
+        radius = BorderRadius.circular(20);
+      } else {
+        final start = Radius.circular(i == 0 ? 20 : 5);
+        final end = Radius.circular(i == actions.length - 1 ? 20 : 5);
+        radius = BorderRadius.horizontal(left: start, right: end);
+      }
+      final fg = a.enabled
+          ? cs.onSecondaryContainer
+          : cs.onSecondaryContainer.withValues(alpha: 0.42);
+      final body = ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 74),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(a.icon, size: 22, color: fg),
+              const SizedBox(height: 6),
+              Text(
+                a.title,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: fg,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      final tile = a.interactive
+          ? _MenuTile(
+              itemKey: (0, i),
+              focusCtrl: focusCtrl,
+              radius: radius,
+              baseColor: cs.secondaryContainer,
+              overlayColor: cs.onSecondaryContainer,
+              focusRingColor: cs.primary,
+              selected: a.selected,
+              onTap: () => onChoose(a),
+              child: body,
+            )
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                color: cs.secondaryContainer,
+                borderRadius: radius,
+              ),
+              child: body,
+            );
+      if (i > 0) tiles.add(const SizedBox(width: 4));
+      tiles.add(Expanded(child: tile));
+    }
+    return Row(children: tiles);
+  }
+}
+
+class _AsyncMenuGroup extends StatelessWidget {
+  const _AsyncMenuGroup({
+    required this.colorScheme,
+    required this.groupIndex,
+    required this.spec,
+    required this.focusCtrl,
+    required this.onChoose,
+  });
+
+  final ColorScheme colorScheme;
+  final int groupIndex;
+  final _MenuGroupSpec spec;
+  final _MenuFocusController focusCtrl;
+  final ValueChanged<_MenuEntry> onChoose;
+
+  @override
+  Widget build(BuildContext context) {
+    final initialCard = spec.entries.isEmpty
+        ? const SizedBox.shrink()
+        : _MenuGroupCard(
+            colorScheme: colorScheme,
+            groupIndex: groupIndex,
+            actions: spec.entries,
+            focusCtrl: focusCtrl,
+            onChoose: onChoose,
+          );
+    return FutureBuilder<Map<String, dynamic>>(
+      future: spec.future,
+      builder: (_, snapshot) {
+        if (snapshot.data?.isNotEmpty != true) return initialCard;
+        final entries = spec.build!(snapshot.data);
+        if (entries.isEmpty) return const SizedBox.shrink();
+        return _MenuGroupCard(
+          colorScheme: colorScheme,
+          groupIndex: groupIndex,
+          actions: entries,
+          focusCtrl: focusCtrl,
+          onChoose: onChoose,
+        );
+      },
+    );
+  }
+}
+
+class _MenuGroupCard extends StatelessWidget {
+  const _MenuGroupCard({
+    required this.colorScheme,
+    required this.groupIndex,
+    required this.actions,
+    required this.focusCtrl,
+    required this.onChoose,
+  });
+
+  final ColorScheme colorScheme;
+  final int groupIndex;
+  final List<_MenuEntry> actions;
+  final _MenuFocusController focusCtrl;
+  final ValueChanged<_MenuEntry> onChoose;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = colorScheme;
+    final rows = <Widget>[];
+    for (var i = 0; i < actions.length; i++) {
+      final a = actions[i];
+      final isFirst = i == 0;
+      final isLast = i == actions.length - 1;
+      final radius = actions.length == 1
+          ? BorderRadius.circular(20)
+          : BorderRadius.vertical(
+              top: Radius.circular(isFirst ? 20 : 4),
+              bottom: Radius.circular(isLast ? 20 : 4),
+            );
+      final hasDesc = a.description != null && a.description!.isNotEmpty;
+      final titleColor = a.enabled
+          ? cs.onSurface
+          : cs.onSurface.withValues(alpha: 0.45);
+      final iconColor = !a.enabled
+          ? cs.onSurface.withValues(alpha: 0.42)
+          : a.selected
+          ? cs.primary
+          : cs.onSurfaceVariant;
+      final titleWidget = Text(
+        a.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+          color: titleColor,
+        ),
+      );
+      final body = ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: hasDesc ? 9 : 10,
+          ),
+          child: Row(
+            children: [
+              Icon(a.icon, size: 21, color: iconColor),
+              const SizedBox(width: 14),
+              Expanded(
+                child: hasDesc
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          titleWidget,
+                          const SizedBox(height: 1),
+                          Text(
+                            a.description!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: a.enabled
+                                  ? cs.onSurfaceVariant
+                                  : cs.onSurfaceVariant.withValues(alpha: 0.45),
+                            ),
+                          ),
+                        ],
+                      )
+                    : titleWidget,
+              ),
+            ],
+          ),
+        ),
+      );
+      if (a.interactive) {
+        rows.add(
+          _MenuTile(
+            itemKey: (groupIndex, i),
+            focusCtrl: focusCtrl,
+            radius: radius,
+            overlayColor: cs.onSurface,
+            focusRingColor: cs.primary,
+            selected: a.selected,
+            onTap: () => onChoose(a),
+            child: body,
+          ),
+        );
+      } else {
+        rows.add(body);
+      }
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+    );
+  }
+}
+
+class _MenuTile extends StatefulWidget {
+  const _MenuTile({
+    required this.itemKey,
+    required this.focusCtrl,
+    required this.radius,
+    required this.overlayColor,
+    required this.focusRingColor,
+    required this.selected,
+    required this.onTap,
+    required this.child,
+    this.baseColor,
+  });
+
+  final _MenuItemKey itemKey;
+  final _MenuFocusController focusCtrl;
+  final BorderRadius radius;
+  final Color? baseColor;
+  final Color overlayColor;
+  final Color focusRingColor;
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_MenuTile> createState() => _MenuTileState();
+}
+
+class _MenuTileState extends State<_MenuTile> {
+  bool _hovered = false;
+  bool _pressed = false;
+  bool _focused = false;
+  int? _downPointer;
+  Offset _downPos = Offset.zero;
+  double? _downScrollPixels;
+  late final _MenuItemHandle _handle = _MenuItemHandle(
+    activate: _activate,
+    ensureVisible: _ensureVisible,
+  );
+
+  void _activate() => widget.onTap();
+
+  void _ensureVisible(ScrollPositionAlignmentPolicy policy) {
+    if (!mounted) return;
+    Scrollable.ensureVisible(context, alignmentPolicy: policy);
+  }
+
+  void _onFocusChanged() {
+    final next = widget.focusCtrl.focused.value == widget.itemKey;
+    if (next != _focused && mounted) {
+      setState(() => _focused = next);
+    }
+  }
+
+  void _clearPress() {
+    _downPointer = null;
+    _downScrollPixels = null;
+    if (_pressed && mounted) setState(() => _pressed = false);
+  }
+
+  void _onPointerDown(PointerDownEvent e) {
+    if (e.kind == PointerDeviceKind.mouse &&
+        (e.buttons & kPrimaryMouseButton) == 0) {
+      return;
+    }
+    _downPointer = e.pointer;
+    _downPos = e.position;
+    _downScrollPixels = Scrollable.maybeOf(context)?.position.pixels;
+    if (!_pressed) setState(() => _pressed = true);
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    if (_downPointer != e.pointer) return;
+    final moved =
+        (e.position - _downPos).distanceSquared > kTouchSlop * kTouchSlop;
+    if (moved) _clearPress();
+  }
+
+  void _onPointerUp(PointerUpEvent e) {
+    if (_downPointer != e.pointer) return;
+    final downPos = _downPos;
+    final startScroll = _downScrollPixels;
+    _clearPress();
+    final curScroll = Scrollable.maybeOf(context)?.position.pixels;
+    if (startScroll != null &&
+        curScroll != null &&
+        (curScroll - startScroll).abs() > 1.0) {
+      return;
+    }
+    if ((e.position - downPos).distanceSquared > kTouchSlop * kTouchSlop) {
+      return;
+    }
+    final ro = context.findRenderObject();
+    if (ro is RenderBox && ro.hasSize) {
+      final local = ro.globalToLocal(e.position);
+      if (!(Offset.zero & ro.size).contains(local)) return;
+    }
+    widget.onTap();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _focused = widget.focusCtrl.focused.value == widget.itemKey;
+    widget.focusCtrl.register(widget.itemKey, _handle);
+    widget.focusCtrl.focused.addListener(_onFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MenuTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusCtrl != widget.focusCtrl ||
+        oldWidget.itemKey != widget.itemKey) {
+      oldWidget.focusCtrl.focused.removeListener(_onFocusChanged);
+      oldWidget.focusCtrl.unregister(oldWidget.itemKey, _handle);
+      _focused = widget.focusCtrl.focused.value == widget.itemKey;
+      widget.focusCtrl.register(widget.itemKey, _handle);
+      widget.focusCtrl.focused.addListener(_onFocusChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusCtrl.focused.removeListener(_onFocusChanged);
+    widget.focusCtrl.unregister(widget.itemKey, _handle);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double stateAlpha = _pressed
+        ? 0.12
+        : _focused
+        ? 0.10
+        : _hovered
+        ? 0.08
+        : 0.0;
+    final Color? fill;
+    if (widget.baseColor != null) {
+      fill = stateAlpha > 0
+          ? Color.alphaBlend(
+              widget.overlayColor.withValues(alpha: stateAlpha),
+              widget.baseColor!,
+            )
+          : widget.baseColor;
+    } else {
+      fill = stateAlpha > 0
+          ? widget.overlayColor.withValues(alpha: stateAlpha)
+          : null;
+    }
+
+    Widget content = widget.child;
+    if (fill != null || _focused) {
+      content = DecoratedBox(
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: widget.radius,
+          border: _focused
+              ? Border.all(
+                  color: widget.focusRingColor.withValues(alpha: 0.55),
+                  width: 1.5,
+                )
+              : null,
+        ),
+        child: content,
+      );
+    }
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: _onPointerDown,
+        onPointerMove: _onPointerMove,
+        onPointerUp: _onPointerUp,
+        onPointerCancel: (_) => _clearPress(),
+        child: Semantics(
+          button: true,
+          enabled: true,
+          selected: widget.selected,
+          focused: _focused,
+          onTap: widget.onTap,
+          child: content,
         ),
       ),
     );
@@ -717,11 +1113,25 @@ Future<void> showSongContextMenu(
   final available =
       song.id.isNotEmpty &&
       (fromQueue || ctrl.route != 'downloads' || song.state == 'DOWNLOADED');
-  final editable = inLocalPlaylist && playlistIndex != null
-      ? ctrl.playlists
-            .where((p) => p.index.toString() == playlistIndex && p.editable)
-            .firstOrNull
-      : null;
+  PlaylistInfo? editable;
+  if (inLocalPlaylist && playlistIndex != null) {
+    final parsedIdx = int.tryParse(playlistIndex);
+    if (parsedIdx != null) {
+      if (parsedIdx >= 0 &&
+          parsedIdx < ctrl.playlists.length &&
+          ctrl.playlists[parsedIdx].index == parsedIdx) {
+        final candidate = ctrl.playlists[parsedIdx];
+        if (candidate.editable) editable = candidate;
+      } else {
+        for (final p in ctrl.playlists) {
+          if (p.index == parsedIdx && p.editable) {
+            editable = p;
+            break;
+          }
+        }
+      }
+    }
+  }
   final liked = song.id == ctrl.track.id ? ctrl.liked : song.liked;
   final state = ctrl.downloadStates[song.id] ?? song.state;
   final dlProgress = (ctrl.downloadProgress[song.id] ?? 0).clamp(0, 100);
@@ -777,9 +1187,23 @@ Future<void> showSongContextMenu(
 
   // Queried once per opening, never while building lists.
   final songState = song.id.isEmpty ? null : ctrl.songState(song);
-  List<List<_MenuEntry>> groups(Map<String, dynamic>? data) => [
+  final stateGroup = songState == null
+      ? _MenuGroupSpec.static(download)
+      : _MenuGroupSpec.async(
+          future: songState,
+          entries: _songStateActions(
+            context,
+            ctrl,
+            song,
+            null,
+            download: download,
+          ),
+          build: (data) =>
+              _songStateActions(context, ctrl, song, data, download: download),
+        );
+  final menuGroups = <_MenuGroupSpec>[
     if (available)
-      [
+      _MenuGroupSpec.static([
         _MenuEntry(
           icon: Icons.playlist_play_rounded,
           title: 'Play next',
@@ -792,9 +1216,9 @@ Future<void> showSongContextMenu(
           description: 'Add to the bottom of your queue',
           onRun: () => action('queue'),
         ),
-      ],
+      ]),
     if (editable != null)
-      [
+      _MenuGroupSpec.static([
         if (songPos > 0)
           _MenuEntry(
             icon: Icons.arrow_upward_rounded,
@@ -811,31 +1235,29 @@ Future<void> showSongContextMenu(
           icon: Icons.delete_outline_rounded,
           title: 'Remove from playlist',
           onRun: () => ctrl.send(
-            'playlistBatch $request remove ${editable.id} ${song.key}',
+            'playlistBatch $request remove ${editable!.id} ${song.key}',
           ),
         ),
-      ],
-    if (song.id.isEmpty)
-      download
-    else
-      _songStateActions(context, ctrl, song, data, download: download),
-    [
-      if (song.artistId.isNotEmpty)
-        _MenuEntry(
-          icon: Icons.person_outline_rounded,
-          title: 'View artist',
-          description: song.artist.isNotEmpty ? song.artist : null,
-          onRun: () => ctrl.open('artist ${song.artistId}', song.artist),
-        ),
-      if (song.albumId.isNotEmpty)
-        _MenuEntry(
-          icon: Icons.album_outlined,
-          title: 'View album',
-          description: song.album.isNotEmpty ? song.album : null,
-          onRun: () => ctrl.open('album ${song.albumId}', song.album),
-        ),
-    ],
-    [
+      ]),
+    stateGroup,
+    if (song.artistId.isNotEmpty || song.albumId.isNotEmpty)
+      _MenuGroupSpec.static([
+        if (song.artistId.isNotEmpty)
+          _MenuEntry(
+            icon: Icons.person_outline_rounded,
+            title: 'View artist',
+            description: song.artist.isNotEmpty ? song.artist : null,
+            onRun: () => ctrl.open('artist ${song.artistId}', song.artist),
+          ),
+        if (song.albumId.isNotEmpty)
+          _MenuEntry(
+            icon: Icons.album_outlined,
+            title: 'View album',
+            description: song.album.isNotEmpty ? song.album : null,
+            onRun: () => ctrl.open('album ${song.albumId}', song.album),
+          ),
+      ]),
+    _MenuGroupSpec.static([
       _MenuEntry(
         icon: Icons.info_outline_rounded,
         title: 'Details',
@@ -869,7 +1291,7 @@ Future<void> showSongContextMenu(
           ),
         ),
       ),
-    ],
+    ]),
   ];
 
   await _showMediaMenuEntries(
@@ -928,9 +1350,7 @@ Future<void> showSongContextMenu(
           onRun: () => Clipboard.setData(ClipboardData(text: songUrl)),
         ),
     ],
-    groups: groups(null),
-    state: songState,
-    stateGroups: songState == null ? null : groups,
+    groups: menuGroups,
   );
 }
 
@@ -1003,20 +1423,33 @@ class MediaMenuTarget extends StatelessWidget {
   static int? _handledPointer;
   static Duration? _handledStamp;
 
+  KeyEventResult _handleKey(BuildContext context, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final kb = HardwareKeyboard.instance;
+    final opens =
+        key == LogicalKeyboardKey.contextMenu ||
+        (key == LogicalKeyboardKey.f10 &&
+            kb.isShiftPressed &&
+            !kb.isControlPressed &&
+            !kb.isAltPressed &&
+            !kb.isMetaPressed);
+    if (!opens) return KeyEventResult.ignored;
+    final ro = context.findRenderObject();
+    if (ro is RenderBox && ro.hasSize) {
+      open(ro.localToGlobal(ro.size.center(Offset.zero)));
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
-    void openFocused() {
-      final ro = context.findRenderObject();
-      if (ro is RenderBox && ro.hasSize) {
-        open(ro.localToGlobal(ro.size.center(Offset.zero)));
-      }
-    }
-
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.contextMenu): openFocused,
-        const SingleActivator(LogicalKeyboardKey.f10, shift: true): openFocused,
-      },
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      includeSemantics: false,
+      onKeyEvent: (_, event) => _handleKey(context, event),
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (e) {
@@ -1099,7 +1532,7 @@ Future<void> showPlaylistMenu(
     ],
     groups: [
       if (pl.editable)
-        [
+        _MenuGroupSpec.static([
           _MenuEntry(
             icon: Icons.edit_outlined,
             title: 'Rename playlist',
@@ -1159,7 +1592,7 @@ Future<void> showPlaylistMenu(
               if (index != null && delete == true) ctrl.deletePlaylist(index);
             },
           ),
-        ],
+        ]),
     ],
   );
 }

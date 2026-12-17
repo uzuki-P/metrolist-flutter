@@ -475,7 +475,10 @@ class MetrolistController extends ChangeNotifier {
     lyricsAutoScroll = settings['autoScroll'] != false;
     tapSeek = settings['tapSeek'] != false;
     showCaption = settings['caption'] != false;
-    lyricsScale = ((settings['lyricsSize'] as num? ?? 36) / 36).clamp(0.4, 3);
+    lyricsScale = ((settings['lyricsSize'] as num? ?? 36) / 36).clamp(
+      10 / 36,
+      40 / 36,
+    );
     lyricsSpacing = (settings['lineSpacing'] as num? ?? 1.3).toDouble().clamp(
       0.8,
       3,
@@ -699,6 +702,54 @@ class MetrolistController extends ChangeNotifier {
     }
   }
 
+  String _historyOptions = '{}';
+
+  void filterHistory(String query, String sort, bool ascending) {
+    if (route != 'history') return;
+    _historyOptions = jsonEncode({
+      'query': query,
+      'sort': sort,
+      'asc': ascending,
+    });
+    _requestHistory(200);
+  }
+
+  void loadMoreHistory() {
+    if (route != 'history' || pageLoading || page?.historyMore != true) return;
+    _requestHistory(page!.history.length + 200);
+  }
+
+  void _requestHistory(int count) {
+    pageLoading = true;
+    status = '';
+    send('view ${++requestId} history $count $_historyOptions');
+    notifyListeners();
+  }
+
+  Future<bool> changeHistory(
+    String action,
+    List<int> ids, {
+    String title = '',
+    String artist = '',
+    String album = '',
+    bool remote = false,
+  }) async {
+    if (!const {'edit', 'delete', 'sync'}.contains(action)) return false;
+    final reply = await _media('history', '${action}History', {
+      'ids': ids,
+      'title': title,
+      'artist': artist,
+      'album': album,
+      'remote': remote,
+    });
+    if (reply['success'] != true) return false;
+    if (!_disposed && route == 'history') {
+      final count = page?.history.length ?? 0;
+      _requestHistory(count < 200 ? 200 : count);
+    }
+    return true;
+  }
+
   Future<Map<String, dynamic>> songState(Song song) => _media(song.id, 'state');
 
   Future<bool> changeSong(
@@ -787,6 +838,7 @@ class MetrolistController extends ChangeNotifier {
       if (_backStack.length > 50) _backStack.removeAt(0);
       _forwardStack.clear();
     }
+    if (path == 'history' && route != 'history') _historyOptions = '{}';
     final sameStatsFamily =
         route.startsWith('stats') && path.startsWith('stats');
     final sameHomeFamily =
@@ -826,7 +878,11 @@ class MetrolistController extends ChangeNotifier {
     }
     notifyListeners();
     if (path != 'settings') {
-      send('view $requestId $path');
+      if (path == 'history') {
+        send('view $requestId history 200 $_historyOptions');
+      } else {
+        send('view $requestId $path');
+      }
     }
   }
 

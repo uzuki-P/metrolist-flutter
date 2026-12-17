@@ -165,8 +165,15 @@ class HistoryEntry {
     required this.art,
     required this.playedAt,
     required this.seconds,
+    this.eventId = 0,
+    this.remote = false,
   });
 
+  /// Database id of this listen. Zero means it cannot be edited or deleted.
+  final int eventId;
+
+  /// Whether this listen can also be removed from YouTube history.
+  final bool remote;
   final int key;
   final String id;
   final String title;
@@ -178,6 +185,8 @@ class HistoryEntry {
 
   factory HistoryEntry.fromJson(Map<String, dynamic> j) {
     return HistoryEntry(
+      eventId: (j['eventId'] is num) ? (j['eventId'] as num).toInt() : 0,
+      remote: j['remote'] == true,
       key: (j['key'] is num) ? (j['key'] as num).toInt() : -1,
       id: (j['id'] ?? '').toString(),
       title: (j['title'] ?? '').toString(),
@@ -248,6 +257,23 @@ class StatsGroup {
   }
 }
 
+/// One day or hour of listening activity.
+class StatsBucket {
+  const StatsBucket({required this.label, this.plays = 0});
+
+  final String label;
+  final int plays;
+
+  factory StatsBucket.fromJson(Map<String, dynamic> j) => StatsBucket(
+    label: (j['label'] ?? '').toString(),
+    plays: (j['plays'] is num) ? (j['plays'] as num).toInt() : 0,
+  );
+
+  static List<StatsBucket> listFromJson(Object? raw) => raw is List
+      ? raw.whereType<Map<String, dynamic>>().map(StatsBucket.fromJson).toList()
+      : const [];
+}
+
 class StatsData {
   const StatsData({
     this.period = 'week',
@@ -259,7 +285,12 @@ class StatsData {
     this.songs = const [],
     this.albums = const [],
     this.artists = const [],
+    this.daily = const [],
+    this.hourly = const [],
   });
+
+  final List<StatsBucket> daily;
+  final List<StatsBucket> hourly;
 
   final String period;
   final int plays;
@@ -273,6 +304,8 @@ class StatsData {
 
   factory StatsData.fromJson(Map<String, dynamic> j) {
     return StatsData(
+      daily: StatsBucket.listFromJson(j['daily']),
+      hourly: StatsBucket.listFromJson(j['hourly']),
       period: (j['period'] ?? 'week').toString(),
       plays: (j['plays'] is num) ? (j['plays'] as num).toInt() : 0,
       timeMs: (j['timeMs'] is num) ? (j['timeMs'] as num).toInt() : 0,
@@ -304,6 +337,7 @@ class PageData {
     this.selected = -1,
     this.shelves = const [],
     this.history = const [],
+    this.historyMore = false,
     this.stats,
   });
 
@@ -317,6 +351,7 @@ class PageData {
   final int selected;
   final List<Shelf> shelves;
   final List<HistoryEntry> history;
+  final bool historyMore;
   final StatsData? stats;
 
   PageData copyWith({
@@ -330,6 +365,7 @@ class PageData {
     int? selected,
     List<Shelf>? shelves,
     List<HistoryEntry>? history,
+    bool? historyMore,
     StatsData? stats,
   }) {
     return PageData(
@@ -343,12 +379,14 @@ class PageData {
       selected: selected ?? this.selected,
       shelves: shelves ?? this.shelves,
       history: history ?? this.history,
+      historyMore: historyMore ?? this.historyMore,
       stats: stats ?? this.stats,
     );
   }
 
   factory PageData.fromJson(Map<String, dynamic> j) {
     return PageData(
+      historyMore: j['historyMore'] == true,
       details: j['details'] is Map<String,dynamic> ? j['details'] as Map<String,dynamic> : const {},
       description: (j['description'] ?? '').toString(),
       hasMore: j['hasMore'] == true,

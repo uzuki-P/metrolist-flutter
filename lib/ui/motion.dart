@@ -66,17 +66,21 @@ class MetrolistMotion {
     stiffness: 400.0,
     settleSeconds: 0.40,
   );
+  // Flipped for CurvedAnimation.reverseCurve so exit starts immediately as
+  // parent animates 1.0 -> 0.0 instead of stalling in the flat tail.
   static final Curve sidePaneExit = ExpressiveSpringCurve(
     dampingRatio: 1.0,
     stiffness: 1500.0,
     settleSeconds: 0.22,
-  );
+  ).flipped;
 
   // v14 cubic-bezier curves
   static const Curve wideLyricsCurve = Cubic(0.22, 1.0, 0.36, 1.0);
   static const Curve emphasizedDecelerate = Cubic(0.2, 0.0, 0.0, 1.0);
   static const Curve fastEffectsCurve = Curves.easeOutCubic;
   static const Curve artworkBoundsCurve = Curves.fastOutSlowIn;
+  static const Curve popupEnterCurve = emphasizedDecelerate;
+  static const Curve popupExitCurve = Curves.easeInCubic;
 
   static const fastSpatialDuration = Duration(milliseconds: 260);
   static const defaultSpatialDuration = Duration(milliseconds: 360);
@@ -91,6 +95,8 @@ class MetrolistMotion {
   // Durations
   static const Duration fastEffectsIn = Duration(milliseconds: 200);
   static const Duration fastEffectsOut = Duration(milliseconds: 150);
+  static const Duration popupEnterDuration = Duration(milliseconds: 150);
+  static const Duration popupExitDuration = Duration(milliseconds: 100);
   static const Duration pressDuration = Duration(milliseconds: 300);
   static const Duration hoverDuration = Duration(milliseconds: 180);
   static const Duration railDuration = Duration(milliseconds: 340);
@@ -102,8 +108,22 @@ class MetrolistMotion {
   static const Duration artworkTransitionDuration = Duration(milliseconds: 300);
   static const Duration artworkResizeDuration = Duration(milliseconds: 400);
   static const Duration wideLyricsDuration = Duration(milliseconds: 420);
-  static const Duration lyricScrollDuration = Duration(milliseconds: 420);
-  static const Duration lyricLineFadeDuration = Duration(milliseconds: 280);
+  static const Duration lyricScrollDuration = Duration(milliseconds: 400);
+  static const Duration lyricLineFadeDuration = Duration(milliseconds: 240);
+
+  /// Distance-paced scroll duration for synced lyric transitions.
+  /// Short single-line advances stay snappy (280 ms) while larger jumps
+  /// ease up to [lyricScrollDuration] (400 ms).
+  static Duration lyricScrollDurationFor(
+    double distancePx,
+    double viewportHeight,
+  ) {
+    final absDist = distancePx.abs();
+    final scaleRef = math.max(180.0, viewportHeight * 0.6);
+    final t = ((absDist - 48.0) / scaleRef).clamp(0.0, 1.0);
+    final ms = (280 + 120 * t).round();
+    return Duration(milliseconds: ms);
+  }
 
   /// True when system reduced-motion or accessible-navigation is active.
   static bool isReducedMotion(BuildContext context) {

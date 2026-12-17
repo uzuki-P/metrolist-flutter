@@ -33,6 +33,7 @@ jobs:
           dest=desktopApp/src/jvmMain/kotlin/com/metrolist/desktop
           git apply --ignore-space-change client/backend/backend.patch
           git apply --ignore-space-change --directory="$dest/storage" client/backend/download.patch
+          git apply --ignore-space-change --directory=shared/src/commonMain/kotlin/com/metrolist/shared/db/daos client/backend/history.patch
           cp client/backend/*.kt "$dest/"
           python client/scripts/settings-host.py "$dest"
           version=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' client/pubspec.yaml)

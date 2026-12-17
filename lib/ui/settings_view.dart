@@ -125,9 +125,19 @@ class _SettingsViewState extends State<SettingsView> {
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
 
     final matches = _sections.where((item) {
-      final extra = item.$1 == 'appearance'
-          ? 'motion animations wavy seek bar slider ${c.supportsTray ? "tray close minimize window click" : ""}'
-          : '';
+      final extra = switch (item.$1) {
+        'appearance' =>
+          'system light dark pure black reduce motion animations wavy seek bar slider ${c.supportsTray ? "tray close minimize window click" : ""}',
+        'playback' =>
+          'seek interval track thickness lock queue taskbar progress',
+        'layout' =>
+          'display density bottom navigation floating search multiline titles liked songs downloads my top 100 cached uploaded pause search history hide recent searches',
+        'lyrics' =>
+          'alignment active lyric above artwork neutral colors click to seek line spacing',
+        'account' when c.hasDesktopSettings =>
+          'advanced settings integrations discord last.fm lastfm scrobbling listenbrainz teal listen together',
+        _ => '',
+      };
       return '${item.$3} ${item.$4} $extra'.toLowerCase().contains(_query);
     }).toList();
     final selected = matches.any((item) => item.$1 == _section)
@@ -446,6 +456,31 @@ class _SettingsViewState extends State<SettingsView> {
       );
     }
     if (selected == 'lyrics') {
+      Widget alignment(String key, String title, TextAlign current) => Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: _SettingsGroupedRow(
+          isFirst: false,
+          isLast: false,
+          title: title,
+          trailing: DropdownButton<String>(
+            underline: const SizedBox.shrink(),
+            value: switch (current) {
+              TextAlign.left || TextAlign.start => 'LEFT',
+              TextAlign.right || TextAlign.end => 'RIGHT',
+              _ => 'CENTER',
+            },
+            items: const [
+              DropdownMenuItem(value: 'LEFT', child: Text('Left')),
+              DropdownMenuItem(value: 'CENTER', child: Text('Center')),
+              DropdownMenuItem(value: 'RIGHT', child: Text('Right')),
+            ],
+            onChanged: (v) {
+              if (v != null) c.send('preference $key $v');
+            },
+          ),
+        ),
+      );
+
       return ListView(
         key: const PageStorageKey('lyrics'),
         children: [
@@ -454,7 +489,7 @@ class _SettingsViewState extends State<SettingsView> {
             'lyricsSize',
             'Text size',
             (c.lyricsScale * 36).round(),
-            [16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72],
+            [for (var size = 10; size <= 40; size++) size],
             ' sp',
             first: true,
           ),
@@ -462,10 +497,11 @@ class _SettingsViewState extends State<SettingsView> {
             'lineSpacing',
             'Line spacing',
             (c.lyricsSpacing * 100).round(),
-            [100, 110, 120, 130, 140, 150, 175, 200],
+            [for (var percent = 100; percent <= 250; percent += 10) percent],
             '%',
             divisor: 100,
           ),
+          alignment('lyricsPosition', 'Lyrics alignment', c.lyricsAlign),
           flag(
             'autoScroll',
             'Auto-scroll',
@@ -487,6 +523,11 @@ class _SettingsViewState extends State<SettingsView> {
             'Show the current line on the player',
             c.showCaption,
             first: true,
+          ),
+          alignment(
+            'captionPosition',
+            'Active lyric alignment',
+            c.captionAlign,
           ),
           flag(
             'captionTop',
@@ -512,16 +553,26 @@ class _SettingsViewState extends State<SettingsView> {
               underline: const SizedBox.shrink(),
               icon: const Icon(Icons.expand_more),
               style: TextStyle(color: cs.primary, fontWeight: FontWeight.w600),
-              value: c.themeMode,
+              value: c.pureBlack ? 'pure_black' : c.themeMode,
               items: [
                 for (final mode in ['system', 'light', 'dark'])
                   DropdownMenuItem(
                     value: mode,
                     child: Text(mode[0].toUpperCase() + mode.substring(1)),
                   ),
+                if (c.hasDesktopSettings || c.pureBlack)
+                  const DropdownMenuItem(
+                    value: 'pure_black',
+                    child: Text('Pure black'),
+                  ),
               ],
               onChanged: (mode) {
-                if (mode != null) c.setThemeMode(mode);
+                if (mode == null) return;
+                if (mode == 'pure_black') {
+                  c.send('preference theme pure_black');
+                } else {
+                  c.setThemeMode(mode);
+                }
               },
             ),
           ),
@@ -595,7 +646,7 @@ class _SettingsViewState extends State<SettingsView> {
             'seekSeconds',
             'Seek interval',
             c.seekSeconds,
-            [5, 10, 15, 20, 30, 60],
+            [5, 10, 15, 20, 25, 30],
             ' s',
             first: true,
           ),
@@ -677,6 +728,27 @@ class _SettingsViewState extends State<SettingsView> {
       return ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
+          if (c.hasDesktopSettings) ...[
+            _groupHeader(cs, 'Desktop'),
+            _SettingsGroupedRow(
+              isFirst: true,
+              isLast: false,
+              title: 'Integrations',
+              subtitle: 'Discord, scrobbling and Listen Together',
+              trailing: const Icon(Icons.open_in_new_rounded),
+              onTap: () => c.showDesktopSettings('integrations'),
+            ),
+            const SizedBox(height: 4),
+            _SettingsGroupedRow(
+              isFirst: false,
+              isLast: true,
+              title: 'Advanced settings',
+              subtitle: 'Open all desktop preferences',
+              trailing: const Icon(Icons.open_in_new_rounded),
+              onTap: () => c.showDesktopSettings('desktop'),
+            ),
+            const SizedBox(height: 22),
+          ],
           _groupHeader(cs, 'YouTube Music'),
           _SettingsGroupedRow(
             isFirst: true,
@@ -737,7 +809,7 @@ class _SettingsViewState extends State<SettingsView> {
         const _SettingsGroupedRow(
           isFirst: true,
           isLast: true,
-          title: 'Metrolist Flutter 14.2.24',
+          title: 'Metrolist Flutter 14.2.26',
           subtitle:
               'Flutter 3.38.10 Material 3 Desktop · Metrolist+ v14 Kotlin IPC backend · GPL-3.0',
         ),

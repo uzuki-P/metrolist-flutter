@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:metrolist_flutter/ui/collection_menu.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
+import 'package:metrolist_flutter/ui/stats_charts.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
 
@@ -16,13 +19,31 @@ class HistoryView extends StatefulWidget {
   State<HistoryView> createState() => _HistoryViewState();
 }
 
+enum _HistorySort {
+  date('Date listened'),
+  title('Title'),
+  artist('Artist'),
+  listening('Listening time');
+
+  const _HistorySort(this.label);
+  final String label;
+}
+
 class _HistoryViewState extends State<HistoryView> {
   final TextEditingController _searchCtrl = TextEditingController();
+  final Set<int> _selected = {};
   String _filter = '';
+  _HistorySort _sort = _HistorySort.date;
   bool _asc = false;
+  bool _busy = false;
+  Timer? _debounce;
+
+  MetrolistController get _ctrl => widget.ctrl;
+  List<HistoryEntry> get _all => _ctrl.page?.history ?? const [];
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -42,183 +63,449 @@ class _HistoryViewState extends State<HistoryView> {
   String _dayLabel(int ms) {
     if (ms <= 0) return 'Earlier';
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+    final today = DateTime.utc(now.year, now.month, now.day);
     final t = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
-    final day = DateTime(t.year, t.month, t.day);
+    final day = DateTime.utc(t.year, t.month, t.day);
     final diffDays = today.difference(day).inDays;
-    if (diffDays <= 0) return widget.ctrl.label('today', 'Today');
-    if (diffDays == 1) return widget.ctrl.label('yesterday', 'Yesterday');
-    if (diffDays < 7) return widget.ctrl.label('this_week', 'This week');
-    if (diffDays < 14) return widget.ctrl.label('last_week', 'Last week');
+    if (diffDays <= 0) return _ctrl.label('today', 'Today');
+    if (diffDays == 1) return _ctrl.label('yesterday', 'Yesterday');
+    if (diffDays < 7) return _ctrl.label('this_week', 'This week');
+    if (diffDays < 14) return _ctrl.label('last_week', 'Last week');
     return formatLocalDate(ms);
+  }
+
+  void _reload() {
+    _debounce?.cancel();
+    _ctrl.filterHistory(_filter, _sort.name, _asc);
+  }
+
+  void _search(String value) {
+    setState(() {
+      _filter = value.trim();
+      _selected.clear();
+    });
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 200), _reload);
+  }
+
+  Future<void> _change(
+    String action,
+    List<int> ids,
+    String failure, {
+    String title = '',
+    String artist = '',
+    String album = '',
+    bool remote = false,
+  }) async {
+    if (_busy) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _busy = true);
+    var ok = false;
+    try {
+      ok = await _ctrl.changeHistory(
+        action,
+        ids,
+        title: title,
+        artist: artist,
+        album: album,
+        remote: remote,
+      );
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (ok && action == 'delete') _selected.removeAll(ids);
+    });
+    if (!ok) messenger?.showSnackBar(SnackBar(content: Text(failure)));
+  }
+
+  bool _stillPresent(List<int> ids) {
+    if (!mounted || _ctrl.route != 'history') return false;
+    final present = {for (final e in _all) e.eventId};
+    if (ids.every(present.contains)) return true;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text('History changed. Nothing was modified.')),
+    );
+    return false;
+  }
+
+  Future<void> _delete(List<HistoryEntry> targets) async {
+    if (targets.isEmpty || _busy) return;
+    final ids = [for (final e in targets) e.eventId];
+    final canRemote = targets.any((e) => e.remote);
+    var remote = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          scrollable: true,
+          title: Text(
+            targets.length == 1
+                ? 'Delete from history?'
+                : 'Delete ${targets.length} history entries?',
+          ),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  targets.length == 1
+                      ? '"${targets.single.title}" will be removed. This cannot be undone.'
+                      : 'This cannot be undone.',
+                ),
+                if (canRemote)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: const Text('Also delete from YouTube'),
+                    value: remote,
+                    onChanged: (v) => update(() => remote = v ?? false),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !_stillPresent(ids)) return;
+    await _change(
+      'delete',
+      ids,
+      'Could not delete from history',
+      remote: remote,
+    );
+  }
+
+  Future<void> _edit(HistoryEntry entry) async {
+    if (_busy) return;
+    final values = await showDialog<(String, String, String)>(
+      context: context,
+      builder: (_) => _EditHistoryDialog(entry: entry),
+    );
+    if (values == null || !_stillPresent([entry.eventId])) return;
+    await _change(
+      'edit',
+      [entry.eventId],
+      'Could not save changes',
+      title: values.$1,
+      artist: values.$2,
+      album: values.$3,
+    );
+  }
+
+  void _toggle(int id) => setState(() {
+    if (!_selected.remove(id)) _selected.add(id);
+  });
+
+  void _play(HistoryEntry e) {
+    if (_ctrl.pageLoading || !_all.contains(e)) return;
+    if (e.key >= 0) {
+      _ctrl.send('play ${_ctrl.requestId} ${e.key}');
+    } else {
+      _ctrl.submitSearch('${e.title} ${e.artist}');
+    }
+  }
+
+  void _openMenu(Offset position, HistoryEntry e) {
+    final song = e.key >= 0 && e.key < _ctrl.songs.length
+        ? _ctrl.songs[e.key]
+        : null;
+    showMediaMenu(
+      context,
+      position,
+      title: e.title,
+      subtitle: e.artist,
+      art: e.art,
+      primary: [
+        (icon: Icons.play_arrow_rounded, title: 'Play', run: () => _play(e)),
+        (
+          icon: Icons.search_rounded,
+          title: 'Search',
+          run: () => _ctrl.submitSearch('${e.title} ${e.artist}'),
+        ),
+      ],
+      groups: [
+        [
+          if (song != null)
+            (
+              icon: Icons.more_horiz_rounded,
+              title: 'Song actions',
+              run: () => showSongContextMenu(context, position, _ctrl, song),
+            ),
+        ],
+        if (e.eventId > 0)
+          [
+            (icon: Icons.edit_outlined, title: 'Edit', run: () => _edit(e)),
+            (
+              icon: Icons.check_circle_outline_rounded,
+              title: _selected.contains(e.eventId) ? 'Deselect' : 'Select',
+              run: () => _toggle(e.eventId),
+            ),
+            (
+              icon: Icons.delete_outline_rounded,
+              title: 'Delete',
+              run: () => _delete([e]),
+            ),
+          ],
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
-    final entries = (widget.ctrl.page?.history ?? const <HistoryEntry>[])
-        .where(
-          (e) =>
-              _filter.isEmpty ||
-              '${e.title} ${e.artist} ${e.album}'.toLowerCase().contains(
-                _filter.toLowerCase(),
-              ),
-        )
-        .toList();
-    if (_asc) {
-      entries.sort((a, b) => a.playedAt.compareTo(b.playedAt));
+    final entries = _all;
+    final shown = {
+      for (final e in entries)
+        if (e.eventId > 0) e.eventId,
+    };
+    _selected.retainAll(shown);
+    final more = _ctrl.page?.historyMore ?? false;
+
+    final rows = <Object>[];
+    String? group;
+    for (var i = 0; i < entries.length; i++) {
+      final e = entries[i];
+      final grouped = _sort == _HistorySort.date;
+      final label = grouped ? _dayLabel(e.playedAt) : null;
+      final first = i == 0 || label != group;
+      if (first && label != null) rows.add(label);
+      group = label;
+      final last =
+          i == entries.length - 1 ||
+          (grouped && _dayLabel(entries[i + 1].playedAt) != label);
+      rows.add((e, first, last));
     }
 
-    final groups = <(String, List<HistoryEntry>)>[];
-    for (final e in entries) {
-      final lbl = _dayLabel(e.playedAt);
-      if (groups.isEmpty || groups.last.$1 != lbl) {
-        groups.add((lbl, [e]));
-      } else {
-        groups.last.$2.add(e);
-      }
-    }
+    Widget bounded(Widget child) => Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620),
+        child: child,
+      ),
+    );
 
     return Column(
       children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 620),
-            child: Container(
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(22),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.search_rounded,
-                    size: 18,
-                    color: cs.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _searchCtrl,
-                      onChanged: (v) => setState(() => _filter = v.trim()),
-                      decoration: const InputDecoration(
-                        hintText: 'Search history',
-                        border: InputBorder.none,
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  AnimatedSwitcher(
-                    duration: reducedMotion
-                        ? Duration.zero
-                        : MetrolistMotion.fastEffectsDuration,
-                    transitionBuilder: (child, anim) => reducedMotion
-                        ? child
-                        : FadeTransition(
-                            opacity: anim,
-                            child: ScaleTransition(scale: anim, child: child),
-                          ),
-                    child: _filter.isNotEmpty
-                        ? IconButton(
-                            key: const ValueKey('clear'),
-                            visualDensity: VisualDensity.compact,
-                            iconSize: 18,
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              setState(() => _filter = '');
-                            },
-                            icon: const Icon(Icons.close_rounded),
-                            tooltip: widget.ctrl.label('clear_search', 'Clear'),
-                          )
-                        : const SizedBox.shrink(key: ValueKey('empty')),
-                  ),
-                ],
-              ),
+        bounded(
+          Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(22),
             ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 620),
             child: Row(
               children: [
-                _HistorySplitSortButton(
-                  label: 'Date listened',
-                  ascending: _asc,
-                  onToggleDirection: () => setState(() => _asc = !_asc),
+                Icon(
+                  Icons.search_rounded,
+                  size: 18,
+                  color: cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _searchCtrl,
+                    onChanged: _search,
+                    decoration: const InputDecoration(
+                      hintText: 'Search history',
+                      border: InputBorder.none,
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                AnimatedSwitcher(
+                  duration: reducedMotion
+                      ? Duration.zero
+                      : MetrolistMotion.fastEffectsDuration,
+                  child: _filter.isNotEmpty
+                      ? IconButton(
+                          key: const ValueKey('clear'),
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 18,
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            _search('');
+                          },
+                          icon: const Icon(Icons.close_rounded),
+                          tooltip: _ctrl.label('clear_search', 'Clear'),
+                        )
+                      : const SizedBox.shrink(key: ValueKey('empty')),
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
+        bounded(
+          _selected.isEmpty
+              ? Row(
+                  children: [
+                    _HistorySplitSortButton(
+                      label: _sort.label,
+                      ascending: _asc,
+                      onSelect: (sort) {
+                        _sort = sort;
+                        _asc =
+                            sort == _HistorySort.artist ||
+                            sort == _HistorySort.title;
+                        _reload();
+                      },
+                      onToggleDirection: () {
+                        _asc = !_asc;
+                        _reload();
+                      },
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: 'Sync history',
+                      onPressed: _busy
+                          ? null
+                          : () => _change(
+                              'sync',
+                              const [],
+                              'Could not sync history',
+                            ),
+                      icon: const Icon(Icons.sync_rounded),
+                    ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Clear selection',
+                      onPressed: () => setState(_selected.clear),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                    Expanded(child: Text('${_selected.length} selected')),
+                    TextButton(
+                      onPressed: () => setState(() => _selected.addAll(shown)),
+                      child: const Text('Select all'),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete selected',
+                      onPressed: _busy
+                          ? null
+                          : () => _delete([
+                              for (final e in entries)
+                                if (_selected.contains(e.eventId)) e,
+                            ]),
+                      icon: const Icon(Icons.delete_outline_rounded),
+                    ),
+                  ],
+                ),
+        ),
+        SizedBox(
+          height: 8,
+          child: _busy && !reducedMotion
+              ? const LinearProgressIndicator()
+              : null,
+        ),
         Expanded(
-          child: groups.isEmpty
+          child: rows.isEmpty && !more
               ? Center(
-                  child: Text(
-                    widget.ctrl.status.isNotEmpty
-                        ? widget.ctrl.status
-                        : 'No listening history yet',
-                    style: TextStyle(color: cs.onSurfaceVariant),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _filter.isNotEmpty
+                            ? 'No matching history'
+                            : _ctrl.status.isNotEmpty
+                            ? _ctrl.status
+                            : 'No listening history yet',
+                        style: TextStyle(color: cs.onSurfaceVariant),
+                      ),
+                      if (_filter.isNotEmpty)
+                        TextButton(
+                          onPressed: () => _ctrl.submitSearch(_filter),
+                          child: const Text('Search online'),
+                        ),
+                    ],
                   ),
                 )
-              : ListView(
+              : ListView.builder(
                   padding: const EdgeInsets.only(bottom: 24),
-                  children: [
-                    for (final (label, list) in groups)
-                      Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 620),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(6, 12, 6, 6),
-                                child: Text(
-                                  label,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: cs.primary,
-                                  ),
-                                ),
+                  itemCount: rows.length + (more ? 1 : 0),
+                  itemBuilder: (context, i) {
+                    if (i == rows.length) {
+                      return Center(
+                        child: TextButton(
+                          onPressed: _ctrl.pageLoading
+                              ? null
+                              : _ctrl.loadMoreHistory,
+                          child: const Text('Load more'),
+                        ),
+                      );
+                    }
+                    final row = rows[i];
+                    if (row is String) {
+                      return bounded(
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(6, 12, 6, 6),
+                            child: Text(
+                              row,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: cs.primary,
                               ),
-                              for (var i = 0; i < list.length; i++) ...[
-                                _songMenu(
-                                  widget.ctrl,
-                                  context,
-                                  list[i].key,
-                                  _HistoryGroupedCard(
-                                    entry: list[i],
-                                    isFirst: i == 0,
-                                    isLast: i == list.length - 1,
-                                    isCurrent:
-                                        list[i].id.isNotEmpty &&
-                                        list[i].id == widget.ctrl.track.id,
-                                    relativeTime: _relative(list[i].playedAt),
-                                    exactTime: list[i].playedAt > 0
-                                        ? formatLocalDateTime(list[i].playedAt)
-                                        : '',
-                                    onTap: () {
-                                      if (list[i].key >= 0) {
-                                        widget.ctrl.send(
-                                          'play ${widget.ctrl.requestId} ${list[i].key}',
-                                        );
-                                      }
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                              ],
-                            ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    final (e, first, last) = row as (HistoryEntry, bool, bool);
+                    final manageable = e.eventId > 0;
+                    final selected = _selected.contains(e.eventId);
+                    return bounded(
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: MediaMenuTarget(
+                          open: (pos) => _openMenu(pos, e),
+                          child: _HistoryGroupedCard(
+                            key: ValueKey(
+                              manageable ? e.eventId : '${e.id} ${e.playedAt}',
+                            ),
+                            entry: e,
+                            isFirst: first,
+                            isLast: last,
+                            isCurrent:
+                                e.id.isNotEmpty && e.id == _ctrl.track.id,
+                            selected: selected,
+                            relativeTime: _relative(e.playedAt),
+                            exactTime: e.playedAt > 0
+                                ? formatLocalDateTime(e.playedAt)
+                                : '',
+                            onTap: _selected.isNotEmpty && manageable
+                                ? () => _toggle(e.eventId)
+                                : () => _play(e),
+                            onLongPress: manageable
+                                ? () => _toggle(e.eventId)
+                                : null,
+                            trailing: MenuOverflow(
+                              open: (pos) => _openMenu(pos, e),
+                            ),
                           ),
                         ),
                       ),
-                  ],
+                    );
+                  },
                 ),
         ),
       ],
@@ -226,13 +513,81 @@ class _HistoryViewState extends State<HistoryView> {
   }
 }
 
+class _EditHistoryDialog extends StatefulWidget {
+  const _EditHistoryDialog({required this.entry});
+  final HistoryEntry entry;
+
+  @override
+  State<_EditHistoryDialog> createState() => _EditHistoryDialogState();
+}
+
+class _EditHistoryDialogState extends State<_EditHistoryDialog> {
+  late final _title = TextEditingController(text: widget.entry.title);
+  late final _artist = TextEditingController(text: widget.entry.artist);
+  late final _album = TextEditingController(text: widget.entry.album);
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _artist.dispose();
+    _album.dispose();
+    super.dispose();
+  }
+
+  bool get _valid =>
+      _title.text.trim().isNotEmpty && _artist.text.trim().isNotEmpty;
+
+  void _save() {
+    if (!_valid) return;
+    Navigator.pop(context, (
+      _title.text.trim(),
+      _artist.text.trim(),
+      _album.text.trim(),
+    ));
+  }
+
+  Widget _field(String label, TextEditingController controller) => TextField(
+    controller: controller,
+    decoration: InputDecoration(labelText: label),
+    onChanged: (_) => setState(() {}),
+    onSubmitted: (_) => _save(),
+  );
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Edit history entry'),
+    content: SizedBox(
+      width: 360,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _field('Title', _title),
+            _field('Artist', _artist),
+            _field('Album', _album),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      TextButton(onPressed: _valid ? _save : null, child: const Text('Save')),
+    ],
+  );
+}
+
 class _HistorySplitSortButton extends StatefulWidget {
   const _HistorySplitSortButton({
     required this.label,
     required this.ascending,
+    required this.onSelect,
     required this.onToggleDirection,
   });
 
+  final ValueChanged<_HistorySort> onSelect;
   final String label;
   final bool ascending;
   final VoidCallback onToggleDirection;
@@ -257,23 +612,31 @@ class _HistorySplitSortButtonState extends State<_HistorySplitSortButton> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: cs.secondaryContainer,
-            borderRadius: const BorderRadius.horizontal(
-              left: Radius.circular(18),
-              right: Radius.circular(5),
+        PopupMenuButton<_HistorySort>(
+          tooltip: 'Sort by',
+          onSelected: widget.onSelect,
+          itemBuilder: (_) => [
+            for (final sort in _HistorySort.values)
+              PopupMenuItem(value: sort, child: Text(sort.label)),
+          ],
+          child: Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: cs.secondaryContainer,
+              borderRadius: const BorderRadius.horizontal(
+                left: Radius.circular(18),
+                right: Radius.circular(5),
+              ),
             ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: cs.onSecondaryContainer,
+            alignment: Alignment.center,
+            child: Text(
+              widget.label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: cs.onSecondaryContainer,
+              ),
             ),
           ),
         ),
@@ -321,6 +684,10 @@ class _HistorySplitSortButtonState extends State<_HistorySplitSortButton> {
 
 class _HistoryGroupedCard extends StatefulWidget {
   const _HistoryGroupedCard({
+    super.key,
+    required this.selected,
+    required this.onLongPress,
+    required this.trailing,
     required this.entry,
     required this.isFirst,
     required this.isLast,
@@ -330,6 +697,9 @@ class _HistoryGroupedCard extends StatefulWidget {
     required this.onTap,
   });
 
+  final bool selected;
+  final VoidCallback? onLongPress;
+  final Widget trailing;
   final HistoryEntry entry;
   final bool isFirst;
   final bool isLast;
@@ -359,7 +729,9 @@ class _HistoryGroupedCardState extends State<_HistoryGroupedCard> {
       top: Radius.circular(top),
       bottom: Radius.circular(bottom),
     );
-    final bg = widget.isCurrent
+    final bg = widget.selected
+        ? cs.secondaryContainer
+        : widget.isCurrent
         ? cs.primaryContainer
         : (_pressed ? cs.surfaceContainerHighest : cs.surfaceContainerHigh);
     final titleColor = widget.isCurrent ? cs.onPrimaryContainer : cs.onSurface;
@@ -382,6 +754,7 @@ class _HistoryGroupedCardState extends State<_HistoryGroupedCard> {
             if (_pressed != v) setState(() => _pressed = v);
           },
           onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Row(
@@ -425,6 +798,13 @@ class _HistoryGroupedCardState extends State<_HistoryGroupedCard> {
                     ],
                   ),
                 ),
+                if (widget.selected)
+                  Icon(
+                    Icons.check_circle_rounded,
+                    color: cs.primary,
+                    semanticLabel: 'Selected',
+                  ),
+                widget.trailing,
               ],
             ),
           ),
@@ -444,8 +824,37 @@ const _statsPeriods = [
 ];
 
 class StatsView extends StatelessWidget {
-  const StatsView({super.key, required this.ctrl});
+  const StatsView({super.key, required this.ctrl, this.savePng = savePngFile});
   final MetrolistController ctrl;
+  final PngSaver savePng;
+
+  Future<void> _pickRange(BuildContext context) async {
+    final now = DateTime.now();
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(1970),
+      lastDate: now,
+      helpText: 'Listening period',
+    );
+    if (range == null || !context.mounted) return;
+    final end = range.end;
+    final until =
+        DateTime(end.year, end.month, end.day + 1).millisecondsSinceEpoch - 1;
+    ctrl.open(
+      'stats range ${range.start.millisecondsSinceEpoch} $until',
+      'Statistics',
+    );
+  }
+
+  String _periodName(String period) {
+    final range = period.split(' ');
+    if (range.length == 3 && range.first == 'range') {
+      return '${formatLocalDate(int.parse(range[1]))} to ${formatLocalDate(int.parse(range[2]))}';
+    }
+    return _statsPeriods
+        .firstWhere((e) => e.$1 == period, orElse: () => _statsPeriods.first)
+        .$2;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -453,17 +862,11 @@ class StatsView extends StatelessWidget {
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
     final st = ctrl.page?.stats;
     final activePeriod = ctrl.activeStatsPeriod;
-    final periodLabel = _statsPeriods
-        .firstWhere(
-          (e) => e.$1 == activePeriod,
-          orElse: () => _statsPeriods.first,
-        )
-        .$2;
+    final periodLabel = _periodName(st?.period ?? activePeriod);
     final isRefreshing = ctrl.pageLoading && st != null;
 
     return Column(
       children: [
-        // Slim refresh bar matching v14 StatisticsRefreshIndicator
         AnimatedSize(
           duration: reducedMotion
               ? Duration.zero
@@ -497,22 +900,47 @@ class StatsView extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.only(bottom: 24),
               children: [
-                Text(
-                  'Statistics',
-                  style: TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
-                    color: cs.onSurface,
-                  ),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Statistics',
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.bold,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Choose dates',
+                          onPressed: () => _pickRange(context),
+                          icon: const Icon(Icons.date_range_rounded),
+                        ),
+                        if (ctrl.hasDesktopSettings)
+                          FilledButton.tonalIcon(
+                            onPressed: () =>
+                                ctrl.showDesktopSettings('wrapped'),
+                            icon: const Icon(Icons.auto_awesome_rounded),
+                            label: const Text('Wrapped'),
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 6),
                 if (st != null) ...[
                   Text(
-                    '$periodLabel: ${st.plays} plays, ${formatListeningTime(st.timeMs)} of listening.',
+                    st.timeMs > 0
+                        ? '$periodLabel · ${playCountLabel(st.plays)} · ${formatListeningTime(st.timeMs)} of listening'
+                        : '$periodLabel · ${playCountLabel(st.plays)}',
                     style: TextStyle(fontSize: 14, color: cs.onSurfaceVariant),
                   ),
                   const SizedBox(height: 14),
-                  if (st.songs.isNotEmpty)
+                  if (st.songs.any((s) => s.key >= 0))
                     SizedBox(
                       height: 46,
                       child: FilledButton.icon(
@@ -525,7 +953,6 @@ class StatsView extends StatelessWidget {
                     ),
                   const SizedBox(height: 14),
                 ],
-                // Connected segmented period ButtonGroup matching v14 PeriodButtons
                 SizedBox(
                   height: 40,
                   child: ListView.separated(
@@ -578,17 +1005,21 @@ class StatsView extends StatelessWidget {
                         separatorBuilder: (_, __) => const SizedBox(width: 12),
                         itemBuilder: (context, i) {
                           final s = st.songs[i];
+                          void search() =>
+                              ctrl.submitSearch('${s.title} ${s.artist}');
                           return _songMenu(
                             ctrl,
                             context,
                             s.key,
+                            fallback: search,
+                            title: s.title,
                             _StatsCardTile(
                               width: 148,
                               onTap: s.key >= 0
                                   ? () => ctrl.send(
                                       'play ${ctrl.requestId} ${s.key}',
                                     )
-                                  : null,
+                                  : search,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -609,8 +1040,8 @@ class StatsView extends StatelessWidget {
                                   ),
                                   Text(
                                     s.playTimeMs > 0
-                                        ? '${s.playCount} times · ${formatStatsDuration(s.playTimeMs)}'
-                                        : '${s.playCount} times',
+                                        ? '${playCountLabel(s.playCount)} · ${formatStatsDuration(s.playTimeMs)}'
+                                        : playCountLabel(s.playCount),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -673,8 +1104,8 @@ class StatsView extends StatelessWidget {
                                 ),
                                 Text(
                                   a.artist.isNotEmpty
-                                      ? '${a.playCount} plays · ${a.artist}'
-                                      : '${a.playCount} plays',
+                                      ? '${playCountLabel(a.playCount)} · ${a.artist}'
+                                      : playCountLabel(a.playCount),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -685,7 +1116,9 @@ class StatsView extends StatelessWidget {
                               ],
                             ),
                           );
-                          if (!canOpen) return tile;
+                          if (!canOpen) {
+                            return _searchMenu(context, ctrl, a.title, tile);
+                          }
                           return MediaMenuTarget(
                             open: (pos) => showCollectionMenu(
                               context,
@@ -750,7 +1183,7 @@ class StatsView extends StatelessWidget {
                                   ),
                                 ),
                                 Text(
-                                  '${a.playCount} plays',
+                                  playCountLabel(a.playCount),
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: cs.onSurfaceVariant,
@@ -759,7 +1192,9 @@ class StatsView extends StatelessWidget {
                               ],
                             ),
                           );
-                          if (!canOpen) return tile;
+                          if (!canOpen) {
+                            return _searchMenu(context, ctrl, a.title, tile);
+                          }
                           return MediaMenuTarget(
                             open: (pos) => showCollectionMenu(
                               context,
@@ -779,7 +1214,6 @@ class StatsView extends StatelessWidget {
                     ),
                     const SizedBox(height: 22),
                   ],
-                  // Overview count-up summary grid matching v14 StatisticsScreen.SummaryGrid
                   Text(
                     'Overview',
                     style: TextStyle(
@@ -790,6 +1224,43 @@ class StatsView extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                   _StatsSummaryGrid(stats: st),
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilledButton.tonalIcon(
+                      onPressed: ctrl.pageLoading
+                          ? null
+                          : () => showStatsSummary(
+                              context,
+                              st,
+                              periodLabel,
+                              savePng,
+                            ),
+                      icon: const Icon(Icons.auto_awesome_rounded),
+                      label: const Text('Summary'),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  if (st.daily.length > 31) ...[
+                    Text(
+                      'Listening calendar',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 10),
+                    ActivityCalendar(days: st.daily),
+                    const SizedBox(height: 18),
+                  ],
+                  StatsBarChart(
+                    title: 'Daily activity',
+                    buckets: st.daily,
+                    formatLabel: formatDayBucket,
+                  ),
+                  const SizedBox(height: 18),
+                  StatsBarChart(
+                    title: 'Hourly activity',
+                    buckets: fillHours(st.hourly),
+                    formatLabel: formatHourBucket,
+                  ),
                 ],
               ],
             ),
@@ -921,8 +1392,6 @@ class _StatsCardTileState extends State<_StatsCardTile> {
   }
 }
 
-/// 2x2 Summary Grid matching v14 StatisticsScreen.SummaryGrid
-/// with 850ms ease-out count-up animation (Cubic(0.16, 1.0, 0.3, 1.0)).
 class _StatsSummaryGrid extends StatefulWidget {
   const _StatsSummaryGrid({required this.stats});
   final StatsData stats;
@@ -1077,12 +1546,41 @@ Widget _songMenu(
   MetrolistController ctrl,
   BuildContext context,
   int key,
-  Widget child,
-) {
-  if (key < 0 || key >= ctrl.songs.length) return child;
+  Widget child, {
+  required String title,
+  required VoidCallback fallback,
+}) {
+  if (key < 0 || key >= ctrl.songs.length) {
+    return _searchMenu(context, ctrl, title, child, search: fallback);
+  }
   final song = ctrl.songs[key];
   return MediaMenuTarget(
     open: (pos) => showSongContextMenu(context, pos, ctrl, song),
     child: child,
   );
 }
+
+Widget _searchMenu(
+  BuildContext context,
+  MetrolistController ctrl,
+  String title,
+  Widget child, {
+  VoidCallback? search,
+}) => MediaMenuTarget(
+  open: (pos) => showMediaMenu(
+    context,
+    pos,
+    title: title,
+    subtitle: '',
+    art: '',
+    primary: [
+      (
+        icon: Icons.search_rounded,
+        title: 'Search',
+        run: search ?? () => ctrl.submitSearch(title),
+      ),
+    ],
+    groups: const [],
+  ),
+  child: child,
+);

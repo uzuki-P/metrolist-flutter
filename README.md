@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.24
+# Metrolist Flutter 14.2.26
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -14,7 +14,8 @@ Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ 
   - `home_view.dart`: Home shelves, mood chips, Speed Dial with Random tile and gradient scrims, carousels, and detail track lists.
   - `library_view.dart`: Unified Library filter tabs (`Playlists`, `Artists`, `Albums`, `Downloaded`, `Liked`, `Tracks`), sorting, playlist list and grid views, and playlist management.
   - `media_menu.dart` provides the shared cursor menu, grouped actions and searchable playlist picker.
-  - `history_stats_view.dart`: Date-grouped History and 6-period Statistics screens.
+  - `history_stats_view.dart`: History editing, search and selection, statistics periods and Wrapped.
+  - `stats_charts.dart` renders daily and hourly activity, the calendar and the PNG summary.
   - `now_playing_view.dart`: Split artwork + expressive seek bar + large pill transport view.
   - `queue_panel.dart` shares occurrence-based queue actions across docked, compact and expanded views.
   - `desktop_shortcuts.dart` lists playback and navigation shortcuts in the help dialog and Quick settings.
@@ -91,6 +92,6 @@ engine alongside Flutter. Earlier engines only expose Quick settings.
 ## Desktop parity
 
 See [feature parity and Windows checks](docs/FEATURE_PARITY.md) and the
-[Flutter roadmap](docs/ROADMAP.md). See the [Phase 5 player checks](docs/PHASE_5.md), [Phase 4 library and media checks](docs/PHASE_4.md), [Phase 3 Windows checks](docs/PHASE_3.md), [Windows audit](docs/WINDOWS_AUDIT.md) and [menu and playback benchmarks](docs/PLAYBACK_PERFORMANCE.md). With a song loaded, hover over the
+[Flutter roadmap](docs/ROADMAP.md). See the [Phase 7 performance results](docs/PHASE_7.md), [Phase 6 history and statistics checks](docs/PHASE_6.md), [Phase 5 player checks](docs/PHASE_5.md), [Phase 4 library and media checks](docs/PHASE_4.md), [Phase 3 Windows checks](docs/PHASE_3.md), [Windows audit](docs/WINDOWS_AUDIT.md) and [menu and playback benchmarks](docs/PLAYBACK_PERFORMANCE.md). With a song loaded, hover over the
 Windows taskbar icon for Previous, Play/Pause and Next. Quick settings
 includes layout, library, search privacy, lyrics and seek controls.

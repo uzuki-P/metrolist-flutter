@@ -1,0 +1,7 @@
+--- a/HistoryDao.kt
++++ b/HistoryDao.kt
+@@ -222,3 +222,3 @@
+     @Query(
+-        "UPDATE history_snapshot SET title = :title, artists = :artists, artistNamesJson = :artistNamesJson, albumId = CASE WHEN album IS :album THEN albumId ELSE NULL END, album = :album WHERE eventId = :id",
++        "UPDATE history_snapshot SET title = :title, artists = :artists, artistNamesJson = CASE WHEN artists IS :artists THEN artistNamesJson ELSE :artistNamesJson END, albumId = CASE WHEN album IS :album THEN albumId ELSE NULL END, album = :album WHERE eventId = :id",
+     )

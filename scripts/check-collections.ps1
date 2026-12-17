@@ -1,6 +1,7 @@
 # Run from an interactive Windows PowerShell session with Metrolist closed.
 # This online integration test uses a fresh, signed-out portable profile.
 param(
+    [string]$HistoryFixture,
     [string]$Engine = "$env:LOCALAPPDATA\Programs\Metrolist Flutter\backend\Metrolist.exe"
 )
 $ErrorActionPreference = "Stop"
@@ -8,6 +9,10 @@ $Engine = (Resolve-Path $Engine).Path
 $root = Join-Path $env:TEMP ("metrolist-check-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $root | Out-Null
 New-Item -ItemType File -Path "$root\portable.txt" | Out-Null
+if ($HistoryFixture) {
+    $data = New-Item -ItemType Directory -Force -Path "$root\.metrolist\data\metrolist"
+    Copy-Item -LiteralPath $HistoryFixture -Destination "$data\history.db"
+}
 Add-Type -AssemblyName System.Drawing
 $image = New-Object System.Drawing.Bitmap 120,120
 try {
@@ -57,11 +62,56 @@ public class Test {
   static Dict[] Cards(Dict response) {
     return List((Dict)response["page"],"shelves").Cast<Dict>().SelectMany(x=>List(x,"items").Cast<Dict>()).ToArray();
   }
+  static void CheckPreferences(){
+    Send("preference theme pure_black");
+    Send("preference lyricsPosition LEFT");
+    Send("preference captionPosition RIGHT");
+    Send("preference seekSeconds 25");
+    Send("preference lineSpacing 2.5");
+    Send("preference lyricsSize 10");
+    Send("preferencesReady");
+    var prefs=(Dict)Wait("settings",null)["settings"];
+    Check((string)prefs["theme"]=="PURE_BLACK","pure black theme");
+    Check((string)prefs["lyricsPosition"]=="LEFT" && (string)prefs["captionPosition"]=="RIGHT","independent lyric alignment");
+    Check(Convert.ToInt32(prefs["seekSeconds"])==25,"seek interval");
+    Check(Convert.ToDouble(prefs["lineSpacing"])==2.5 && Convert.ToInt32(prefs["lyricsSize"])==10,"lyric size and spacing");
+  }
+  static void CheckHistory(){
+    var first=(Dict)View(40,"history")["page"];
+    Log("Loaded "+List(first,"history").Length+" entries, more="+first["historyMore"]);
+    Check(List(first,"history").Length==200 && (bool)first["historyMore"],"history first page");
+    var historyPage=(Dict)View(41,"history 400")["page"];
+    Check(List(historyPage,"history").Length==205 && !(bool)historyPage["historyMore"],"history next page");
+    var entries=List(historyPage,"history").Cast<Dict>().ToArray();
+    var ids=entries.Select(e=>e["eventId"]).ToArray();
+    Check(ids.Distinct().Count()==205 && entries.Select(Id).Distinct().Count()==205,"distinct listen IDs");
+    var stats=(Dict)((Dict)View(42,"stats month")["page"])["stats"];
+    Check(Convert.ToInt32(stats["plays"])==206,"stats count repeated plays");
+    foreach(string name in new[]{"daily","hourly"})
+      Check(List(stats,name).Cast<Dict>().Sum(b=>Convert.ToInt32(b["plays"]))==206,name+" buckets");
+    var time=entries[0]["playedAt"].ToString();
+    var one=(Dict)((Dict)View(48,"stats range "+time+" "+time)["page"])["stats"];
+    Check(Convert.ToInt32(one["plays"])==1,"inclusive custom range");
+    var filtered=(Dict)View(45,"history 200 "+json.Serialize(new {query="Recording 205",sort="title",asc=true}))["page"];
+    Check(List(filtered,"history").Length==1 && Id(Row(filtered,"history",0))==Id(entries.Last()),"history filter includes final page");
+    var oldest=Row((Dict)View(46,"history 200 "+json.Serialize(new {sort="date",asc=true}))["page"],"history",0);
+    Check(oldest["eventId"].Equals(ids.Last()),"oldest first across pages");
+    Media("history","editHistory",new {ids=new[]{ids[0]},title="Updated",artist="New artist",album="New album"});
+    var changed=List((Dict)View(43,"history")["page"],"history").Cast<Dict>().ToArray();
+    Check((string)changed[0]["title"]=="Updated" && (string)changed[10]["title"]!="Updated","single listen edit");
+    Media("history","deleteHistory",new {ids=new[]{ids[0],ids[1]},remote=false});
+    var left=List((Dict)View(44,"history 400")["page"],"history").Cast<Dict>().Select(e=>e["eventId"]);
+    Check(left.Take(203).SequenceEqual(ids.Skip(2)) && left.Count()==204,"delete exact listens");
+    var previous=Row((Dict)View(47,"history 400")["page"],"history",203);
+    Check(Id(previous)==Id(entries[0]) && !previous["eventId"].Equals(ids[0]) && (string)previous["title"]=="Recording 1","previous play survives");
+  }
   static void Main(){
     var timer=new Timer(_=>{Log("TIMEOUT");Environment.Exit(1);},null,240000,Timeout.Infinite);
     try{
       Check(List(Wait("playlists",null),"playlists").Length==0,"empty isolated profile");
       Check(!(bool)Wait("signedIn",null)["signedIn"],"signed out");
+      CheckPreferences();
+      if(Environment.GetEnvironmentVariable("HISTORY_FIXTURE")=="1") CheckHistory();
       Send("suggest 1 ed sheeran");
       var suggestions=Wait("suggestionId",1);
       Check(List(suggestions,"suggestions").Length>0,"text suggestions");
@@ -179,6 +229,7 @@ $start.EnvironmentVariables["LOCALAPPDATA"] = $root
 $start.EnvironmentVariables["APPIMAGE"] = "$root\launcher"
 $start.EnvironmentVariables["METROLIST_MYGO"] = "$root\check.exe"
 $start.EnvironmentVariables["METROLIST_BACKUP"] = ""
+$start.EnvironmentVariables["HISTORY_FIXTURE"] = [int][bool]$HistoryFixture
 $start.EnvironmentVariables["CHECKLOG"] = "$root\checks.log"
 Write-Output "Test files in $root"
 $process = [System.Diagnostics.Process]::Start($start)

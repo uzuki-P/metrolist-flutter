@@ -6,6 +6,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import com.metrolist.desktop.state.playback.DesktopPlaybackController
+import com.metrolist.desktop.utils.saveImage
+import com.metrolist.shared.db.MusicDatabase
+import com.metrolist.shared.ui.wrapped.WrappedScreen
 import androidx.compose.ui.graphics.toArgb
 import com.metrolist.shared.ui.theme.parseThemeSeedColor
 import com.metrolist.desktop.state.auth.AuthState
@@ -40,14 +46,16 @@ internal fun SettingsFrame(onDismissRequest: () -> Unit, properties: DialogPrope
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
 }
 
-internal class FlutterSettings(private val emit: (String) -> Unit) {
+internal class FlutterSettings(private val database: MusicDatabase, private val emit: (String) -> Unit) {
     private var window: ComposeWindow? = null
-    private var integrations = false
+    private var section = ""
     private var previous = ""
 
-    fun show(integration: Boolean) {
+    fun show(target: String) {
+        val integration = target == "integrations"
+        val wrapped = target == "wrapped"
         window?.let {
-            if (integrations == integration) {
+            if (section == target) {
                 it.extendedState = Frame.NORMAL
                 it.toFront()
                 it.requestFocus()
@@ -55,12 +63,16 @@ internal class FlutterSettings(private val emit: (String) -> Unit) {
             }
             close()
         }
-        integrations = integration
-        UiState.showSettings = !integration
+        section = target
+        UiState.showSettings = !integration && !wrapped
         UiState.showIntegrationsSettings = integration
         val frame = ComposeWindow()
         window = frame
-        frame.title = if (integration) "Metrolist Integrations" else "Metrolist Settings"
+        frame.title = when {
+            wrapped -> "Metrolist Wrapped"
+            integration -> "Metrolist Integrations"
+            else -> "Metrolist Settings"
+        }
         frame.defaultCloseOperation = JFrame.DO_NOTHING_ON_CLOSE
         frame.addWindowListener(object : WindowAdapter() {
             override fun windowClosing(e: WindowEvent) = close()
@@ -72,7 +84,18 @@ internal class FlutterSettings(private val emit: (String) -> Unit) {
             MetrolistTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
                     val visible = if (integration) UiState.showIntegrationsSettings else UiState.showSettings
-                    if (!visible) {
+                    if (wrapped) {
+                        val scope = rememberCoroutineScope()
+                        WrappedScreen(
+                            database = database,
+                            playbackController = remember { DesktopPlaybackController(scope) },
+                            onBack = { EventQueue.invokeLater { if (window === frame) close() } },
+                            onExport = { saveImage(it, "Save image", "metrolist-wrapped.png") },
+                            exportLabel = "Save image",
+                            desktopLayout = true,
+                            showBackButton = true,
+                        )
+                    } else if (!visible) {
                         LaunchedEffect(Unit) { EventQueue.invokeLater { if (window === frame) close() } }
                     } else if (integration) {
                         IntegrationsOverlay(MaterialTheme.colorScheme)
@@ -111,6 +134,8 @@ internal class FlutterSettings(private val emit: (String) -> Unit) {
         UiState.showSettings = false
         UiState.showIntegrationsSettings = false
         UiState.showLogViewer = false
+        UiState.showSwitchChannel = false
+        UiState.integrationsInitialPage = null
         frame.dispose()
         emit("""{"settingsClosed":true}""")
     }
@@ -131,17 +156,20 @@ internal class FlutterSettings(private val emit: (String) -> Unit) {
             "showDownloads" -> showDownloadedPlaylist = value.toBoolean()
             "taskbar" -> showTaskbarProgress = value.toBoolean()
             "neutralLyrics" -> lyricsNeutralColor = value.toBoolean()
+            "lyricsPosition" -> if (value in setOf("LEFT", "CENTER", "RIGHT")) lyricsTextPosition = value
+            "captionPosition" -> if (value in setOf("LEFT", "CENTER", "RIGHT")) activeLyricsTextPosition = value
             "captionTop" -> activeLyricsAboveArtwork = value.toBoolean()
             "pauseSearch" -> pauseSearchHistory = value.toBoolean()
             "hideRecent" -> hideRecentSearches = value.toBoolean()
             "autoScroll" -> lyricsAutoScroll = value.toBoolean()
             "tapSeek" -> lyricsClickToSeek = value.toBoolean()
             "caption" -> showLyricsOnPlayer = value.toBoolean()
-            "seekSeconds" -> value.toIntOrNull()?.let { seekDurationSeconds = it.coerceIn(1, 60) }
-            "lyricsSize" -> value.toFloatOrNull()?.let { lyricsTextSize = it.coerceIn(16f, 72f) }
-            "lineSpacing" -> value.toFloatOrNull()?.let { lyricsLineSpacing = it.coerceIn(1f, 2f) }
+            "seekSeconds" -> value.toIntOrNull()?.let { seekDurationSeconds = it.coerceIn(5, 30) }
+            "lyricsSize" -> value.toFloatOrNull()?.let { lyricsTextSize = it.coerceIn(10f, 40f) }
+            "lineSpacing" -> value.toFloatOrNull()?.let { lyricsLineSpacing = it.coerceIn(1f, 2.5f) }
             "thickness" -> value.toFloatOrNull()?.let { sliderTrackThicknessDp = it.coerceIn(2f, 10f) }
             "theme" -> themeMode = when (value) {
+                "pure_black" -> ThemeMode.PURE_BLACK
                 "dark" -> ThemeMode.DARK
                 "light" -> ThemeMode.LIGHT
                 else -> ThemeMode.AUTO
@@ -155,7 +183,7 @@ internal class FlutterSettings(private val emit: (String) -> Unit) {
     }
 
     fun publish() = with(Settings.shared) {
-        if (window == null && UiState.showSettings) show(false)
+        if (window == null && UiState.showSettings) show("desktop")
         val state = buildJsonObject {
             put("density", densityScaleFactor)
             put("topPlayer", appLayout.name in setOf("FOCUSED", "DYNAMIC"))
@@ -175,7 +203,7 @@ internal class FlutterSettings(private val emit: (String) -> Unit) {
             put("fontPath", DesktopFontManager.flutterFontPath(appFont))
             put("neutralLyrics", lyricsNeutralColor)
             put("captionTop", activeLyricsAboveArtwork)
-            put("captionPosition", activeLyricsTextPosition)
+            put("captionPosition", activeLyricsTextPosition.uppercase())
             put("theme", themeMode.name)
             put("dynamic", dynamicTheme)
             put("close", minimizeToTrayOnClose)
@@ -189,7 +217,7 @@ internal class FlutterSettings(private val emit: (String) -> Unit) {
             put("autoScroll", lyricsAutoScroll)
             put("tapSeek", lyricsClickToSeek)
             put("caption", showLyricsOnPlayer)
-            put("lyricsPosition", lyricsTextPosition)
+            put("lyricsPosition", lyricsTextPosition.uppercase())
             put("lyricsSize", lyricsTextSize)
             put("lineSpacing", lyricsLineSpacing)
             put("seed", parseThemeSeedColor(selectedThemeColor).toArgb())

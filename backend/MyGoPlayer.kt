@@ -5,6 +5,7 @@ import androidx.compose.ui.window.awaitApplication
 import com.metrolist.desktop.floating.FloatingLyricsWindow
 import com.metrolist.desktop.auth.readWindowsLoginHelperOutput
 import com.metrolist.desktop.history.HistoryRepository
+import com.metrolist.shared.api.lastfm.LastFmHistoryCache
 import com.metrolist.desktop.state.auth.AuthState
 import com.metrolist.desktop.state.playback.LyricsState
 import com.metrolist.desktop.state.playback.PlayerState
@@ -276,7 +277,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
         put("results", buildJsonArray { songs.forEachIndexed { i, song -> add(song.summary(i.toLong())) } })
     }.toString()
     output.send(results())
-    val settingsWindow = FlutterSettings { output.trySend(it) }
+    val settingsWindow = FlutterSettings(database) { output.trySend(it) }
     var settingsReady = false
     var floatingLyrics: Job? = null
     val updates = launch {
@@ -419,7 +420,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                 val command = line.substringBefore(' ')
                 when (command) {
                     "settings" -> {
-                        settingsWindow.show(arg == "integrations")
+                        settingsWindow.show(arg)
                         if (arg == "logs") com.metrolist.desktop.state.app.UiState.showLogViewer = true
                     }
                     "preference" -> settingsWindow.update(arg)
@@ -437,6 +438,12 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         launch {
                             val reply = try {
                                 when (action) {
+                                    "editHistory", "deleteHistory", "syncHistory" -> {
+                                        val ok = withContext(Dispatchers.IO) {
+                                            changeHistory(action.removeSuffix("History"), parts[3])
+                                        }
+                                        buildJsonObject { put("success", ok) }
+                                    }
                                     "save", "unsave" -> {
                                         require(originalPage?.get("details")?.jsonObject?.get("id")?.jsonPrimitive?.content == id)
                                         val ok = withContext(Dispatchers.IO) {
@@ -544,6 +551,8 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         if (mode in setOf("queue", "lyrics", "playlists", "now_playing", "downloads")) continue
                         search = launch {
                             try {
+                                var loadedPage: JsonObject? = null
+                                var enrichStats: (suspend () -> Pair<List<SongItem>, JsonObject>?)? = null
                                 val loaded = when (mode) {
                                     "liked" -> withContext(Dispatchers.IO) {
                                         SongLikeState.likedSongsForDisplay.ifEmpty {
@@ -551,7 +560,9 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                         }
                                     }
                                     "history" -> withContext(Dispatchers.IO) {
-                                        val entries = HistoryRepository.getRecentHistory(limit = 200)
+                                        val limit = value.substringBefore(' ').toIntOrNull()?.coerceIn(200, Int.MAX_VALUE - 1) ?: 200
+                                        val rows = historyRows(limit + 1, value.substringAfter(' ', "{}"))
+                                        val entries = rows.take(limit)
                                         val mapped = entries.map { e ->
                                             known[e.songId] ?: SongItem(
                                                 id = e.songId,
@@ -562,12 +573,15 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                                 thumbnail = e.thumbnailUrl,
                                             )
                                         }
-                                        page = buildJsonObject {
+                                        loadedPage = buildJsonObject {
+                                            put("historyMore", rows.size > limit)
                                             put("history", buildJsonArray {
                                                 entries.forEachIndexed { idx, e ->
                                                     add(buildJsonObject {
                                                         put("key", idx.toLong())
                                                         put("id", e.songId)
+                                                        put("eventId", e.id)
+                                                        put("remote", !e.remoteFeedbackToken.isNullOrBlank())
                                                         put("title", e.title)
                                                         put("artist", e.artists)
                                                         put("album", e.album.orEmpty())
@@ -582,7 +596,9 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                     }
                                     "stats" -> withContext(Dispatchers.IO) {
                                         val period = value.ifBlank { "week" }
-                                        val now = System.currentTimeMillis()
+                                        val range = period.split(' ')
+                                        val custom = range.first() == "range"
+                                        val now = if (custom) range[2].toLong() else System.currentTimeMillis()
                                         val day = 86_400_000L
                                         val sinceMs = when (period) {
                                             "week" -> now - 7 * day
@@ -590,67 +606,19 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                             "3months" -> now - 90 * day
                                             "6months" -> now - 180 * day
                                             "year" -> now - 365 * day
-                                            else -> 0L
+                                            else -> if (custom) range[1].toLong() else 0L
                                         }
-                                        val snap = HistoryRepository.getStatisticsSnapshot(sinceMs, now)
-                                        val byId = snap.songItems.associateBy { it.id }
-                                        val playable = snap.songs.filter { !it.songId.startsWith("lastfm:") }.take(40)
-                                        val mapped = playable.map { g ->
-                                            byId[g.songId] ?: known[g.songId] ?: SongItem(
-                                                id = g.songId,
-                                                title = g.title,
-                                                artists = listOf(ArtistTiny(id = null, name = g.artists)),
-                                                album = g.album?.let { AlbumTiny(id = g.albumId.orEmpty(), name = it) },
-                                                duration = g.duration,
-                                                thumbnail = g.thumbnailUrl,
-                                            )
+                                        val snapshot = HistoryRepository.getStatisticsSnapshot(sinceMs, now)
+                                        val local = statisticsPage(period, snapshot, known)
+                                        loadedPage = local.second
+                                        enrichStats = {
+                                            val listens = LastFmHistoryCache.listens(sinceMs, now)
+                                            if (listens.isEmpty()) null else {
+                                                val merged = HistoryRepository.getStatisticsSnapshot(sinceMs, now, listens)
+                                                statisticsPage(period, merged, known)
+                                            }
                                         }
-                                        page = buildJsonObject {
-                                            put("stats", buildJsonObject {
-                                                put("period", period)
-                                                put("plays", snap.totals.playCount)
-                                                put("timeMs", snap.totals.playTimeMs)
-                                                put("trackCount", snap.songs.size)
-                                                put("albumCount", snap.albums.size)
-                                                put("artistCount", snap.artists.size)
-                                                put("songs", buildJsonArray {
-                                                    playable.forEachIndexed { idx, g ->
-                                                        add(buildJsonObject {
-                                                            put("key", idx.toLong())
-                                                            put("id", g.songId)
-                                                            put("title", g.title)
-                                                            put("artist", g.artists)
-                                                            put("art", g.thumbnailUrl.orEmpty())
-                                                            put("playCount", g.playCount)
-                                                            put("playTimeMs", g.playTimeMs)
-                                                        })
-                                                    }
-                                                })
-                                                put("albums", buildJsonArray {
-                                                    snap.albums.take(25).forEach { a ->
-                                                        add(buildJsonObject {
-                                                            put("id", a.id.orEmpty())
-                                                            put("title", a.name)
-                                                            put("artist", a.artists)
-                                                            put("art", a.thumbnailUrl.orEmpty())
-                                                            put("playCount", a.playCount)
-                                                        })
-                                                    }
-                                                })
-                                                put("artists", buildJsonArray {
-                                                    snap.artists.take(25).forEach { a ->
-                                                        val fallbackArt = snap.songs.firstOrNull { it.artists.contains(a.name) }?.thumbnailUrl.orEmpty()
-                                                        add(buildJsonObject {
-                                                            put("id", a.id.orEmpty())
-                                                            put("title", a.name)
-                                                            put("art", a.thumbnailUrl?.takeIf { it.isNotBlank() } ?: fallbackArt)
-                                                            put("playCount", a.playCount)
-                                                        })
-                                                    }
-                                                })
-                                            })
-                                        }
-                                        mapped
+                                        local.first
                                     }
                                     "top100" -> withContext(Dispatchers.IO) {
                                         HistoryRepository.getMostPlayed(100).map { stat ->
@@ -677,13 +645,13 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                         dao.songsByRowIdAsc().first().map { it.toSongItem() }
                                     }
                                     "library_all", "library_albums", "library_artists" -> {
-                                        page = libraryCollections(database, mode)
+                                        loadedPage = libraryCollections(database, mode)
                                         emptyList()
                                     }
                                     "home", "search", "album", "artist", "remote", "browse" -> {
                                         val (tracks, data) = browse.load(mode, value)
                                         ensureActive()
-                                        page = data
+                                        loadedPage = data
                                         tracks
                                     }
                                     "playlist" -> withContext(Dispatchers.IO) {
@@ -694,7 +662,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                 }
                                 ensureActive()
                                 if (mode in setOf("top100", "cached", "uploaded")) {
-                                    page = buildJsonObject {
+                                    loadedPage = buildJsonObject {
                                         put("title", when (mode) {
                                             "top100" -> "My Top 100"
                                             "cached" -> "Cached"
@@ -706,7 +674,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                 }
                                 if (mode == "playlist") {
                                     val p = playlists[value.toInt()]
-                                    page = buildJsonObject {
+                                    loadedPage = buildJsonObject {
                                         put("title", p.name)
                                         put("description", p.description.orEmpty())
                                         put("subtitle", "${loaded.size} ${getString(Res.string.songs)}")
@@ -714,7 +682,20 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                     }
                                 }
                                 ensureActive()
+                                page = loadedPage
                                 songs = loaded
+                                output.send(results())
+                                val enrich = enrichStats ?: return@launch
+                                val merged = try {
+                                    withContext(Dispatchers.IO) { enrich() }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    null
+                                } ?: return@launch
+                                ensureActive()
+                                songs = merged.first
+                                page = merged.second
                                 output.send(results())
                             } catch (cancelled: CancellationException) {
                                 throw cancelled

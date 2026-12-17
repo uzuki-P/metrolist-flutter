@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -28,12 +29,20 @@ class MetrolistArtwork extends StatelessWidget {
   final bool circle;
   final bool animateChange;
 
+  static final Uri? _coverRoot = () {
+    final launcher = Platform.environment['APPIMAGE'];
+    return launcher == null
+        ? null
+        : File(launcher).parent.uri.resolve('covers/');
+  }();
+  static final RegExp _localCoverPattern = RegExp(r'^[a-f0-9-]{36}[.]png$');
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final reduced = MetrolistMotion.isReducedMotion(context);
     final br = BorderRadius.circular(circle ? size / 2 : radius);
-    final placeholder = Container(
+
+    Widget buildPlaceholder() => Container(
       width: size,
       height: size,
       decoration: BoxDecoration(color: cs.secondaryContainer, borderRadius: br),
@@ -45,48 +54,52 @@ class MetrolistArtwork extends StatelessWidget {
       ),
     );
 
-    Widget buildImage() {
-      final launcher = Platform.environment['APPIMAGE'];
-      final coverRoot = launcher == null
-          ? null
-          : File(launcher).parent.uri.resolve('covers/');
-      final file = File(url);
-      final local =
-          coverRoot != null &&
-          url.endsWith('.png') &&
-          file.parent.uri == coverRoot &&
-          RegExp(r'^[a-f0-9-]{36}[.]png$').hasMatch(file.uri.pathSegments.last);
-      if (!local && !isTrustedArtUrl(url)) return placeholder;
-      return ClipRRect(
-        key: ValueKey<String>(url),
-        borderRadius: br,
-        child: Image(
-          image: ResizeImage.resizeIfNeeded(
-            (size * 2).round().clamp(128, 800),
-            null,
-            local ? FileImage(file) : NetworkImage(url) as ImageProvider,
-          ),
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          gaplessPlayback: !animateChange,
+    if (url.isEmpty) return buildPlaceholder();
 
-          errorBuilder: (_, __, ___) => placeholder,
-          frameBuilder: (_, child, frame, wasSynchronouslyLoaded) {
-            if (wasSynchronouslyLoaded || reduced) {
-              return frame == null ? placeholder : child;
-            }
-            return AnimatedSwitcher(
-              duration: MetrolistMotion.fastEffectsIn,
-              switchInCurve: MetrolistMotion.fastEffectsCurve,
-              child: frame == null ? placeholder : child,
-            );
-          },
-        ),
-      );
+    final bool local;
+    File? localFile;
+    if (_coverRoot != null && url.endsWith('.png')) {
+      final candidate = File(url);
+      final segments = candidate.uri.pathSegments;
+      local =
+          candidate.parent.uri == _coverRoot &&
+          segments.isNotEmpty &&
+          _localCoverPattern.hasMatch(segments.last);
+      if (local) localFile = candidate;
+    } else {
+      local = false;
     }
 
-    final art = buildImage();
+    if (!local && !isTrustedArtUrl(url)) return buildPlaceholder();
+
+    final reduced = MetrolistMotion.isReducedMotion(context);
+    final art = ClipRRect(
+      key: ValueKey<String>(url),
+      borderRadius: br,
+      child: Image(
+        image: ResizeImage.resizeIfNeeded(
+          (size * 2).round().clamp(128, 800),
+          null,
+          local ? FileImage(localFile!) : NetworkImage(url) as ImageProvider,
+        ),
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        gaplessPlayback: !animateChange,
+        errorBuilder: (_, __, ___) => buildPlaceholder(),
+        frameBuilder: (_, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded || reduced) {
+            return frame == null ? buildPlaceholder() : child;
+          }
+          return AnimatedSwitcher(
+            duration: MetrolistMotion.fastEffectsIn,
+            switchInCurve: MetrolistMotion.fastEffectsCurve,
+            child: frame == null ? buildPlaceholder() : child,
+          );
+        },
+      ),
+    );
+
     if (!animateChange || reduced) return art;
     return SizedBox(
       width: size,
@@ -136,6 +149,11 @@ class _ExpressiveSeekBarState extends State<ExpressiveSeekBar>
   late final AnimationController _amplitudeCtrl;
   late final AnimationController _hoverCtrl;
   late final AnimationController _dragCtrl;
+  late final ValueNotifier<double> _valueNotifier;
+  late final Listenable _repaint;
+  Color? _cachedPrimary;
+  double? _cachedThickness;
+  Widget? _cachedTree;
 
   @override
   void initState() {
@@ -157,6 +175,14 @@ class _ExpressiveSeekBarState extends State<ExpressiveSeekBar>
       vsync: this,
       duration: MetrolistMotion.fastEffectsIn,
     );
+    _valueNotifier = ValueNotifier<double>(widget.value.clamp(0.0, 1.0));
+    _repaint = Listenable.merge([
+      _phaseCtrl,
+      _amplitudeCtrl,
+      _hoverCtrl,
+      _dragCtrl,
+      _valueNotifier,
+    ]);
   }
 
   @override
@@ -168,6 +194,10 @@ class _ExpressiveSeekBarState extends State<ExpressiveSeekBar>
   @override
   void didUpdateWidget(covariant ExpressiveSeekBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final clamped = widget.value.clamp(0.0, 1.0);
+    if (_valueNotifier.value != clamped) {
+      _valueNotifier.value = clamped;
+    }
     if (oldWidget.isPlaying != widget.isPlaying ||
         oldWidget.wavy != widget.wavy) {
       _syncWaveAnimations();
@@ -231,6 +261,7 @@ class _ExpressiveSeekBarState extends State<ExpressiveSeekBar>
     _amplitudeCtrl.dispose();
     _hoverCtrl.dispose();
     _dragCtrl.dispose();
+    _valueNotifier.dispose();
     super.dispose();
   }
 
@@ -241,15 +272,15 @@ class _ExpressiveSeekBarState extends State<ExpressiveSeekBar>
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final repaint = Listenable.merge([
-      _phaseCtrl,
-      _amplitudeCtrl,
-      _hoverCtrl,
-      _dragCtrl,
-    ]);
-
-    return MouseRegion(
+    final primary = Theme.of(context).colorScheme.primary;
+    if (_cachedTree != null &&
+        _cachedPrimary == primary &&
+        _cachedThickness == widget.thickness) {
+      return _cachedTree!;
+    }
+    _cachedPrimary = primary;
+    _cachedThickness = widget.thickness;
+    return _cachedTree = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => _setHover(true),
       onExit: (_) => _setHover(false),
@@ -276,20 +307,22 @@ class _ExpressiveSeekBarState extends State<ExpressiveSeekBar>
                 (d.localPosition.dx / w).clamp(0.0, 1.0),
               );
             },
-            child: SizedBox(
-              height: 28,
-              width: double.infinity,
-              child: CustomPaint(
-                painter: _ExpressiveSeekPainter(
-                  thickness: widget.thickness,
-                  value: widget.value.clamp(0.0, 1.0),
-                  activeColor: cs.primary,
-                  inactiveColor: cs.primary.withValues(alpha: 0.24),
-                  phaseListenable: _phaseCtrl,
-                  amplitudeListenable: _amplitudeCtrl,
-                  hoverListenable: _hoverCtrl,
-                  dragListenable: _dragCtrl,
-                  repaint: repaint,
+            child: RepaintBoundary(
+              child: SizedBox(
+                height: 28,
+                width: double.infinity,
+                child: CustomPaint(
+                  painter: _ExpressiveSeekPainter(
+                    thickness: widget.thickness,
+                    valueListenable: _valueNotifier,
+                    activeColor: primary,
+                    inactiveColor: primary.withValues(alpha: 0.24),
+                    phaseListenable: _phaseCtrl,
+                    amplitudeListenable: _amplitudeCtrl,
+                    hoverListenable: _hoverCtrl,
+                    dragListenable: _dragCtrl,
+                    repaint: _repaint,
+                  ),
                 ),
               ),
             ),
@@ -304,7 +337,7 @@ class _ExpressiveSeekPainter extends CustomPainter {
   final double thickness;
   _ExpressiveSeekPainter({
     required this.thickness,
-    required this.value,
+    required this.valueListenable,
     required this.activeColor,
     required this.inactiveColor,
     required this.phaseListenable,
@@ -314,7 +347,7 @@ class _ExpressiveSeekPainter extends CustomPainter {
     required super.repaint,
   });
 
-  final double value;
+  final ValueListenable<double> valueListenable;
   final Color activeColor;
   final Color inactiveColor;
   final Animation<double> phaseListenable;
@@ -324,6 +357,7 @@ class _ExpressiveSeekPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final value = valueListenable.value;
     final hoverT = hoverListenable.value;
     final dragT = dragListenable.value;
     final activeExpand = math.max(hoverT, dragT);
@@ -433,7 +467,7 @@ class _ExpressiveSeekPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ExpressiveSeekPainter old) =>
       old.thickness != thickness ||
-      old.value != value ||
+      old.valueListenable != valueListenable ||
       old.activeColor != activeColor ||
       old.inactiveColor != inactiveColor;
 }
@@ -1026,16 +1060,51 @@ class SyncedLyricsList extends StatefulWidget {
   State<SyncedLyricsList> createState() => _SyncedLyricsListState();
 }
 
+typedef _LyricsListConfig = ({
+  ColorScheme cs,
+  bool isSynced,
+  bool neutral,
+  bool compact,
+  double lineSpacing,
+  double textScale,
+  TextAlign textAlign,
+  bool reduced,
+  bool tapSeek,
+  String trackKey,
+  int lineCount,
+});
+
+typedef _LyricLineStyle = ({
+  Color bgColor,
+  double scale,
+  Color textColor,
+  double fontSize,
+  FontWeight fontWeight,
+  bool selected,
+});
+
 class _SyncedLyricsListState extends State<SyncedLyricsList> {
   final ScrollController _scrollCtrl = ScrollController();
   final Map<int, GlobalKey> _lineKeys = {};
 
+  late bool _isSynced = _computeSynced(widget.lines);
   late bool _autoScrollEnabled = widget.autoScroll;
   bool _isFirstPass = true;
   int _programmaticScrolls = 0;
   int _lastScrolledActive = -2;
   double _viewportHeight = 0;
   bool _pointerDown = false;
+  bool _scrollScheduled = false;
+  bool _pendingForceJump = false;
+
+  ColorScheme? _cs;
+  bool _reduced = false;
+  final List<ValueNotifier<_LyricLineStyle>> _lineNotifiers = [];
+
+  _LyricsListConfig? _lastListConfig;
+  List<LyricLine>? _lastLinesRef;
+  (bool, bool, String, int, bool)? _lastOuterStateKey;
+  Widget? _cachedOuterTree;
 
   // v14 LYRICS_SHARE_LINE_LIMIT.
   static const _selectionLimit = 5;
@@ -1043,7 +1112,96 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
   bool _limitReached = false;
   final Map<int, FocusNode> _lineFocus = {};
 
-  bool get _isSynced => widget.lines.any((l) => l.timeMs >= 0);
+  static bool _computeSynced(List<LyricLine> lines) {
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].timeMs >= 0) return true;
+    }
+    return false;
+  }
+
+  _LyricLineStyle _computeLineStyle(int listIdx, ColorScheme cs, bool reduced) {
+    final line = widget.lines[listIdx];
+    final isActive = _isSynced && widget.activeIndex == line.index;
+    final distance = widget.activeIndex >= 0
+        ? (line.index - widget.activeIndex).abs()
+        : 0;
+    final selectionActive = _selected.isNotEmpty;
+    final double textAlpha;
+    if (!_isSynced) {
+      textAlpha = 0.88;
+    } else if (isActive) {
+      textAlpha = 1.0;
+    } else if (!_autoScrollEnabled || selectionActive) {
+      textAlpha = 0.80;
+    } else if (distance == 1) {
+      textAlpha = 0.64;
+    } else if (distance == 2) {
+      textAlpha = 0.48;
+    } else {
+      textAlpha = 0.34;
+    }
+    final baseSize = (widget.compact ? 15.5 : 16.5) * widget.textScale;
+    final activeSize = (widget.compact ? 18.0 : 19.5) * widget.textScale;
+    final selected = selectionActive && _selected.contains(listIdx);
+    final textColor = isActive
+        ? (widget.neutral ? cs.onSurface : cs.primary)
+        : cs.onSurface.withValues(alpha: textAlpha);
+    final bgColor = selected
+        ? cs.primary.withValues(alpha: 0.2)
+        : isActive && !widget.neutral
+        ? cs.secondaryContainer.withValues(alpha: 0.48)
+        : Colors.transparent;
+    return (
+      bgColor: bgColor,
+      scale: (!reduced && isActive) ? 1.03 : 1.0,
+      textColor: textColor,
+      fontSize: isActive ? activeSize : baseSize,
+      fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+      selected: selected,
+    );
+  }
+
+  void _syncLineStyles() {
+    final cs = _cs;
+    if (cs == null) return;
+    final count = widget.lines.length;
+    while (_lineNotifiers.length > count) {
+      _lineNotifiers.removeLast().dispose();
+    }
+    for (var i = 0; i < count; i++) {
+      final style = _computeLineStyle(i, cs, _reduced);
+      if (i < _lineNotifiers.length) {
+        if (_lineNotifiers[i].value != style) {
+          _lineNotifiers[i].value = style;
+        }
+      } else {
+        _lineNotifiers.add(ValueNotifier<_LyricLineStyle>(style));
+      }
+    }
+  }
+
+  void _requestAutoScroll({bool forceJump = false}) {
+    if (forceJump) _pendingForceJump = true;
+    if (_scrollScheduled) return;
+    _scrollScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollScheduled = false;
+      final force = _pendingForceJump;
+      _pendingForceJump = false;
+      if (mounted) _scheduleAutoScroll(forceJump: force);
+    });
+  }
+
+  void _pruneFocusNodes(int maxLength) {
+    if (_lineFocus.isEmpty) return;
+    final stale = <int>[];
+    for (final key in _lineFocus.keys) {
+      if (key >= maxLength) stale.add(key);
+    }
+    for (final key in stale) {
+      _lineFocus.remove(key)?.dispose();
+    }
+  }
 
   @override
   void initState() {
@@ -1051,14 +1209,28 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
     // Runs before focused shortcuts, so Escape cancels the selection before
     // any page or side sheet closes, wherever focus currently is.
     FocusManager.instance.addEarlyKeyEventHandler(_handleSelectionKey);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _scheduleAutoScroll(forceJump: true);
-    });
+    _requestAutoScroll(forceJump: true);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextCs = Theme.of(context).colorScheme;
+    final nextReduced = MetrolistMotion.isReducedMotion(context);
+    if (_cs != nextCs || _reduced != nextReduced) {
+      _cs = nextCs;
+      _reduced = nextReduced;
+      _syncLineStyles();
+    }
   }
 
   @override
   void didUpdateWidget(covariant SyncedLyricsList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.lines, widget.lines)) {
+      _isSynced = _computeSynced(widget.lines);
+      _pruneFocusNodes(widget.lines.length);
+    }
     if (oldWidget.trackKey != widget.trackKey ||
         oldWidget.tapSeek != widget.tapSeek ||
         (!identical(oldWidget.lines, widget.lines) &&
@@ -1073,9 +1245,12 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
         oldWidget.trackKey != widget.trackKey ||
         oldWidget.lines.length != widget.lines.length) {
       _lineKeys.clear();
+      _lastListConfig = null;
+      _cachedOuterTree = null;
       _autoScrollEnabled = widget.autoScroll;
       _isFirstPass = true;
       _lastScrolledActive = -2;
+      _syncLineStyles();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (_isSynced && widget.activeIndex >= 0) {
@@ -1086,12 +1261,11 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
       });
       return;
     }
+    _syncLineStyles();
     if (oldWidget.activeIndex != widget.activeIndex &&
         _autoScrollEnabled &&
         _isSynced) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _scheduleAutoScroll();
-      });
+      _requestAutoScroll();
     }
   }
 
@@ -1100,6 +1274,9 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
     FocusManager.instance.removeEarlyKeyEventHandler(_handleSelectionKey);
     for (final node in _lineFocus.values) {
       node.dispose();
+    }
+    for (final notifier in _lineNotifiers) {
+      notifier.dispose();
     }
     _scrollCtrl.dispose();
     super.dispose();
@@ -1124,16 +1301,34 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
 
   Future<void> _animateProgrammatic(double offset) async {
     if (!_scrollCtrl.hasClients) return;
-    final clamped = offset.clamp(
-      _scrollCtrl.position.minScrollExtent,
-      _scrollCtrl.position.maxScrollExtent,
-    );
-    if ((_scrollCtrl.offset - clamped).abs() < 1.5) return;
+    final minExtent = _scrollCtrl.position.minScrollExtent;
+    final maxExtent = _scrollCtrl.position.maxScrollExtent;
+    final clamped = offset.clamp(minExtent, maxExtent);
+    final signedDelta = clamped - _scrollCtrl.offset;
+    final absDelta = signedDelta.abs();
+    if (absDelta < 1.5) return;
+
     _programmaticScrolls++;
     try {
+      // Match v14 LyricsView lead-in for far seeks: jump near the target and
+      // smoothly ease only the final 35% of viewport height.
+      double animateDelta = absDelta;
+      if (_viewportHeight > 0 && absDelta > _viewportHeight * 1.6) {
+        final leadPx = _viewportHeight * 0.35;
+        final leadStart = (clamped - signedDelta.sign * leadPx).clamp(
+          minExtent,
+          maxExtent,
+        );
+        _scrollCtrl.jumpTo(leadStart);
+        animateDelta = (clamped - leadStart).abs();
+        if (animateDelta < 1.5) return;
+      }
       await _scrollCtrl.animateTo(
         clamped,
-        duration: MetrolistMotion.lyricScrollDuration,
+        duration: MetrolistMotion.lyricScrollDurationFor(
+          animateDelta,
+          _viewportHeight,
+        ),
         curve: MetrolistMotion.wideLyricsCurve,
       );
     } catch (_) {
@@ -1184,17 +1379,19 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
 
   void _pauseAutoScrollFromUser() {
     if (!_isSynced || !_autoScrollEnabled) return;
-    setState(() => _autoScrollEnabled = false);
+    setState(() {
+      _autoScrollEnabled = false;
+      _syncLineStyles();
+    });
   }
 
   void _resumeAutoScroll() {
     setState(() {
       _autoScrollEnabled = true;
       _lastScrolledActive = -2;
+      _syncLineStyles();
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _scheduleAutoScroll();
-    });
+    _requestAutoScroll();
   }
 
   FocusNode _focusFor(int index) => _lineFocus.putIfAbsent(
@@ -1220,6 +1417,7 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
           _limitReached = true;
         }
       }
+      _syncLineStyles();
     });
     if (_selected.isEmpty) _followAfterSelection();
   }
@@ -1228,6 +1426,7 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
     setState(() {
       _selected.clear();
       _limitReached = false;
+      _syncLineStyles();
     });
     _followAfterSelection();
   }
@@ -1346,7 +1545,64 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
       );
     }
 
-    return LayoutBuilder(
+    final listConfig = (
+      cs: cs,
+      isSynced: _isSynced,
+      neutral: widget.neutral,
+      compact: widget.compact,
+      lineSpacing: widget.lineSpacing,
+      textScale: widget.textScale,
+      textAlign: widget.textAlign,
+      reduced: reduced,
+      tapSeek: widget.tapSeek,
+      trackKey: widget.trackKey,
+      lineCount: widget.lines.length,
+    );
+    final selectionActive = _selected.isNotEmpty;
+    final showResumePill =
+        widget.autoScroll &&
+        !_autoScrollEnabled &&
+        _isSynced &&
+        !selectionActive;
+    final outerKey = (
+      selectionActive,
+      showResumePill,
+      widget.autoScrollLabel,
+      _selected.length,
+      _limitReached,
+    );
+
+    if (_cachedOuterTree != null &&
+        _lastListConfig == listConfig &&
+        identical(_lastLinesRef, widget.lines) &&
+        _lastOuterStateKey == outerKey) {
+      return _cachedOuterTree!;
+    }
+
+    _lastListConfig = listConfig;
+    _lastLinesRef = widget.lines;
+    _lastOuterStateKey = outerKey;
+
+    final lineWidgets = List<Widget>.generate(
+      widget.lines.length,
+      (i) => _buildLine(
+        line: widget.lines[i],
+        listIdx: i,
+        styleListenable: _lineNotifiers[i],
+        selectionActive: selectionActive,
+        reduced: reduced,
+      ),
+      growable: false,
+    );
+
+    final resumePill = _LyricsResumePill(
+      visible: showResumePill,
+      label: widget.autoScrollLabel,
+      reduced: reduced,
+      onResume: _resumeAutoScroll,
+    );
+
+    return _cachedOuterTree = LayoutBuilder(
       builder: (context, constraints) {
         final vh = constraints.maxHeight.isFinite
             ? constraints.maxHeight
@@ -1354,80 +1610,67 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
         final prevVh = _viewportHeight;
         _viewportHeight = vh;
         if ((prevVh - vh).abs() > 4.0 && _autoScrollEnabled && _isSynced) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _scheduleAutoScroll(forceJump: true);
-          });
+          _requestAutoScroll(forceJump: true);
         }
 
         final verticalPad = _isSynced ? (vh * 0.40).clamp(48.0, 260.0) : 24.0;
         final fadeStop = widget.compact ? 0.08 : 0.14;
-        final showResumePill =
-            widget.autoScroll &&
-            !_autoScrollEnabled &&
-            _isSynced &&
-            _selected.isEmpty;
 
         return Stack(
           children: [
-            Listener(
-              // A scrollbar thumb drag only reports plain scroll updates.
-              onPointerDown: (_) => _pointerDown = true,
-              onPointerUp: (_) => _pointerDown = false,
-              onPointerCancel: (_) => _pointerDown = false,
-              onPointerSignal: (event) {
-                if (event is PointerScrollEvent &&
-                    event.scrollDelta.dy.abs() > 0.5) {
-                  _pauseAutoScrollFromUser();
-                }
-              },
-              child: NotificationListener<ScrollNotification>(
-                onNotification: (notification) {
-                  if (notification is UserScrollNotification &&
-                      notification.direction != ScrollDirection.idle) {
-                    _pauseAutoScrollFromUser();
-                  } else if (notification is ScrollUpdateNotification &&
-                      (notification.dragDetails != null ||
-                          (_pointerDown && _programmaticScrolls == 0))) {
+            RepaintBoundary(
+              child: Listener(
+                // A scrollbar thumb drag only reports plain scroll updates.
+                onPointerDown: (_) => _pointerDown = true,
+                onPointerUp: (_) => _pointerDown = false,
+                onPointerCancel: (_) => _pointerDown = false,
+                onPointerSignal: (event) {
+                  if (event is PointerScrollEvent &&
+                      event.scrollDelta.dy.abs() > 0.5) {
                     _pauseAutoScrollFromUser();
                   }
-                  return false;
                 },
-                child: ShaderMask(
-                  shaderCallback: (rect) => LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: const [
-                      Colors.transparent,
-                      Colors.white,
-                      Colors.white,
-                      Colors.transparent,
-                    ],
-                    stops: [0.0, fadeStop, 1.0 - fadeStop, 1.0],
-                  ).createShader(rect),
-                  blendMode: BlendMode.dstIn,
-                  child: Focus(
-                    canRequestFocus: false,
-                    skipTraversal: true,
-                    onKeyEvent: _handleLineKey,
-                    child: SingleChildScrollView(
-                      controller: _scrollCtrl,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: widget.compact ? 4 : 8,
-                        vertical: verticalPad,
-                      ),
-                      child: RepaintBoundary(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (var i = 0; i < widget.lines.length; i++)
-                              _buildLine(
-                                context,
-                                cs: cs,
-                                line: widget.lines[i],
-                                listIdx: i,
-                                reduced: reduced,
-                              ),
-                          ],
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: (notification) {
+                    if (notification is UserScrollNotification &&
+                        notification.direction != ScrollDirection.idle) {
+                      _pauseAutoScrollFromUser();
+                    } else if (notification is ScrollUpdateNotification &&
+                        (notification.dragDetails != null ||
+                            (_pointerDown && _programmaticScrolls == 0))) {
+                      _pauseAutoScrollFromUser();
+                    }
+                    return false;
+                  },
+                  child: ShaderMask(
+                    shaderCallback: (rect) => LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: const [
+                        Colors.transparent,
+                        Colors.white,
+                        Colors.white,
+                        Colors.transparent,
+                      ],
+                      stops: [0.0, fadeStop, 1.0 - fadeStop, 1.0],
+                    ).createShader(rect),
+                    blendMode: BlendMode.dstIn,
+                    child: Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onKeyEvent: _handleLineKey,
+                      child: SingleChildScrollView(
+                        controller: _scrollCtrl,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: widget.compact ? 4 : 8,
+                          vertical: verticalPad,
+                        ),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: lineWidgets,
+                          ),
                         ),
                       ),
                     ),
@@ -1435,7 +1678,7 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
                 ),
               ),
             ),
-            if (_selected.isNotEmpty)
+            if (selectionActive)
               Positioned(
                 left: 8,
                 right: 8,
@@ -1443,48 +1686,7 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
                 child: _buildSelectionBar(cs),
               ),
             // Animated auto-scroll resume pill matching v14 LyricsView.kt
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 16,
-              child: IgnorePointer(
-                ignoring: !showResumePill,
-                child: Center(
-                  child: AnimatedSlide(
-                    offset: showResumePill ? Offset.zero : const Offset(0, 0.9),
-                    duration: MetrolistMotion.duration(
-                      context,
-                      MetrolistMotion.sidePaneEnterDuration,
-                    ),
-                    curve: MetrolistMotion.curve(
-                      context,
-                      MetrolistMotion.spatialStandard,
-                    ),
-                    child: AnimatedOpacity(
-                      opacity: showResumePill ? 1.0 : 0.0,
-                      duration: MetrolistMotion.duration(
-                        context,
-                        MetrolistMotion.fastEffectsIn,
-                      ),
-                      curve: MetrolistMotion.fastEffectsCurve,
-                      child: FilledButton.tonalIcon(
-                        onPressed: _resumeAutoScroll,
-                        style: FilledButton.styleFrom(
-                          shape: const StadiumBorder(),
-                          elevation: 2,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
-                          ),
-                        ),
-                        icon: const Icon(Icons.sync_rounded, size: 18),
-                        label: Text(widget.autoScrollLabel),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            Positioned(left: 0, right: 0, bottom: 16, child: resumePill),
           ],
         );
       },
@@ -1532,138 +1734,299 @@ class _SyncedLyricsListState extends State<SyncedLyricsList> {
     );
   }
 
-  Widget _buildLine(
-    BuildContext context, {
-    required ColorScheme cs,
+  Widget _buildLine({
     required LyricLine line,
     required int listIdx,
+    required ValueListenable<_LyricLineStyle> styleListenable,
+    required bool selectionActive,
     required bool reduced,
   }) {
-    final isActive = _isSynced && widget.activeIndex == line.index;
-    final distance = widget.activeIndex >= 0
-        ? (line.index - widget.activeIndex).abs()
-        : 0;
-
-    final double textAlpha;
-    if (!_isSynced) {
-      textAlpha = 0.88;
-    } else if (isActive) {
-      textAlpha = 1.0;
-    } else if (!_autoScrollEnabled || _selected.isNotEmpty) {
-      textAlpha = 0.80;
-    } else if (distance == 1) {
-      textAlpha = 0.64;
-    } else if (distance == 2) {
-      textAlpha = 0.48;
-    } else {
-      textAlpha = 0.34;
-    }
-
-    final baseSize = (widget.compact ? 15.5 : 16.5) * widget.textScale;
-    final activeSize = (widget.compact ? 18.0 : 19.5) * widget.textScale;
-    final textColor = isActive
-        ? (widget.neutral ? cs.onSurface : cs.primary)
-        : cs.onSurface.withValues(alpha: textAlpha);
-    final selected = _selected.contains(listIdx);
     final selectable = line.text.trim().isNotEmpty;
     final seekable = widget.tapSeek && line.timeMs >= 0;
 
     return Padding(
       key: _keyFor(line.index),
       padding: EdgeInsets.symmetric(vertical: widget.compact ? 3 : 5),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          focusNode: selectable ? _focusFor(listIdx) : null,
-          onFocusChange: (focused) {
-            if (focused &&
-                HardwareKeyboard.instance.isLogicalKeyPressed(
-                  LogicalKeyboardKey.tab,
-                )) {
-              _pauseAutoScrollFromUser();
-            }
-          },
-          borderRadius: BorderRadius.circular(14),
-          onTap: _selected.isNotEmpty && selectable
-              ? () => _toggleSelected(listIdx)
-              : seekable
-              ? () {
-                  widget.onSeek(line.timeMs);
-                  if (widget.autoScroll && !_autoScrollEnabled) {
-                    _resumeAutoScroll();
-                  }
+      child: InkWell(
+        focusNode: selectable ? _focusFor(listIdx) : null,
+        onFocusChange: (focused) {
+          if (focused &&
+              HardwareKeyboard.instance.isLogicalKeyPressed(
+                LogicalKeyboardKey.tab,
+              )) {
+            _pauseAutoScrollFromUser();
+          }
+        },
+        borderRadius: BorderRadius.circular(14),
+        onTap: selectionActive && selectable
+            ? () => _toggleSelected(listIdx)
+            : seekable
+            ? () {
+                widget.onSeek(line.timeMs);
+                if (widget.autoScroll && !_autoScrollEnabled) {
+                  _resumeAutoScroll();
                 }
-              // v14: with click to seek off, a click starts a selection.
-              : selectable && _isSynced
-              ? () => _toggleSelected(listIdx)
-              : null,
-          onLongPress: selectable && !selected
-              ? () => _toggleSelected(listIdx)
-              : null,
-          onSecondaryTap: selectable ? () => _toggleSelected(listIdx) : null,
-          child: AnimatedContainer(
-            duration: MetrolistMotion.duration(
-              context,
-              MetrolistMotion.lyricLineFadeDuration,
-            ),
-            curve: MetrolistMotion.curve(
-              context,
-              MetrolistMotion.emphasizedDecelerate,
-            ),
-            padding: EdgeInsets.symmetric(
-              horizontal: widget.compact ? 10 : 14,
-              vertical: widget.compact ? 10 : 12,
-            ),
-            decoration: BoxDecoration(
-              color: selected
-                  ? cs.primary.withValues(alpha: 0.2)
-                  : isActive && !widget.neutral
-                  ? cs.secondaryContainer.withValues(alpha: 0.48)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: AnimatedScale(
-              scale: (!reduced && isActive) ? 1.03 : 1.0,
-              alignment: widget.textAlign == TextAlign.start
-                  ? Alignment.centerLeft
-                  : Alignment.center,
-              duration: MetrolistMotion.duration(
-                context,
-                MetrolistMotion.lyricLineFadeDuration,
-              ),
-              curve: MetrolistMotion.curve(
-                context,
-                MetrolistMotion.emphasizedDecelerate,
-              ),
-              child: AnimatedDefaultTextStyle(
-                duration: MetrolistMotion.duration(
-                  context,
-                  MetrolistMotion.lyricLineFadeDuration,
+              }
+            // v14: with click to seek off, a click starts a selection.
+            : selectable && _isSynced
+            ? () => _toggleSelected(listIdx)
+            : null,
+        onLongPress: selectable
+            ? () {
+                if (!_selected.contains(listIdx)) _toggleSelected(listIdx);
+              }
+            : null,
+        onSecondaryTap: selectable ? () => _toggleSelected(listIdx) : null,
+        child: _AnimatedLyricLine(
+          styleListenable: styleListenable,
+          scaleAlignment: widget.textAlign == TextAlign.start
+              ? Alignment.centerLeft
+              : Alignment.center,
+          lineSpacing: widget.lineSpacing,
+          textAlign: widget.textAlign,
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.compact ? 10 : 14,
+            vertical: widget.compact ? 10 : 12,
+          ),
+          reduced: reduced,
+          text: line.text,
+        ),
+      ),
+    );
+  }
+}
+
+class _LyricsResumePill extends StatelessWidget {
+  const _LyricsResumePill({
+    required this.visible,
+    required this.label,
+    required this.reduced,
+    required this.onResume,
+  });
+
+  final bool visible;
+  final String label;
+  final bool reduced;
+  final VoidCallback onResume;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !visible,
+      child: Center(
+        child: AnimatedSlide(
+          offset: visible ? Offset.zero : const Offset(0, 0.9),
+          duration: reduced
+              ? Duration.zero
+              : MetrolistMotion.sidePaneEnterDuration,
+          curve: reduced ? Curves.linear : MetrolistMotion.spatialStandard,
+          child: AnimatedOpacity(
+            opacity: visible ? 1.0 : 0.0,
+            duration: reduced ? Duration.zero : MetrolistMotion.fastEffectsIn,
+            curve: MetrolistMotion.fastEffectsCurve,
+            child: FilledButton.tonalIcon(
+              onPressed: onResume,
+              style: FilledButton.styleFrom(
+                shape: const StadiumBorder(),
+                elevation: 2,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
                 ),
-                curve: MetrolistMotion.curve(
-                  context,
-                  MetrolistMotion.fastEffectsCurve,
-                ),
-                style: TextStyle(height: widget.lineSpacing, color: textColor),
-                // Size and weight change at once: one text layout per line
-                // change. Only colour and scale animate (paint only).
-                child: Semantics(
-                  selected: selected,
-                  child: Text(
-                    line.text,
-                    textAlign: widget.textAlign,
-                    style: TextStyle(
-                      fontSize: isActive ? activeSize : baseSize,
-                      fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
-                    ),
-                  ),
-                ),
               ),
+              icon: const Icon(Icons.sync_rounded, size: 18),
+              label: Text(label),
             ),
           ),
         ),
       ),
     );
+  }
+}
+
+/// Single-controller lyric line transition replacing three nested
+/// ImplicitlyAnimatedWidgets (AnimatedContainer + AnimatedScale +
+/// AnimatedDefaultTextStyle). Driven by per-line [styleListenable] so active
+/// line ticks never rebuild unchanged rows or parent scroll/InkWell trees.
+class _AnimatedLyricLine extends StatefulWidget {
+  const _AnimatedLyricLine({
+    required this.styleListenable,
+    required this.scaleAlignment,
+    required this.lineSpacing,
+    required this.textAlign,
+    required this.padding,
+    required this.reduced,
+    required this.text,
+  });
+
+  final ValueListenable<_LyricLineStyle> styleListenable;
+  final Alignment scaleAlignment;
+  final double lineSpacing;
+  final TextAlign textAlign;
+  final EdgeInsets padding;
+  final bool reduced;
+  final String text;
+
+  @override
+  State<_AnimatedLyricLine> createState() => _AnimatedLyricLineState();
+}
+
+class _AnimatedLyricLineState extends State<_AnimatedLyricLine>
+    with SingleTickerProviderStateMixin {
+  late _LyricLineStyle _target = widget.styleListenable.value;
+  AnimationController? _ctrl;
+  ColorTween? _bgTween;
+  ColorTween? _textColorTween;
+  Tween<double>? _scaleTween;
+  Color? _lastBg;
+  Color? _lastTextColor;
+  double? _lastScale;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.styleListenable.addListener(_onStyleChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedLyricLine oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.styleListenable != widget.styleListenable) {
+      oldWidget.styleListenable.removeListener(_onStyleChanged);
+      widget.styleListenable.addListener(_onStyleChanged);
+      _applyStyle(widget.styleListenable.value, triggerRebuild: false);
+    } else if (widget.reduced && _ctrl != null) {
+      _ctrl!.stop();
+      _bgTween = null;
+      _textColorTween = null;
+      _scaleTween = null;
+    }
+  }
+
+  void _onStyleChanged() {
+    if (!mounted) return;
+    _applyStyle(widget.styleListenable.value, triggerRebuild: true);
+  }
+
+  void _onTick() {
+    if (!mounted || widget.reduced) return;
+    final bg = _currentBg();
+    final scale = _currentScale();
+    final textColor = _currentTextColor();
+    if (bg == _lastBg &&
+        textColor == _lastTextColor &&
+        _lastScale != null &&
+        (scale - _lastScale!).abs() < 0.0005) {
+      return;
+    }
+    setState(() {});
+  }
+
+  void _applyStyle(_LyricLineStyle next, {required bool triggerRebuild}) {
+    final prev = _target;
+    if (prev == next) return;
+    final animatedChanged =
+        prev.bgColor != next.bgColor ||
+        prev.textColor != next.textColor ||
+        prev.scale != next.scale;
+    if (!animatedChanged || widget.reduced) {
+      _ctrl?.stop();
+      _bgTween = null;
+      _textColorTween = null;
+      _scaleTween = null;
+      _target = next;
+      if (triggerRebuild) setState(() {});
+      return;
+    }
+
+    final startBg = _bgTween != null ? _currentBg() : prev.bgColor;
+    final startText = _textColorTween != null
+        ? _currentTextColor()
+        : prev.textColor;
+    final startScale = _scaleTween != null ? _currentScale() : prev.scale;
+    _target = next;
+
+    _bgTween = ColorTween(begin: startBg, end: next.bgColor);
+    _textColorTween = ColorTween(begin: startText, end: next.textColor);
+    _scaleTween = Tween<double>(begin: startScale, end: next.scale);
+
+    final ctrl = _ctrl ??= AnimationController(
+      vsync: this,
+      duration: MetrolistMotion.lyricLineFadeDuration,
+    )..addListener(_onTick);
+    ctrl.forward(from: 0.0);
+    if (triggerRebuild) setState(() {});
+  }
+
+  Color _currentBg() {
+    final c = _ctrl;
+    if (c == null || _bgTween == null) return _target.bgColor;
+    final t = MetrolistMotion.emphasizedDecelerate.transform(c.value);
+    return _bgTween!.transform(t) ?? _target.bgColor;
+  }
+
+  Color _currentTextColor() {
+    final c = _ctrl;
+    if (c == null || _textColorTween == null) return _target.textColor;
+    final t = MetrolistMotion.fastEffectsCurve.transform(c.value);
+    return _textColorTween!.transform(t) ?? _target.textColor;
+  }
+
+  double _currentScale() {
+    final c = _ctrl;
+    if (c == null || _scaleTween == null) return _target.scale;
+    final t = MetrolistMotion.emphasizedDecelerate.transform(c.value);
+    return _scaleTween!.transform(t);
+  }
+
+  @override
+  void dispose() {
+    widget.styleListenable.removeListener(_onStyleChanged);
+    _ctrl?.removeListener(_onTick);
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = widget.reduced ? _target.bgColor : _currentBg();
+    final scale = widget.reduced ? _target.scale : _currentScale();
+    final textColor = widget.reduced ? _target.textColor : _currentTextColor();
+    _lastBg = bg;
+    _lastScale = scale;
+    _lastTextColor = textColor;
+
+    Widget content = Semantics(
+      selected: _target.selected,
+      child: Text(
+        widget.text,
+        textAlign: widget.textAlign,
+        style: TextStyle(
+          fontSize: _target.fontSize,
+          height: widget.lineSpacing,
+          fontWeight: _target.fontWeight,
+          color: textColor,
+        ),
+      ),
+    );
+    if ((scale - 1.0).abs() > 0.0005) {
+      content = Transform.scale(
+        scale: scale,
+        alignment: widget.scaleAlignment,
+        child: content,
+      );
+    }
+    content = Padding(padding: widget.padding, child: content);
+    if (bg.a > 0) {
+      content = DecoratedBox(
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: content,
+      );
+    }
+    return content;
   }
 }
 
@@ -1689,12 +2052,22 @@ class ActiveLyricCaption extends StatelessWidget {
     final reduced = MetrolistMotion.isReducedMotion(context);
     LyricLine? current;
     if (activeIndex >= 0) {
-      for (final line in lines) {
-        if (line.index == activeIndex &&
-            line.timeMs >= 0 &&
-            line.text.trim().isNotEmpty) {
-          current = line;
-          break;
+      if (activeIndex < lines.length) {
+        final direct = lines[activeIndex];
+        if (direct.index == activeIndex &&
+            direct.timeMs >= 0 &&
+            direct.text.trim().isNotEmpty) {
+          current = direct;
+        }
+      }
+      if (current == null) {
+        for (final line in lines) {
+          if (line.index == activeIndex &&
+              line.timeMs >= 0 &&
+              line.text.trim().isNotEmpty) {
+            current = line;
+            break;
+          }
         }
       }
     }
@@ -1705,7 +2078,7 @@ class ActiveLyricCaption extends StatelessWidget {
     return AnimatedSize(
       duration: MetrolistMotion.duration(
         context,
-        const Duration(milliseconds: 340),
+        MetrolistMotion.lyricLineFadeDuration,
       ),
       curve: MetrolistMotion.curve(
         context,
@@ -1742,7 +2115,7 @@ class ActiveLyricCaption extends StatelessWidget {
                 ),
                 duration: MetrolistMotion.duration(
                   context,
-                  const Duration(milliseconds: 350),
+                  MetrolistMotion.lyricLineFadeDuration,
                 ),
                 switchInCurve: MetrolistMotion.fastEffectsCurve,
                 switchOutCurve: MetrolistMotion.fastEffectsCurve,

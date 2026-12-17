@@ -26,6 +26,10 @@ trap 'rm -f "$tmp"' EXIT
 git -C "$source_repo" show "$revision:$download" >"$tmp"
 patch -s "$tmp" <backend/download.patch
 if ! cmp -s "$tmp" "$base/$download"; then cp "$tmp" "$base/$download"; fi
+history=shared/src/commonMain/kotlin/com/metrolist/shared/db/daos/HistoryDao.kt
+git -C "$source_repo" show "$revision:$history" >"$tmp"
+patch -s "$tmp" <backend/history.patch
+if ! cmp -s "$tmp" "$base/$history"; then cp "$tmp" "$base/$history"; fi
 version=$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml)
 if ! grep -Fxq "appVersion=$version" "$base/gradle.properties"; then
     sed -i "s/^appVersion=.*/appVersion=$version/" "$base/gradle.properties"

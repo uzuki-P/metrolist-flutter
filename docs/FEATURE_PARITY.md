@@ -1,7 +1,7 @@
 # Flutter desktop and Metrolist+ v14
 
 This document tracks the Flutter client separately from the Go client. The engine uses the repository revision pinned in scripts/prepare.
-See the [Windows captures and shortcut checks](WINDOWS_AUDIT.md), [interaction inventory](V14_INTERACTIONS.md) and [performance measurements](PLAYBACK_PERFORMANCE.md). The audit uses 14.2.16 as the baseline. See [Phase 3](PHASE_3.md) for 14.2.19, [Phase 4](PHASE_4.md) for 14.2.21 and [Phase 5](PHASE_5.md) for 14.2.24.
+See the [Windows captures and shortcut checks](WINDOWS_AUDIT.md), [interaction inventory](V14_INTERACTIONS.md) and [performance measurements](PLAYBACK_PERFORMANCE.md). The audit uses 14.2.16 as the baseline. See [Phase 3](PHASE_3.md) for 14.2.19, [Phase 4](PHASE_4.md) for 14.2.21, [Phase 5](PHASE_5.md) for 14.2.24, [Phase 6](PHASE_6.md) and [Phase 7](PHASE_7.md) for 14.2.25 and 14.2.26.
 
 
 | Area | Available | Limits and checks |
@@ -11,6 +11,8 @@ See the [Windows captures and shortcut checks](WINDOWS_AUDIT.md), [interaction i
 | Search | Recent queries, live text suggestions, keyboard selection, filtered results and pagination | Media recommendations depend on the service response. |
 | Library | All, Playlists, Artists, Albums, Downloaded, Liked, Tracks, My Top 100, Cached and Uploaded | Upload sync needs a signed-in test. |
 | Albums and artists | Favorites, credits, versions, Subscribe, Mix and About | Versions and descriptions depend on available metadata. Remote sync needs an account. |
+| History | Full-history search, sort, paging, edit, select, delete, sync | v14 shows the latest event per song. Remote changes require a connected account. |
+| Statistics | Daily and hourly charts, calendar, custom dates, PNG summary and v14 Wrapped | A connected account is required to merge Last.fm history. |
 | Quick settings | Appearance, motion, tray, playback, layout, library, search privacy, lyrics, account and shortcuts | Advanced settings and integrations open the original desktop screens in the engine. |
 | Player | Docked and expanded controls, track menus, artist and album links, fullscreen, shortcuts dialog, artwork lyrics | Video opens in a separate engine window. Metadata and playable streams depend on the provider. |
 | Queue | Reorder by drag or keyboard, remove by occurrence, lock, clear, scroll to playing, save in order | Saving creates a local playlist. |

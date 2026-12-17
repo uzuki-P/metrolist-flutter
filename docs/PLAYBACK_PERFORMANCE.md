@@ -1,5 +1,7 @@
 # Windows response time and playback performance
 
+See [Phase 7 release measurements](PHASE_7.md) for the 14.2.25 follow-up.
+
 Wed, 16 Dec 2026. Windows 11 Pro KVM, 1280 by 800 desktop. See [comparison captures](WINDOWS_AUDIT.md). The measurements separate three different questions.
 
 1. How long did a secondary click take to change visible pixels?

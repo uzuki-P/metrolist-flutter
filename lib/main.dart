@@ -75,7 +75,7 @@ class MetrolistApp extends StatelessWidget {
       animation: ctrl,
       builder: (context, _) {
         return MaterialApp(
-          title: 'Metrolist+ · Flutter 14.2.24',
+          title: 'Metrolist+ · Flutter 14.2.26',
           debugShowCheckedModeBanner: false,
           themeMode: _themeMode(ctrl.themeMode),
           locale: const Locale("en"),
