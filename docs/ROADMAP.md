@@ -11,8 +11,8 @@ See [Phases 15 through 19](PHASES_15_19.md) for the 14.2.37 feature list, Window
 1. Check session recovery using an original signed-in backup in an isolated profile. Keep the archive off the repository. Use a disposable remote playlist with edit permission.
 2. Compare the remaining advanced controls and dialogs against v14. Check settings changes in both windows and across restarts.
 3. Repeat playback, menu and animation checks on physical Windows hardware. Include a multi-hour playback run.
-4. Fix the lost seek position after an offline seek and retry the long-stream test. A new stream requested offline also required manual retry.
+4. Extend the [Windows recovery checks](NETWORK_RECOVERY.md) to longer outages and physical network changes.
 
 ## Scope
 
-Defer video playback and interactive account login. Use an original Metrolist backup for account restoration. Exclude Last.fm and other scrobblers, Discord integration, upload management, additional interface languages, podcasts, device pairing, equalizer, font management and font installation. Existing controls may still be available.
+Defer video playback and interactive account login. Use an original Metrolist backup for account restoration. Exclude Cast, Listen Together, Last.fm and other scrobblers, Discord integration, upload management, additional interface languages, podcasts, device pairing, equalizer, font management and font installation. Existing controls may still be available.

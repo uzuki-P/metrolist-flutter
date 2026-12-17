@@ -1,0 +1,25 @@
+stage startup
+PASS engine ready
+PASS signed out
+PASS fresh profile is idle
+PASS player muted
+stage search
+PASS search results
+PASS long track for unbuffered seek
+stage start remote stream
+PASS remote stream selected
+PASS stream before interruption started
+stream before interruption samples ms=503,1503,2513,3513,4523 wall=4028
+PASS stream before interruption position advances every sample
+PASS stream before interruption advances near real time
+PASS outbound block applied
+stage network recovery
+INFO interrupted seek target=2591787 held=6734 position=10604
+INFO interruption observed
+PASS outbound block removed
+PASS original stream advancing without user input
+PASS stream after interruption started
+stream after interruption samples ms=2593984,2594994,2595994,2597004,2598014 wall=4027
+PASS stream after interruption position advances every sample
+PASS stream after interruption advances near real time
+DONE

@@ -274,7 +274,7 @@ public class Test {
     Log(stalled ? "INFO interruption observed" : "INFO stream continued from buffer");
     File.WriteAllText(Path.Combine(root,"resume"),"");
     Until(()=>File.Exists(Path.Combine(root,"online")),20,"outbound block removed");
-    Until(()=>Track()==id && Running() && Position()>target+2000,75,"original stream advancing without user input");
+    Until(()=>Track()==id && Running() && Position()>target+2000 && Position()<target+120000,75,"original stream advancing without user input");
     Advancing("stream after interruption");
   }
   static void NetworkRecovery(Dict[] found,int[] picks){
@@ -309,13 +309,7 @@ public class Test {
     Check(!(Track()==Id(found[picks[1]]) && Running() && Position()>1000),"unavailable stream did not advance");
     File.WriteAllText(Path.Combine(root,"resume"),"");
     Until(()=>File.Exists(Path.Combine(root,"online")),20,"outbound block removed");
-    var recovery=Stopwatch.StartNew();
-    while(recovery.ElapsedMilliseconds<45000 && !(Track()==remote && Running())) Pump(200);
-    if(!Running()){
-      Log("INFO initial stream request did not recover automatically within 45 seconds");
-      Send("toggle");
-      Until(()=>Track()==remote && Running(),75,"manual retry recovered stream");
-    } else Check(Track()==remote,"stream recovered without user input");
+    Until(()=>Track()==remote && Running(),45,"stream recovered without user input");
     Advancing("recovered stream");
   }
   static void Run(){

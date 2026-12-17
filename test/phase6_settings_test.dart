@@ -126,14 +126,13 @@ void main() {
     },
   );
 
-  testWidgets('Search opens both original v14 settings windows', (t) async {
+  testWidgets('Desktop settings omit listening rooms and open advanced preferences', (t) async {
     final c = await open(t);
-    await search(t, 'Discord');
-    await t.tap(find.text('Integrations'));
-    await t.pumpAndSettle();
+    await search(t, 'account');
+    expect(find.text('Listen Together'), findsNothing);
     await t.tap(find.text('Advanced settings'));
     await t.pumpAndSettle();
-    expect(c.commands, ['settings integrations', 'settings desktop']);
+    expect(c.commands, ['settings desktop']);
   });
 
   testWidgets('Legacy engines hide desktop actions', (t) async {

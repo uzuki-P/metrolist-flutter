@@ -133,7 +133,6 @@ class MetrolistController extends ChangeNotifier {
   bool loading = false;
   bool surprisePinned = false;
   bool reconnecting = false;
-  bool castAvailable = false;
   bool liked = false;
   bool shuffle = false;
   bool autoplay = false;
@@ -1652,7 +1651,6 @@ class MetrolistController extends ChangeNotifier {
     loading = e['loading'] == true;
     surprisePinned = e['surprisePinned'] == true;
     reconnecting = e['reconnecting'] == true;
-    castAvailable = e['castAvailable'] == true;
     error = (e['error'] ?? '').toString();
     liked = e['liked'] == true;
     shuffle = e['shuffle'] == true;

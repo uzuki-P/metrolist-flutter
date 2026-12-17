@@ -293,8 +293,6 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
         c.open('history', c.label('history', 'History'));
       case 3:
         c.open('stats week', c.label('statistics', 'Statistics'));
-      case 4:
-        c.send('listenTogether');
     }
   }
 
@@ -1003,11 +1001,6 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                     selectedIcon: Icon(Icons.show_chart_rounded),
                     label: Text(c.label('statistics', 'Statistics')),
                   ),
-                  if (c.hasDesktopSettings)
-                    const NavigationRailDestination(
-                      icon: Icon(Icons.groups_outlined),
-                      label: Text('Together'),
-                    ),
                 ],
               ),
             )
@@ -1015,7 +1008,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
             Expanded(
               child: ListView.builder(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                itemCount: (c.hasDesktopSettings ? 8 : 7) + c.playlists.length,
+                itemCount: 7 + c.playlists.length,
                 itemBuilder: (context, index) {
                   switch (index) {
                     case 0:
@@ -1056,18 +1049,8 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                           c.label('statistics', 'Statistics'),
                         ),
                       );
-                    case 4:
-                      if (c.hasDesktopSettings) {
-                        return _drawerTile(
-                          context,
-                          icon: Icons.groups_outlined,
-                          title: 'Together',
-                          active: false,
-                          onTap: () => c.send('listenTogether'),
-                        );
-                      }
                   }
-                  final playlistIndex = index - (c.hasDesktopSettings ? 6 : 5);
+                  final playlistIndex = index - 5;
                   if (playlistIndex < 0) return const Divider(height: 18);
                   if (playlistIndex < c.playlists.length) {
                     final pl = c.playlists[playlistIndex];

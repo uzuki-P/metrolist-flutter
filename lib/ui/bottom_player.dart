@@ -347,12 +347,6 @@ bool _showSpeed(MetrolistController ctrl) => ctrl.advanced.isNotEmpty;
 
 /// [context] must outlive the menu that holds these items.
 List<Widget> _playbackItems(BuildContext context, MetrolistController ctrl) => [
-  if (ctrl.castAvailable)
-    MenuItemButton(
-      leadingIcon: const Icon(Icons.cast_rounded, size: 18),
-      onPressed: () => ctrl.send('castDialog'),
-      child: const Text('Cast'),
-    ),
   if (ctrl.hasDesktopSettings)
     MenuItemButton(
       leadingIcon: const Icon(Icons.picture_in_picture_alt_rounded, size: 18),
@@ -784,7 +778,6 @@ class _CompactMoreMenuButton extends StatelessWidget {
     // Menu rows are 48 tall; keep the whole menu above the docked player.
     final rows =
         (ctrl.track.id.isNotEmpty ? 9 : 8) +
-        (ctrl.castAvailable ? 1 : 0) +
         (ctrl.hasDesktopSettings ? 1 : 0) +
         (_showSleep(ctrl) ? 1 : 0) +
         (_showSpeed(ctrl) ? 1 : 0);
@@ -945,7 +938,6 @@ class _OverflowClusterMenu extends StatelessWidget {
         (compactCluster ? (hasTrack ? 3 : 2) : 0) +
         (showFullscreen ? 1 : 0) +
         (hasTrack ? 1 : 0) +
-        (ctrl.castAvailable ? 1 : 0) +
         (ctrl.hasDesktopSettings ? 1 : 0) +
         (_showSleep(ctrl) ? 1 : 0) +
         (_showSpeed(ctrl) ? 1 : 0);

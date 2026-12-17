@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.37
+# Metrolist Flutter 14.2.38
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -93,6 +93,8 @@ Run `scripts/prepare` before rebuilding the engine. The script applies
 engine alongside Flutter. Older engines hide the new controls.
 
 ## Desktop parity
+
+See [Windows network recovery](docs/NETWORK_RECOVERY.md) for 14.2.38.
 
 See [Phases 15 through 19](docs/PHASES_15_19.md) for the latest changes and Windows verification.
 

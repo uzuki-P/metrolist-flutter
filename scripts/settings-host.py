@@ -109,3 +109,29 @@ replace(root / 'state/content/HomeState.kt', '    fun refetchSongMetadata(song: 
 replace(root / 'state/playback/SleepTimerDeadline.kt',
         'if (visible || untilFade == 0L)',
         'if (visible || untilFade == 0L || !System.getenv("METROLIST_MYGO").isNullOrBlank())')
+
+# Reuse v14's pending-track path so a reconnect preserves the queue occurrence.
+replace(root / 'state/playback/PlayerState.kt', '    private fun retryPendingTrack(): Boolean {',
+        '''    internal fun retryFlutterStream(position: Long?) {
+        val track = currentTrack ?: return
+        if (castManager.state.value.isConnected || isListenTogetherGuest() || deviceConnect.isActive) return
+        if (position != null) pendingResumePosition = track.id to position
+        interruptedNetworkPlaybackInstanceId = null
+        showPlayerError = false
+        playTrackInternal(track, emptyList())
+    }
+
+    private fun retryPendingTrack(): Boolean {''')
+replace(root / 'state/playback/PlayerState.kt', '    private fun handleTerminalPlaybackFailure(',
+        '''    internal var flutterFailureGeneration: Long? = null
+        private set
+
+    private fun handleTerminalPlaybackFailure(''')
+replace(root / 'state/playback/PlayerState.kt',
+        '        val hasSuccessor = queue.peekNext() != null || (repeatMode == RepeatMode.ALL && queue.items.value.isNotEmpty())',
+        '''        flutterFailureGeneration = when (category) {
+            PlaybackFailureCategory.NETWORK, PlaybackFailureCategory.TIMEOUT, PlaybackFailureCategory.UNKNOWN ->
+                explicitPlaybackGeneration.takeIf { desiredPlayback.value }
+            else -> null
+        }
+        val hasSuccessor = queue.peekNext() != null || (repeatMode == RepeatMode.ALL && queue.items.value.isNotEmpty())''')

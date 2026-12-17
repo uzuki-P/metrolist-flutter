@@ -330,6 +330,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
     var playerWindows: Job? = null
     var undoRemoval: com.metrolist.shared.playback.QueueRemoval? = null
     var removalId = 0L
+    val recovery = FlutterRecovery(this)
     val updates = launch {
         var previous = ""
         var lastStates: Any? = null
@@ -387,6 +388,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                 }.toString())
             }
             val queue = PlayerState.queue.state.value
+            recovery.observeFailure()
             val track = PlayerState.currentTrack
             val wantQueue = mode == "queue" || sideSheet == "queue"
             val likes = SongLikeState.likedSongIds.value
@@ -1293,11 +1295,12 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     "toggle" -> PlayerState.togglePlay()
                     "next" -> PlayerState.skipNext()
                     "previous" -> PlayerState.skipPrevious()
-                    "seek" -> arg.toLongOrNull()?.let { PlayerState.seekToPosition(it) }
+                    "seek" -> arg.toLongOrNull()?.let { recovery.seek(it) }
                 }
             }
         }
     } finally {
+        recovery.close()
         playerWindows?.cancel()
         FlutterVideo.close()
         settingsWindow.close()
