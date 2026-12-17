@@ -1,5 +1,6 @@
+import 'dart:developer' show Timeline;
 import 'dart:io';
-import 'dart:ui' show FrameTiming;
+import 'dart:ui' show FrameTiming, FramePhase;
 import 'package:flutter/material.dart';
 import 'package:metrolist_flutter/main.dart' show MetrolistApp;
 import 'package:metrolist_flutter/models/models.dart';
@@ -7,6 +8,18 @@ import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
 
 Future<void> main() async {
+  try {
+    await runBenchmark();
+  } catch (error, stack) {
+    final path = Platform.environment['MENU_TIMINGS'];
+    if (path != null && path.isNotEmpty) {
+      File('$path.error').writeAsStringSync('$error\n$stack');
+    }
+    exit(1);
+  }
+}
+
+Future<void> runBenchmark() async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
   final ctrl = MetrolistController()
     ..route = 'playlist 0'
@@ -35,7 +48,9 @@ Future<void> main() async {
   final output = outputPath != null && outputPath.isNotEmpty
       ? File(outputPath)
       : null;
-  output?.writeAsStringSync('trial,first_frame_us,build_us,raster_us\n');
+  output?.writeAsStringSync(
+    'trial,first_frame_us,build_us,raster_us,build_start_us,raster_finish_us\n',
+  );
   final frames = <FrameTiming>[];
   binding.addTimingsCallback(frames.addAll);
   Future<void> wait(int ms) => Future.delayed(Duration(milliseconds: ms));
@@ -49,6 +64,7 @@ Future<void> main() async {
 
   for (var n = 1; n <= 12; n++) {
     frames.clear();
+    final start = Timeline.now;
     final watch = Stopwatch()..start();
     if (!nav.mounted) throw StateError('Navigator disposed');
     final menu = showSongContextMenu(
@@ -61,11 +77,20 @@ Future<void> main() async {
     );
     await binding.endOfFrame;
     final first = watch.elapsedMicroseconds;
+    if ((Timeline.now - start - first).abs() > 5000) {
+      throw StateError('Frame clocks disagree in trial $n');
+    }
+    if (!nav.canPop()) throw StateError('Menu did not open');
     firstFrames.add(first);
     await wait(1250);
+    frames.removeWhere(
+      (f) => f.timestampInMicroseconds(FramePhase.buildStart) < start,
+    );
     if (frames.isEmpty) throw StateError('No frame timings');
     if (n == 1) {
-      firstOpenBuilds = [for (final f in frames) f.buildDuration.inMicroseconds];
+      firstOpenBuilds = [
+        for (final f in frames) f.buildDuration.inMicroseconds,
+      ];
       firstOpenRasters = [
         for (final f in frames) f.rasterDuration.inMicroseconds,
       ];
@@ -77,7 +102,9 @@ Future<void> main() async {
       frames
           .map(
             (f) =>
-                '$n,$first,${f.buildDuration.inMicroseconds},${f.rasterDuration.inMicroseconds}\n',
+                '$n,$first,${f.buildDuration.inMicroseconds},${f.rasterDuration.inMicroseconds},'
+                '${f.timestampInMicroseconds(FramePhase.buildStart) - start},'
+                '${f.timestampInMicroseconds(FramePhase.rasterFinish) - start}\n',
           )
           .join(),
       mode: FileMode.append,

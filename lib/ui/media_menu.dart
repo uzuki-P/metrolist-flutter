@@ -404,7 +404,11 @@ Future<void> _showMediaMenuEntries(
     primary: effectivePrimary,
     groups: allGroups,
   );
-  final run = await nav.push(_MediaPopup(anchor, content, reduced));
+  final selection = nav.push(_MediaPopup(anchor, content, reduced));
+  if (Platform.isWindows && !reduced) {
+    WidgetsBinding.instance.scheduleWarmUpFrame();
+  }
+  final run = await selection;
   if (context.mounted) run?.call();
 }
 
@@ -1447,8 +1451,9 @@ class MediaMenuTarget extends StatelessWidget {
   final ValueChanged<Offset> open;
   final Widget child;
 
-  static int? _handledPointer;
-  static Duration? _handledStamp;
+  // Nested listeners receive transformed copies of the same pointer event.
+  // A warm-up frame can drain microtasks before dispatch reaches the parent.
+  static final _handled = Expando<bool>();
 
   KeyEventResult _handleKey(BuildContext context, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -1481,17 +1486,9 @@ class MediaMenuTarget extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onPointerDown: (e) {
           if (e.buttons != kSecondaryMouseButton) return;
-          if (_handledPointer == e.pointer && _handledStamp == e.timeStamp) {
-            return;
-          }
-          _handledPointer = e.pointer;
-          _handledStamp = e.timeStamp;
-          Future<void>.microtask(() {
-            if (_handledPointer == e.pointer && _handledStamp == e.timeStamp) {
-              _handledPointer = null;
-              _handledStamp = null;
-            }
-          });
+          final event = e.original ?? e;
+          if (_handled[event] == true) return;
+          _handled[event] = true;
           open(e.position);
         },
         child: child,
