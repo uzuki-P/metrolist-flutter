@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposePanel
@@ -37,6 +38,8 @@ import org.jetbrains.compose.resources.stringResource
 
 private var onboardingFrame: JFrame? = null
 private var lyricsFrame: JFrame? = null
+private var castFrame: JFrame? = null
+private var lyricsToolsFrame: JFrame? = null
 
 private fun JFrame.raiseWindow() {
     extendedState = Frame.NORMAL
@@ -50,6 +53,8 @@ private fun flutterFrame(title: String, width: Int, height: Int, content: @Compo
     frame.addWindowListener(object : WindowAdapter() {
         override fun windowClosed(e: WindowEvent) {
             if (onboardingFrame === frame) onboardingFrame = null
+            if (castFrame === frame) castFrame = null
+            if (lyricsToolsFrame === frame) lyricsToolsFrame = null
             if (lyricsFrame === frame) lyricsFrame = null
         }
     })
@@ -102,6 +107,44 @@ internal fun showFlutterOnboarding(onLogin: () -> Unit) {
     }
 }
 
+// Pass only Cast callbacks. The separate device pairing flow stays out of this window.
+internal fun showFlutterCast() {
+    EventQueue.invokeLater {
+        castFrame?.takeIf { it.isDisplayable }?.let {
+            it.raiseWindow()
+            return@invokeLater
+        }
+        castFrame = flutterFrame("Metrolist Cast", 460, 540) { frame ->
+            com.metrolist.shared.ui.components.CastDeviceDialog(
+                devices = PlayerState.castManager.devices.collectAsState().value,
+                state = PlayerState.castManager.state.collectAsState().value,
+                onDismiss = { EventQueue.invokeLater { frame.dispose() } },
+                onStartDiscovery = PlayerState::startCastDiscovery,
+                onStopDiscovery = PlayerState::stopCastDiscovery,
+                onDeviceClick = PlayerState::castTo,
+                onDisconnect = PlayerState::disconnectCast,
+            )
+        }
+    }
+}
+
+internal fun showFlutterLyricsTools(trackId: String) {
+    EventQueue.invokeLater {
+        if (PlayerState.currentTrack?.id != trackId) return@invokeLater
+        lyricsToolsFrame?.takeIf { it.isDisplayable }?.let {
+            it.raiseWindow()
+            return@invokeLater
+        }
+        lyricsToolsFrame = flutterFrame("Metrolist Lyrics tools", 520, 720) { frame ->
+            com.metrolist.desktop.ui.components.DesktopLyricsContent(
+                onClose = { EventQueue.invokeLater { frame.dispose() } },
+                modifier = Modifier.fillMaxSize(),
+            )
+            com.metrolist.desktop.ui.components.LyricsSearchDialogs()
+        }
+    }
+}
+
 internal fun shareFlutterLyrics(text: String) {
     if (text.isBlank()) return
     EventQueue.invokeLater {
@@ -134,6 +177,10 @@ internal fun shareFlutterLyrics(text: String) {
 internal fun closeFlutterFirstRunWindows() {
     onboardingFrame?.dispose()
     onboardingFrame = null
+    castFrame?.dispose()
+    castFrame = null
+    lyricsToolsFrame?.dispose()
+    lyricsToolsFrame = null
     lyricsFrame?.dispose()
     lyricsFrame = null
 }

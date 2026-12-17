@@ -4,6 +4,8 @@ import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:metrolist_flutter/ui/now_playing_view.dart' show TrackLink;
+import 'package:metrolist_flutter/ui/sleep_timer_dialog.dart';
+import 'package:metrolist_flutter/ui/speed_dialog.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
 
 class BottomPlayer extends StatelessWidget {
@@ -338,6 +340,45 @@ Widget _fullscreenItem(MetrolistController ctrl) => MenuItemButton(
   child: Text(_fullscreenLabel(ctrl)),
 );
 
+bool _showSleep(MetrolistController ctrl) =>
+    sleepTimerAvailable(ctrl.sleepTimer.value);
+
+bool _showSpeed(MetrolistController ctrl) => ctrl.advanced.isNotEmpty;
+
+/// [context] must outlive the menu that holds these items.
+List<Widget> _playbackItems(BuildContext context, MetrolistController ctrl) => [
+  if (ctrl.castAvailable)
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.cast_rounded, size: 18),
+      onPressed: () => ctrl.send('castDialog'),
+      child: const Text('Cast'),
+    ),
+  if (ctrl.hasDesktopSettings)
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.picture_in_picture_alt_rounded, size: 18),
+      onPressed: () => ctrl.send('miniplayer'),
+      child: const Text('Toggle miniplayer'),
+    ),
+  if (_showSleep(ctrl))
+    ValueListenableBuilder<SleepTimerState>(
+      valueListenable: ctrl.sleepTimer,
+      builder: (_, state, _) => MenuItemButton(
+        leadingIcon: Icon(
+          state.active ? Icons.bedtime_rounded : Icons.bedtime_outlined,
+          size: 18,
+        ),
+        onPressed: () => showSleepTimerDialog(context, ctrl),
+        child: Text(sleepTimerStatus(ctrl, state)),
+      ),
+    ),
+  if (_showSpeed(ctrl))
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.speed_rounded, size: 18),
+      onPressed: () => showSpeedDialog(context, ctrl),
+      child: const Text('Speed and pitch'),
+    ),
+];
+
 /// [context] must outlive the menu that holds this item.
 Widget _songOptionsItem(BuildContext context, MetrolistController ctrl) =>
     MenuItemButton(
@@ -383,12 +424,15 @@ class _TrackInfoClusterState extends State<_TrackInfoCluster> {
     final cs = Theme.of(context).colorScheme;
     final reduced = MetrolistMotion.isReducedMotion(context);
     final c = widget.ctrl;
-    final titleText = c.loading
+    final titleText = c.reconnecting
+        ? 'Reconnecting…'
+        : c.loading
         ? c.label('loading', 'Loading...')
         : (widget.hasTrack
               ? c.track.title
               : c.label('now_playing', 'Now playing'));
-    final trackIdentity = '${c.track.id}:${c.track.title}:${c.loading}';
+    final trackIdentity =
+        '${c.track.id}:${c.track.title}:${c.loading}:${c.reconnecting}';
 
     final cluster = Row(
       children: [
@@ -499,10 +543,7 @@ class _TrackInfoClusterState extends State<_TrackInfoCluster> {
                         text: c.track.artist,
                         onTap: c.track.artistId.isEmpty
                             ? null
-                            : () => c.open(
-                                'artist ${c.track.artistId}',
-                                c.track.artist,
-                              ),
+                            : () => openSongArtist(context, c, c.track),
                         style: TextStyle(
                           fontSize: widget.compactTypography ? 11.5 : 12.5,
                           color: cs.onSurfaceVariant,
@@ -731,12 +772,22 @@ class _CompactMoreMenuButton extends StatelessWidget {
   final bool compactShell;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<SleepTimerState>(
+    valueListenable: ctrl.sleepTimer,
+    builder: (context, _, _) => _menu(context),
+  );
+
+  Widget _menu(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final reduced = MetrolistMotion.isReducedMotion(context);
 
     // Menu rows are 48 tall; keep the whole menu above the docked player.
-    final rows = ctrl.track.id.isNotEmpty ? 9 : 8;
+    final rows =
+        (ctrl.track.id.isNotEmpty ? 9 : 8) +
+        (ctrl.castAvailable ? 1 : 0) +
+        (ctrl.hasDesktopSettings ? 1 : 0) +
+        (_showSleep(ctrl) ? 1 : 0) +
+        (_showSpeed(ctrl) ? 1 : 0);
 
     return MenuAnchor(
       alignmentOffset: Offset(-168, -(rows * 48.0 + 8 + 12 + 40)),
@@ -814,6 +865,7 @@ class _CompactMoreMenuButton extends StatelessWidget {
           ),
         ),
         _fullscreenItem(ctrl),
+        ..._playbackItems(context, ctrl),
         if (ctrl.track.id.isNotEmpty) _songOptionsItem(context, ctrl),
       ],
       builder: (context, menuCtrl, _) {
@@ -882,12 +934,21 @@ class _OverflowClusterMenu extends StatelessWidget {
   final bool showFullscreen;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<SleepTimerState>(
+    valueListenable: ctrl.sleepTimer,
+    builder: (context, _, _) => _menu(context),
+  );
+
+  Widget _menu(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final rows =
         (compactCluster ? (hasTrack ? 3 : 2) : 0) +
         (showFullscreen ? 1 : 0) +
-        (hasTrack ? 1 : 0);
+        (hasTrack ? 1 : 0) +
+        (ctrl.castAvailable ? 1 : 0) +
+        (ctrl.hasDesktopSettings ? 1 : 0) +
+        (_showSleep(ctrl) ? 1 : 0) +
+        (_showSpeed(ctrl) ? 1 : 0);
     return MenuAnchor(
       alignmentOffset: Offset(-140, -(rows * 48.0 + 12 + 40)),
       style: MenuStyle(
@@ -939,6 +1000,7 @@ class _OverflowClusterMenu extends StatelessWidget {
           ),
         ],
         if (showFullscreen) _fullscreenItem(ctrl),
+        ..._playbackItems(context, ctrl),
         if (hasTrack) _songOptionsItem(context, ctrl),
       ],
       builder: (context, menuCtrl, _) => ConnectedSegmentButton(
@@ -946,6 +1008,7 @@ class _OverflowClusterMenu extends StatelessWidget {
         tooltip: ctrl.label('more', 'More'),
         active:
             menuCtrl.isOpen ||
+            ctrl.sleepTimer.value.active ||
             (compactCluster && (ctrl.shuffle || ctrl.repeat != 'OFF')),
         position: 2,
         onTap: () => menuCtrl.isOpen ? menuCtrl.close() : menuCtrl.open(),

@@ -26,7 +26,7 @@ using Dict=System.Collections.Generic.Dictionary<string,object>;
 public class Test {
   static JavaScriptSerializer json = new JavaScriptSerializer(){MaxJsonLength=20000000};
   static BlockingCollection<string> inbox = new BlockingCollection<string>();
-  static Dict state, results, queue, lyrics;
+  static Dict state, results, queue, lyrics, sleep;
   static string stage = "startup";
   static int messages, advances;
   static void Log(string s){File.AppendAllText(Environment.GetEnvironmentVariable("CHECKLOG"),s+"\r\n");}
@@ -54,6 +54,7 @@ public class Test {
     }
     if(e.ContainsKey("results") && e.ContainsKey("request")) results=e;
     if(e.ContainsKey("queue")) queue=e;
+    if(e.ContainsKey("sleepTimer")) sleep=(Dict)e["sleepTimer"];
     if(e.ContainsKey("sheetLines")) lyrics=e;
     if(e.ContainsKey("failed")) throw new Exception("engine reported a failed view");
     if(e.ContainsKey("collectionError")) throw new Exception("engine reported a collection error");
@@ -151,12 +152,29 @@ public class Test {
     Until(()=>Track()==ids[0] && QueueIds().Take(3).SequenceEqual(ids.Take(3)),60,"first song and queue loaded");
     Advancing("playback");
     Check(Convert.ToDouble(state["volume"])==0,"still muted");
+    Stage("sleep timer defaults");
+    Until(()=>sleep!=null,10,"timer available");
+    Check(!(bool)sleep["active"] && Convert.ToInt32(sleep["defaultMinutes"])==15,"initial timer defaults");
+    Send("sleepTimer default 73 true true");
+    Until(()=>Convert.ToInt32(sleep["defaultMinutes"])==73 && (bool)sleep["defaultFade"] &&
+      (bool)sleep["defaultFinish"],10,"save defaults without starting");
+    Check(!(bool)sleep["active"],"saving keeps timer idle");
+    Send("sleepTimer start 1440 false false");
+    Pump(1000);
+    Check(!(bool)sleep["active"],"reject duration beyond 23h59m");
+    Send("sleepTimer start 2 true false");
+    Until(()=>(bool)sleep["active"] && (bool)sleep["fade"],10,"start with fade");
+    Send("sleepTimer cancel");
+    Until(()=>!(bool)sleep["active"] && Running(),10,"cancel keeps playing");
     Stage("sustained playback");
+    Send("sleepTimer start 1 false true");
+    Until(()=>(bool)sleep["active"] && (bool)sleep["finish"],10,"finish song when timer expires");
     int initial=advances;
     long start=Position(), previous=start;
     var elapsed=Stopwatch.StartNew();
     for(int i=0;i<60;i++){
       Pump(1000);
+      if(i==3) Check(Convert.ToInt64(sleep["remainingMs"])<59000 && Convert.ToInt64(sleep["remainingMs"])>50000,"live countdown");
       if(!Running() || Track()!=ids[0] || Position()<=previous)
         throw new Exception("playback interrupted at sample "+(i+1));
       previous=Position();
@@ -167,9 +185,16 @@ public class Test {
     Log("position advances="+(advances-initial));
     Check(advances-initial>=120,"at least two position updates per second on average");
 
+    Until(()=>(bool)sleep["endOfSong"] && Running(),10,"deadline switches to end of song");
+    Send("sleepTimer cancel");
+    Until(()=>!(bool)sleep["active"],10,"cancel end of song");
     Stage("pause");
-    Send("toggle");
-    Until(()=>!Flag("playing"),15,"paused");
+    var deadline=Stopwatch.StartNew();
+    Send("sleepTimer start 1 false false");
+    Until(()=>(bool)sleep["active"] && !(bool)sleep["finish"],10,"start one-minute timer");
+    Until(()=>!(bool)sleep["active"] && !Flag("playing"),75,"paused");
+    Log("expiry ms="+deadline.ElapsedMilliseconds);
+    Check(deadline.ElapsedMilliseconds>=59000 && deadline.ElapsedMilliseconds<65000,"timer paused at deadline");
     Pump(1500);
     long held=Position();
     Pump(3000);
@@ -185,7 +210,7 @@ public class Test {
     Stage("seek");
     long duration=Number("duration");
     Check(duration>=60000,"duration known");
-    long target=duration/2;
+    long target=duration/3;
     Send("seek "+target);
     Until(()=>Position()>=target-2000 && Position()<=target+10000,30,"seek reached "+target);
     Advancing("after seek");
@@ -214,8 +239,13 @@ public class Test {
     Until(()=>Track()==ids[1] && Position()<15000,60,"automatic advance follows queue order");
     Advancing("following song");
 
-    Send("toggle");
-    Until(()=>!Flag("playing"),15,"stopped");
+    Stage("sleep at end of song");
+    Send("sleepTimer start 0 true false");
+    Until(()=>(bool)sleep["endOfSong"] && (bool)sleep["fade"],10,"end of song with fade");
+    NearEnd();
+    Until(()=>!(bool)sleep["active"] && !Flag("playing"),40,"stopped");
+    Pump(1500);
+    Check(!Flag("playing") && Track()==ids[1],"sleep prevents automatic next song");
   }
   static void Main(){
     var watchdog=new Timer(_=>{Log("FAIL TIMEOUT watchdog at stage "+stage);Environment.Exit(1);},null,480000,Timeout.Infinite);

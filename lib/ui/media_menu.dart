@@ -1100,6 +1100,38 @@ class _MenuTileState extends State<_MenuTile> {
   }
 }
 
+Future<void> openSongArtist(
+  BuildContext context,
+  MetrolistController ctrl,
+  Song song,
+) async {
+  if (song.artistLinks.length < 2) {
+    if (song.artistId.isNotEmpty) {
+      ctrl.open(
+        'artist ${song.artistId}',
+        song.artistLinks[song.artistId] ?? song.artist,
+      );
+    }
+    return;
+  }
+  final artist = await showDialog<MapEntry<String, String>>(
+    context: context,
+    builder: (dialog) => SimpleDialog(
+      title: const Text('View artist'),
+      children: [
+        for (final entry in song.artistLinks.entries)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialog, entry),
+            child: Text(entry.value),
+          ),
+      ],
+    ),
+  );
+  if (artist != null && context.mounted) {
+    ctrl.open('artist ${artist.key}', artist.value);
+  }
+}
+
 Future<void> showSongContextMenu(
   BuildContext context,
   Offset globalPos,
@@ -1252,7 +1284,7 @@ Future<void> showSongContextMenu(
             icon: Icons.person_outline_rounded,
             title: 'View artist',
             description: song.artist.isNotEmpty ? song.artist : null,
-            onRun: () => ctrl.open('artist ${song.artistId}', song.artist),
+            onRun: () => openSongArtist(context, ctrl, song),
           ),
         if (song.albumId.isNotEmpty)
           _MenuEntry(
@@ -1370,7 +1402,7 @@ Future<void> showSongContextMenu(
           icon: Icons.playlist_add_rounded,
           title: 'Add to playlist',
           onRun: () async {
-            final chosen = await _pickPlaylist(context, ctrl);
+            final chosen = await pickPlaylist(context, ctrl);
             if (chosen != null) action('add ${chosen.id}');
           },
         ),
@@ -1385,7 +1417,7 @@ Future<void> showSongContextMenu(
   );
 }
 
-Future<PlaylistInfo?> _pickPlaylist(
+Future<PlaylistInfo?> pickPlaylist(
   BuildContext context,
   MetrolistController ctrl,
 ) {

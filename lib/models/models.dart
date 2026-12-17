@@ -8,6 +8,7 @@ class Song {
     this.album = '',
     this.state = '',
     this.artistId = '',
+    this.artistLinks = const {},
     this.albumId = '',
     this.seconds = 0,
     this.year = 0,
@@ -27,6 +28,7 @@ class Song {
   final String album;
   final String state;
   final String artistId;
+  final Map<String, String> artistLinks;
   final String albumId;
   final int seconds;
   final int year;
@@ -47,6 +49,8 @@ class Song {
       album: (j['album'] ?? '').toString(),
       state: (j['state'] ?? '').toString(),
       artistId: (j['artistId'] ?? '').toString(),
+      artistLinks:
+          (j['artistLinks'] as Map?)?.cast<String, String>() ?? const {},
       albumId: (j['albumId'] ?? '').toString(),
       seconds: (j['seconds'] is num) ? (j['seconds'] as num).toInt() : 0,
       year: (j['year'] as num?)?.toInt() ?? 0,

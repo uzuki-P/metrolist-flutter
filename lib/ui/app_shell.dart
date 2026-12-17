@@ -56,6 +56,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    widget.ctrl.queueRemoval.addListener(_removedQueue);
     widget.ctrl.queueSaveResult.addListener(_savedQueue);
     _searchFocus.addListener(_onSearchFocus);
     _sideSheetCtrl = AnimationController(
@@ -102,7 +103,9 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.ctrl != widget.ctrl) {
+      oldWidget.ctrl.queueRemoval.removeListener(_removedQueue);
       oldWidget.ctrl.queueSaveResult.removeListener(_savedQueue);
+      widget.ctrl.queueRemoval.addListener(_removedQueue);
       widget.ctrl.queueSaveResult.addListener(_savedQueue);
     }
     _syncShellAnimations(context, widget.ctrl);
@@ -110,6 +113,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    widget.ctrl.queueRemoval.removeListener(_removedQueue);
     widget.ctrl.queueSaveResult.removeListener(_savedQueue);
     _searchFocus.removeListener(_onSearchFocus);
     _suggestions.dispose();
@@ -148,6 +152,23 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   void _closeCompactSearch() {
     setState(() => _compactSearchOpen = false);
     _searchFocus.unfocus();
+  }
+
+  void _removedQueue() {
+    final ctrl = widget.ctrl;
+    final id = ctrl.queueRemoval.value;
+    if (id == null) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Removed from queue'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => ctrl.send('queueUndo $id'),
+          ),
+        ),
+      );
   }
 
   void _savedQueue() {
@@ -1521,6 +1542,7 @@ class _RightSideSheet extends StatelessWidget {
                   ),
                 ),
               ),
+              if (isLyrics) LyricsToolsButton(ctrl: ctrl),
               IconButton(
                 onPressed: ctrl.closeSheet,
                 icon: const Icon(Icons.close_rounded, size: 20),
@@ -1619,6 +1641,7 @@ class _FullPaneLyricsView extends StatelessWidget {
                 ),
               ),
             ),
+            LyricsToolsButton(ctrl: ctrl),
           ],
         ),
         const SizedBox(height: 10),

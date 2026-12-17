@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
+import 'package:metrolist_flutter/ui/sleep_timer_dialog.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
 
 /// The v14 queue: summary, queue actions and the reorderable track list.
@@ -30,6 +31,9 @@ class _QueuePanelState extends State<QueuePanel> {
   /// keyboard command.
   (int, List<Song>)? _pendingFocus;
 
+  /// Selected occurrences. Selection mode lasts while this is not empty.
+  final _selected = <int>{};
+
   MetrolistController get ctrl => widget.ctrl;
 
   int get _currentIndex =>
@@ -49,6 +53,74 @@ class _QueuePanelState extends State<QueuePanel> {
   void _remove(int key) {
     if (ctrl.queueLocked || !ctrl.queueItems.any((t) => t.key == key)) return;
     ctrl.send('queueRemove $key');
+  }
+
+  void _toggleSelected(int key) => setState(() {
+    if (!_selected.remove(key)) _selected.add(key);
+  });
+
+  void _clearSelection() => setState(_selected.clear);
+
+  void _selectAll() =>
+      setState(() => _selected.addAll(ctrl.queueItems.map((t) => t.key)));
+
+  /// Selected rows in queue order.
+  List<Song> get _selection =>
+      ctrl.queueItems.where((t) => _selected.contains(t.key)).toList();
+
+  /// One row for each selected song, for actions that apply to the song
+  /// rather than the occurrence.
+  List<Song> get _selectedSongs => {
+    for (final t in _selection)
+      if (t.id.isNotEmpty) t.id: t,
+  }.values.toList();
+
+  bool _isLiked(Song t) => t.id == ctrl.track.id ? ctrl.liked : t.liked;
+
+  String _downloadState(Song t) => ctrl.downloadStates[t.id] ?? t.state;
+
+  bool _canDownload(Song t) {
+    final state = _downloadState(t);
+    return state == 'FAILED' || (state.isEmpty && !t.cannotDownload);
+  }
+
+  void _removeSelected() {
+    if (ctrl.queueLocked) return;
+    final keys = _selection.map((song) => song.key).join(',');
+    if (keys.isNotEmpty) ctrl.send('queueRemove $keys');
+    _clearSelection();
+  }
+
+  /// Likes every selected song, or unlikes them when all are liked already.
+  void _likeSelected() {
+    final songs = _selectedSongs;
+    final like = !songs.every(_isLiked);
+    for (final t in songs) {
+      if (_isLiked(t) != like) {
+        ctrl.send('songAction ${ctrl.requestId} ${t.id} like');
+      }
+    }
+    _clearSelection();
+  }
+
+  void _downloadSelected() {
+    for (final t in _selectedSongs.where(_canDownload)) {
+      if (_downloadState(t) == 'FAILED') {
+        ctrl.retryDownload(t.id);
+      } else {
+        ctrl.send('queueDownload ${t.key}');
+      }
+    }
+    _clearSelection();
+  }
+
+  Future<void> _addSelected() async {
+    // Captured before the dialog, so a queue change cannot swap the songs.
+    final keys = _selection.map((song) => song.key).join(',');
+    final playlist = await pickPlaylist(context, ctrl);
+    if (playlist == null || !mounted) return;
+    ctrl.send('queueAddToPlaylist ${playlist.id} $keys');
+    _clearSelection();
   }
 
   /// Moves the occurrence [key] to the position [to] of the current queue.
@@ -180,6 +252,16 @@ class _QueuePanelState extends State<QueuePanel> {
         ),
       ],
       groups: [
+        if (index >= 0)
+          [
+            (
+              icon: _selected.contains(t.key)
+                  ? Icons.check_box_outline_blank_rounded
+                  : Icons.check_box_outlined,
+              title: _selected.contains(t.key) ? 'Deselect' : 'Select',
+              run: () => _toggleSelected(t.key),
+            ),
+          ],
         if (movable)
           [
             if (index > 0) ...[
@@ -220,6 +302,9 @@ class _QueuePanelState extends State<QueuePanel> {
       final current = _currentIndex;
       _extent = math.max(58, MediaQuery.textScalerOf(context).scale(36) + 18);
       if (_pendingFocus != null) _restoreFocus();
+      if (_selected.isNotEmpty) {
+        _selected.retainAll({for (final t in items) t.key});
+      }
       if (!_showedCurrent && current >= 0) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || _showedCurrent || !_scroll.hasClients) return;
@@ -231,46 +316,50 @@ class _QueuePanelState extends State<QueuePanel> {
         0,
         (sum, s) => sum + math.max(0, s.seconds),
       );
-      return Column(
+      final column = Column(
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '${items.length} ${items.length == 1 ? 'track' : 'tracks'}'
-                  ' · ${formatClock(total * 1000)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          if (_selected.isNotEmpty)
+            _selectionBar(context)
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${items.length} ${items.length == 1 ? 'track' : 'tracks'}'
+                    ' · ${formatClock(total * 1000)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Scroll to playing',
-                icon: const Icon(Icons.my_location_rounded, size: 18),
-                onPressed: current < 0 ? null : _scrollToCurrent,
-              ),
-              IconButton(
-                tooltip: 'Save queue to playlist',
-                icon: const Icon(Icons.playlist_add_rounded, size: 20),
-                onPressed: items.isEmpty ? null : _save,
-              ),
-              IconButton(
-                tooltip: 'Clear queue',
-                icon: const Icon(Icons.delete_sweep_outlined, size: 20),
-                onPressed: items.isEmpty || ctrl.queueLocked ? null : _clear,
-              ),
-              IconButton.filledTonal(
-                tooltip: ctrl.queueLocked ? 'Unlock queue' : 'Lock queue',
-                icon: Icon(
-                  ctrl.queueLocked
-                      ? Icons.lock_rounded
-                      : Icons.lock_open_rounded,
-                  size: 18,
+                SleepTimerButton(ctrl: ctrl, iconSize: 18),
+                IconButton(
+                  tooltip: 'Scroll to playing',
+                  icon: const Icon(Icons.my_location_rounded, size: 18),
+                  onPressed: current < 0 ? null : _scrollToCurrent,
                 ),
-                onPressed: () => ctrl.send('queueLock ${!ctrl.queueLocked}'),
-              ),
-            ],
-          ),
+                IconButton(
+                  tooltip: 'Save queue to playlist',
+                  icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                  onPressed: items.isEmpty ? null : _save,
+                ),
+                IconButton(
+                  tooltip: 'Clear queue',
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 20),
+                  onPressed: items.isEmpty || ctrl.queueLocked ? null : _clear,
+                ),
+                IconButton.filledTonal(
+                  tooltip: ctrl.queueLocked ? 'Unlock queue' : 'Lock queue',
+                  icon: Icon(
+                    ctrl.queueLocked
+                        ? Icons.lock_rounded
+                        : Icons.lock_open_rounded,
+                    size: 18,
+                  ),
+                  onPressed: () => ctrl.send('queueLock ${!ctrl.queueLocked}'),
+                ),
+              ],
+            ),
           const SizedBox(height: 6),
           Expanded(
             child: items.isEmpty
@@ -292,13 +381,78 @@ class _QueuePanelState extends State<QueuePanel> {
           ),
         ],
       );
+      return CallbackShortcuts(
+        bindings: {
+          if (_selected.isNotEmpty)
+            const SingleActivator(LogicalKeyboardKey.escape): _clearSelection,
+        },
+        child: column,
+      );
     },
   );
+
+  Widget _selectionBar(BuildContext context) {
+    final songs = _selectedSongs;
+    return Row(
+      children: [
+        IconButton(
+          tooltip: 'Clear selection',
+          icon: const Icon(Icons.close_rounded, size: 18),
+          onPressed: _clearSelection,
+        ),
+        Expanded(
+          child: Text(
+            '${_selected.length} selected',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Select all',
+          icon: const Icon(Icons.select_all_rounded, size: 20),
+          onPressed: _selected.length == ctrl.queueItems.length
+              ? null
+              : _selectAll,
+        ),
+        IconButton(
+          tooltip: 'Remove selected',
+          icon: const Icon(Icons.playlist_remove_rounded, size: 20),
+          onPressed: ctrl.queueLocked ? null : _removeSelected,
+        ),
+        PopupMenuButton<VoidCallback>(
+          tooltip: 'Selection actions',
+          onSelected: (run) => run(),
+          itemBuilder: (context) => [
+            PopupMenuItem(
+              value: _likeSelected,
+              enabled: songs.isNotEmpty,
+              child: Text(
+                songs.isNotEmpty && songs.every(_isLiked) ? 'Unlike' : 'Like',
+              ),
+            ),
+            PopupMenuItem(
+              value: _downloadSelected,
+              enabled: songs.any(_canDownload),
+              child: const Text('Download'),
+            ),
+            PopupMenuItem(
+              value: _addSelected,
+              enabled: songs.isNotEmpty,
+              child: const Text('Add to playlist'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 
   Widget _row(BuildContext context, int index, bool current) {
     final cs = Theme.of(context).colorScheme;
     final t = ctrl.queueItems[index];
     final radius = BorderRadius.circular(14);
+    final selecting = _selected.isNotEmpty;
+    final selected = _selected.contains(t.key);
     return CallbackShortcuts(
       key: ValueKey(t.key),
       bindings: {
@@ -311,7 +465,7 @@ class _QueuePanelState extends State<QueuePanel> {
         const SingleActivator(LogicalKeyboardKey.end, alt: true): () =>
             _moveFocused(t.key, ctrl.queueItems.length - 1),
         const SingleActivator(LogicalKeyboardKey.delete): () =>
-            _removeFocused(index),
+            selecting ? _removeSelected() : _removeFocused(index),
       },
       child: MediaMenuTarget(
         open: (point) => _menu(point, t),
@@ -324,7 +478,9 @@ class _QueuePanelState extends State<QueuePanel> {
             ),
             curve: MetrolistMotion.fastEffectsCurve,
             decoration: BoxDecoration(
-              color: current
+              color: selected
+                  ? cs.secondaryContainer
+                  : current
                   ? cs.primaryContainer.withValues(alpha: 0.55)
                   : Colors.transparent,
               borderRadius: radius,
@@ -338,8 +494,13 @@ class _QueuePanelState extends State<QueuePanel> {
                     child: InkWell(
                       focusNode: _focus.putIfAbsent(t.key, FocusNode.new),
                       borderRadius: radius,
-                      onTap: current ? ctrl.togglePlay : () => _play(t),
+                      onTap: selecting
+                          ? () => _toggleSelected(t.key)
+                          : current
+                          ? ctrl.togglePlay
+                          : () => _play(t),
                       onLongPress: () {
+                        if (selecting) return _toggleSelected(t.key);
                         final box = context.findRenderObject() as RenderBox;
                         _menu(
                           box.localToGlobal(box.size.center(Offset.zero)),
@@ -350,6 +511,21 @@ class _QueuePanelState extends State<QueuePanel> {
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         child: Row(
                           children: [
+                            if (selecting) ...[
+                              Icon(
+                                selected
+                                    ? Icons.check_box_rounded
+                                    : Icons.check_box_outline_blank_rounded,
+                                size: 20,
+                                color: selected
+                                    ? cs.primary
+                                    : cs.onSurfaceVariant,
+                                semanticLabel: selected
+                                    ? 'Selected'
+                                    : 'Not selected',
+                              ),
+                              const SizedBox(width: 8),
+                            ],
                             MetrolistArtwork(url: t.art, size: 40, radius: 8),
                             const SizedBox(width: 10),
                             Expanded(
@@ -396,7 +572,7 @@ class _QueuePanelState extends State<QueuePanel> {
                       ),
                     ),
                   ),
-                  if (!ctrl.queueLocked) ...[
+                  if (!ctrl.queueLocked && !selecting) ...[
                     IconButton(
                       tooltip: 'Remove from queue',
                       visualDensity: VisualDensity.compact,

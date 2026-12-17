@@ -1,4 +1,4 @@
-"""Adapt only the outer v14 overlays in the disposable engine checkout."""
+"""Adapt v14 desktop integration in the disposable engine checkout."""
 from pathlib import Path
 import sys
 
@@ -103,3 +103,9 @@ replace(root / 'state/content/HomeState.kt', '    fun refetchSongMetadata(song: 
         '''    fun updateFlutterMetadata(song: SongItem) = homeViewModel.updateSongMetadata(song)
 
     fun refetchSongMetadata(song: SongItem) {''')
+
+# Flutter polls the timer through IPC without a Compose window or a Flow subscriber.
+# Keep v14's deadline and gain logic, but publish countdown updates while active.
+replace(root / 'state/playback/SleepTimerDeadline.kt',
+        'if (visible || untilFade == 0L)',
+        'if (visible || untilFade == 0L || !System.getenv("METROLIST_MYGO").isNullOrBlank())')

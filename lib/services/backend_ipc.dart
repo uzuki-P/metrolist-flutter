@@ -9,6 +9,44 @@ import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/prefs_store.dart';
 import 'package:metrolist_flutter/theme/metrolist_theme.dart';
 
+class SleepTimerState {
+  const SleepTimerState({
+    this.active = false,
+    this.endOfSong = false,
+    this.finish = false,
+    this.fade = false,
+    this.live = false,
+    this.guest = false,
+    this.defaultFinish = false,
+    this.defaultFade = false,
+    this.remainingMs = 0,
+    this.defaultMinutes = 15,
+  });
+  final bool active;
+  final bool endOfSong;
+  final bool finish;
+  final bool fade;
+  final bool live;
+  final bool guest;
+  final bool defaultFinish;
+  final bool defaultFade;
+  final int remainingMs;
+  final int defaultMinutes;
+  factory SleepTimerState.fromJson(Map<String, dynamic> data) =>
+      SleepTimerState(
+        active: data['active'] == true,
+        endOfSong: data['endOfSong'] == true,
+        finish: data['finish'] == true,
+        fade: data['fade'] == true,
+        live: data['live'] == true,
+        guest: data['guest'] == true,
+        defaultFinish: data['defaultFinish'] == true,
+        defaultFade: data['defaultFade'] == true,
+        remainingMs: data['remainingMs'] as int? ?? 0,
+        defaultMinutes: (data['defaultMinutes'] as int? ?? 15).clamp(1, 1439),
+      );
+}
+
 class NavEntry {
   const NavEntry(this.path, this.title);
   final String path;
@@ -93,11 +131,33 @@ class MetrolistController extends ChangeNotifier {
   Song track = const Song();
   bool playing = false;
   bool loading = false;
+  bool reconnecting = false;
+  bool castAvailable = false;
   bool liked = false;
   bool shuffle = false;
   bool autoplay = false;
+  final sleepTimer = ValueNotifier(const SleepTimerState());
+
+  void setSleepTimer(
+    int minutes, {
+    required bool fade,
+    required bool finish,
+    bool saveDefault = false,
+  }) {
+    final timer = sleepTimer.value;
+    if (timer.guest || minutes < 0 || minutes > 1439) return;
+    if (minutes == 0 && (saveDefault || timer.live)) return;
+    final action = saveDefault ? 'default' : 'start';
+    send('sleepTimer $action $minutes $fade $finish');
+  }
+
+  void cancelSleepTimer() {
+    send('sleepTimer cancel');
+  }
+
   bool queueLocked = true;
   bool fullscreen = false;
+  final queueRemoval = ValueNotifier<int?>(null);
   final queueSaveResult = ValueNotifier<bool?>(null);
 
   Future<void> toggleFullscreen() async {
@@ -1216,6 +1276,10 @@ class MetrolistController extends ChangeNotifier {
   void handleEvent(Map<String, dynamic> event) => _handleEvent(event);
 
   void _handleEvent(Map<String, dynamic> e) {
+    if (e['sleepTimer'] case final Map<String, dynamic> timer) {
+      sleepTimer.value = SleepTimerState.fromJson(timer);
+      return;
+    }
     if (e['requestLogin'] == true) {
       signIn();
       return;
@@ -1273,6 +1337,10 @@ class MetrolistController extends ChangeNotifier {
           ? 'Backup saved.'
           : 'Backup operation failed. Check the archive and file permissions.';
       notifyListeners();
+      return;
+    }
+    if (e['queueRemoved'] case final int id) {
+      queueRemoval.value = id;
       return;
     }
     if (e['queueSaved'] is bool) {
@@ -1529,6 +1597,8 @@ class MetrolistController extends ChangeNotifier {
     }
     playing = e['playing'] == true;
     loading = e['loading'] == true;
+    reconnecting = e['reconnecting'] == true;
+    castAvailable = e['castAvailable'] == true;
     error = (e['error'] ?? '').toString();
     liked = e['liked'] == true;
     shuffle = e['shuffle'] == true;
@@ -1572,7 +1642,12 @@ class MetrolistController extends ChangeNotifier {
       if (key == 'track' &&
           value is Map<String, dynamic> &&
           prior is Map<String, dynamic> &&
-          mapEquals(value, prior)) {
+          value.length == prior.length &&
+          value.keys.every(
+            (k) => k == 'artistLinks'
+                ? mapEquals(value[k] as Map?, prior[k] as Map?)
+                : value[k] == prior[k],
+          )) {
         continue;
       }
       return false;
@@ -1644,6 +1719,8 @@ class MetrolistController extends ChangeNotifier {
     if (candidates != null && !candidates.isCompleted) {
       candidates.complete(const []);
     }
+    sleepTimer.dispose();
+    queueRemoval.dispose();
     queueSaveResult.dispose();
     activeLyric.dispose();
     progress.dispose();

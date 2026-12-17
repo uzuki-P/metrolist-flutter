@@ -226,9 +226,13 @@ public class Test {
       var movedPlaylist=List(View(28,"playlist "+duplicateList),"results").Cast<Dict>().ToList();
       Check(Id(movedPlaylist[0])==Id(restored.ElementAt(1)) && movedPlaylist[1]["addedAt"].Equals(restored.First()["addedAt"]),"reorder keeps insertion keys");
       Send("queueRemove "+duplicates[2]["key"]);
+      var undo=Wait("queueRemoved",null)["queueRemoved"];
       var afterRemove=List(View(27,"queue"),"queue").Cast<Dict>().ToArray();
       Check(afterRemove[0]["key"].Equals(duplicates[0]["key"]) &&
           !afterRemove.Any(x=>x["key"].Equals(duplicates[2]["key"])),"only requested duplicate removed");
+      Send("queueUndo "+undo);
+      var undone=List(View(29,"queue"),"queue").Cast<Dict>();
+      Check(undone.Select(Id).SequenceEqual(duplicates.Select(Id)),"undo restores duplicate order");
       Send("queueClear");
       Log("DONE");
     }catch(Exception ex){Log("FAIL "+ex.ToString());}

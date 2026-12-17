@@ -13,6 +13,23 @@ import 'package:metrolist_flutter/ui/motion.dart';
 part 'media_menu.dart';
 part 'song_actions.dart';
 
+class LyricsToolsButton extends StatelessWidget {
+  const LyricsToolsButton({super.key, required this.ctrl});
+  final MetrolistController ctrl;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!ctrl.hasDesktopSettings || ctrl.track.id.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return IconButton(
+      tooltip: 'Lyrics tools',
+      icon: const Icon(Icons.tune_rounded, size: 20),
+      onPressed: () => ctrl.send('lyricsTools ${ctrl.track.id}'),
+    );
+  }
+}
+
 class MetrolistArtwork extends StatelessWidget {
   const MetrolistArtwork({
     super.key,

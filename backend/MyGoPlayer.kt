@@ -35,6 +35,7 @@ import java.util.zip.ZipFile
 import com.metrolist.shared.model.refetchSongMetadata
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.playback.SleepTimerDefaults
 import com.metrolist.shared.settings.desktopDefaultOpenTab
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.SongLikeState
@@ -65,7 +66,10 @@ private fun SongItem.renderSummary(key: Long, listeningMs: Long) =
         put("art", thumbnail.orEmpty())
         put("album", album?.name.orEmpty())
         put("albumId", album?.id.orEmpty())
-        put("artistId", artists.firstOrNull()?.id.orEmpty())
+        put("artistId", artists.firstNotNullOfOrNull { it.id?.takeIf(String::isNotBlank) }.orEmpty())
+        if (artists.size > 1) put("artistLinks", buildJsonObject {
+            artists.forEach { artist -> artist.id?.takeIf(String::isNotBlank)?.let { put(it, artist.name) } }
+        })
         put("seconds", duration ?: 0L)
         year?.let { put("year", it) }
         trackNumber?.let { put("trackNumber", it) }
@@ -91,6 +95,42 @@ private suspend fun restoreAccount(path: String) {
     require(AuthManager().validateAndSaveCredentials(cookie, fields["visitorData"].orEmpty(), fields["dataSyncId"].orEmpty(), fields["innerTubeAuthUser"].orEmpty()))
     YouTubeSessionState.dismissExpiredSessionNotice()
     AuthState.loadSession()
+}
+
+private fun updateSleepTimer(arg: String) {
+    if (arg == "cancel") {
+        PlayerState.clearSleepTimer()
+        return
+    }
+    if (PlayerState.isListenTogetherGuest()) return
+    val fields = arg.split(' ')
+    if (fields.size != 4) return
+    val (action, duration, fading, finishing) = fields
+    val minutes = duration.toIntOrNull()?.takeIf { it in 0..1439 } ?: return
+    val fade = fading.toBooleanStrictOrNull() ?: return
+    val finish = finishing.toBooleanStrictOrNull() ?: return
+    when (action) {
+        "default" -> if (minutes > 0) Settings.shared.sleepTimerDefaults = SleepTimerDefaults(minutes, finish, fade)
+        "start" -> {
+            val end = minutes == 0
+            if (end && (PlayerState.currentTrack == null || PlayerState.isLiveStream)) return
+            PlayerState.startSleepTimer(minutes * 60_000L, end, fade, finish && !end && !PlayerState.isLiveStream)
+        }
+    }
+}
+
+private fun sleepTimerSnapshot() = buildJsonObject {
+    val defaults = Settings.shared.sleepTimerDefaults
+    put("active", PlayerState.sleepTimerEnabled)
+    put("remainingMs", PlayerState.sleepTimerTimeLeftMs.value)
+    put("endOfSong", PlayerState.sleepTimerStopAfterCurrentSong)
+    put("finish", PlayerState.sleepTimerFinishCurrentSong)
+    put("fade", PlayerState.sleepTimerFadeOut)
+    put("live", PlayerState.isLiveStream)
+    put("guest", PlayerState.isListenTogetherGuest())
+    put("defaultMinutes", defaults.durationMinutes)
+    put("defaultFade", defaults.fadeOut)
+    put("defaultFinish", defaults.finishCurrentSong)
 }
 
 // The child owns the window. Only display metadata and transport commands cross the pipes.
@@ -287,7 +327,9 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
     output.send(results())
     val settingsWindow = FlutterSettings(database) { output.trySend(it) }
     var settingsReady = false
-    var floatingLyrics: Job? = null
+    var playerWindows: Job? = null
+    var undoRemoval: com.metrolist.shared.playback.QueueRemoval? = null
+    var removalId = 0L
     val updates = launch {
         var previous = ""
         var lastStates: Any? = null
@@ -296,6 +338,8 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
         var lastTitles: Any? = null
         var snapshotRequest = -1
         var lastQueue: Any? = null
+        var lastLikes: Set<String>? = null
+        var lastTimer: JsonObject? = null
         var lastLyrics: Any? = null
         var requestedLyrics: String? = null
         while (isActive) {
@@ -342,7 +386,9 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
             val queue = PlayerState.queue.state.value
             val track = PlayerState.currentTrack
             val wantQueue = mode == "queue" || sideSheet == "queue"
-            if (wantQueue && lastQueue !== queue.entries) {
+            val likes = SongLikeState.likedSongIds.value
+            if (wantQueue && (lastQueue !== queue.entries || lastLikes !== likes)) {
+                lastLikes = likes
                 lastQueue = queue.entries
                 output.send(buildJsonObject {
                     if (mode == "queue") {
@@ -386,18 +432,31 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                 lastLyrics = null
                 requestedLyrics = null
             }
+            val timer = sleepTimerSnapshot()
+            if (lastTimer != timer) {
+                output.send(buildJsonObject { put("sleepTimer", timer) }.toString())
+                lastTimer = timer
+            }
             if (settingsReady) settingsWindow.publish()
-            if (Settings.shared.floatingLyricsEnabled && floatingLyrics == null) {
-                floatingLyrics = launch { awaitApplication { FloatingLyricsWindow() } }
-            } else if (!Settings.shared.floatingLyricsEnabled && floatingLyrics != null) {
-                floatingLyrics?.cancel()
-                floatingLyrics = null
+            val showWindows = Settings.shared.floatingLyricsEnabled || PlayerState.showMiniplayer
+            if (showWindows && playerWindows == null) {
+                playerWindows = launch {
+                    awaitApplication {
+                        FloatingLyricsWindow()
+                        com.metrolist.desktop.ui.components.MiniplayerWindow()
+                    }
+                }
+            } else if (!showWindows && playerWindows != null) {
+                playerWindows?.cancel()
+                playerWindows = null
             }
             val state = buildJsonObject {
                 track?.let { put("track", it.summary(queue.entries.getOrNull(queue.currentIndex)?.key ?: -1)) }
                 put("liked", track != null && SongLikeState.isLiked(track.id))
                 put("playing", PlayerState.isPlaying)
                 put("loading", PlayerState.isPlaybackLoading)
+                put("reconnecting", PlayerState.isReconnecting)
+                put("castAvailable", Settings.shared.castEnabled && Settings.shared.showPlayerCastButton && !PlayerState.isListenTogetherGuest())
                 // The cached position updates only once per second without a visible Compose window.
                 put("position", PlayerState.player.currentPlaybackPositionMs())
                 put("duration", PlayerState.player.duration.value)
@@ -447,6 +506,9 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     }
                     "preferencesReady" -> settingsReady = true
                     "onboarding" -> showFlutterOnboarding { output.trySend("""{"requestLogin":true}""") }
+                    "castDialog" -> if (Settings.shared.castEnabled && !PlayerState.isListenTogetherGuest()) showFlutterCast()
+                    "miniplayer" -> PlayerState.showMiniplayer = !PlayerState.showMiniplayer
+                    "lyricsTools" -> showFlutterLyricsTools(arg)
                     "shareLyrics" -> {
                         val payload = runCatching { Json.parseToJsonElement(arg).jsonObject }.getOrNull() ?: continue
                         if (payload["id"]?.jsonPrimitive?.content == PlayerState.currentTrack?.id) {
@@ -1083,7 +1145,43 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                             output.send(buildJsonObject { put("queueSaved", saved) }.toString())
                         }
                     }
-                    "queueRemove" -> if (!Settings.shared.isQueueLocked) arg.toLongOrNull()?.let { PlayerState.removeQueueOccurrence(it) }
+                    "queueRemove" -> if (!Settings.shared.isQueueLocked) {
+                        val snapshot = PlayerState.queue.snapshots.value
+                        val keys = arg.split(',').map { it.toLongOrNull() }.toSet()
+                        val entries = PlayerState.queue.state.value.entries
+                        val indices = entries.indices.filterTo(mutableSetOf()) { entries[it].key in keys }
+                        if (indices.size != keys.size) continue
+                        undoRemoval = PlayerState.removeQueueItems(indices, snapshot) ?: continue
+                        removalId++
+                        output.send(buildJsonObject { put("queueRemoved", removalId) }.toString())
+                    }
+                    "queueUndo" -> if (!Settings.shared.isQueueLocked && arg.toLongOrNull() == removalId) {
+                        val removal = undoRemoval ?: continue
+                        undoRemoval = null
+                        PlayerState.restoreQueueItems(removal)
+                    }
+                    "queueAddToPlaylist" -> {
+                        val playlist = playlists.firstOrNull { it.id == arg.substringBefore(' ') && it.isEditable } ?: continue
+                        val keys = arg.substringAfter(' ').split(',').map { it.toLongOrNull() }.toSet()
+                        val selected = PlayerState.queue.state.value.entries.filter { it.key in keys }
+                        if (selected.size != keys.size) continue
+                        val originalRequest = request
+                        launch {
+                            val success = withContext(Dispatchers.IO) {
+                                val repository = GlobalYouTubeRepository.instance
+                                selected.distinctBy { it.song.id }.all {
+                                    addSongToStoredPlaylist(database, repository, playlist.id, it.song).isSuccess
+                                }
+                            }
+                            publishPlaylists()
+                            output.send(buildJsonObject {
+                                put("playlistChanged", playlist.id)
+                                put("success", success)
+                                put("request", originalRequest)
+                                put("removed", false)
+                            }.toString())
+                        }
+                    }
                     "queueLock" -> Settings.shared.isQueueLocked = arg == "true"
                     "move" -> if (!Settings.shared.isQueueLocked) {
                         val from = arg.substringBefore(' ').toLongOrNull() ?: continue
@@ -1117,6 +1215,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     "repeat" -> PlayerState.cycleRepeatMode()
                     "autoplay" -> Settings.shared.autoLoadMore = !Settings.shared.autoLoadMore
                     "volume" -> arg.toFloatOrNull()?.let { PlayerState.setVolumeLevel(it) }
+                    "sleepTimer" -> updateSleepTimer(arg)
                     "toggle" -> PlayerState.togglePlay()
                     "next" -> PlayerState.skipNext()
                     "previous" -> PlayerState.skipPrevious()
@@ -1125,7 +1224,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
             }
         }
     } finally {
-        floatingLyrics?.cancel()
+        playerWindows?.cancel()
         FlutterVideo.close()
         settingsWindow.close()
         closeFlutterFirstRunWindows()

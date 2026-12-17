@@ -2,7 +2,7 @@
 
 See [Phase 6 history, statistics and settings](PHASE_6.md), [Phase 7 performance results](PHASE_7.md) and [feature parity](FEATURE_PARITY.md) for current behavior and the Windows checklist.
 
-See [Phase 8](PHASE_8.md) and [Phases 9 through 12](PHASES_9_12.md) for the latest Windows checks.
+See [Phase 8](PHASE_8.md) and [Phases 9 through 12](PHASES_9_12.md) for earlier Windows checks. [Phase 13](PHASE_13.md) records the desktop audit before the [Phase 14 player changes](PHASE_14.md).
 
 ## Remaining checks
 
@@ -12,4 +12,4 @@ See [Phase 8](PHASE_8.md) and [Phases 9 through 12](PHASES_9_12.md) for the late
 
 ## Scope
 
-Defer video playback and interactive account login. Use an original Metrolist backup for account restoration. Exclude Last.fm and other scrobblers, Discord integration, upload management, additional interface languages, podcasts, and device pairing. Existing controls may still be available.
+Defer video playback and interactive account login. Use an original Metrolist backup for account restoration. Exclude Last.fm and other scrobblers, Discord integration, upload management, additional interface languages, podcasts, device pairing, equalizer, font management and font installation. Existing controls may still be available.

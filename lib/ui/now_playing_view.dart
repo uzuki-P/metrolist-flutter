@@ -7,6 +7,8 @@ import 'package:metrolist_flutter/models/models.dart';
 import 'package:metrolist_flutter/services/backend_ipc.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
 import 'package:metrolist_flutter/ui/queue_panel.dart';
+import 'package:metrolist_flutter/ui/sleep_timer_dialog.dart';
+import 'package:metrolist_flutter/ui/speed_dialog.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
 
 class NowPlayingView extends StatefulWidget {
@@ -173,6 +175,14 @@ class _NowPlayingViewState extends State<NowPlayingView>
                   ),
           ),
         ),
+        if (c.sideSheet == 'lyrics') LyricsToolsButton(ctrl: c),
+        SleepTimerButton(ctrl: c),
+        if (c.advanced.isNotEmpty)
+          IconButton(
+            onPressed: () => showSpeedDialog(context, c),
+            icon: const Icon(Icons.speed_rounded),
+            tooltip: 'Speed and pitch',
+          ),
         IconButton(
           onPressed: c.toggleCaption,
           isSelected: c.showCaption,
@@ -605,10 +615,7 @@ class _NowPlayingControls extends StatelessWidget {
                         text: ctrl.track.artist,
                         onTap: ctrl.track.artistId.isEmpty
                             ? null
-                            : () => ctrl.open(
-                                'artist ${ctrl.track.artistId}',
-                                ctrl.track.artist,
-                              ),
+                            : () => openSongArtist(context, ctrl, ctrl.track),
                         style: TextStyle(
                           fontSize: isWide ? 15 : 14,
                           color: cs.onSurfaceVariant,
