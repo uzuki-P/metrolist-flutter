@@ -396,7 +396,8 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                 put("liked", track != null && SongLikeState.isLiked(track.id))
                 put("playing", PlayerState.isPlaying)
                 put("loading", PlayerState.isPlaybackLoading)
-                put("position", PlayerState.player.currentPosition.value)
+                // The cached position updates only once per second without a visible Compose window.
+                put("position", PlayerState.player.currentPlaybackPositionMs())
                 put("duration", PlayerState.player.duration.value)
                 put("volume", PlayerState.volume)
                 put("shuffle", PlayerState.shuffleEnabled)

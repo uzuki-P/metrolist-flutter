@@ -1,0 +1,70 @@
+stage startup
+PASS engine ready
+PASS signed out
+PASS fresh profile is idle
+PASS player muted
+stage search
+PASS search results
+PASS four distinct search results
+stage play
+PASS first song and queue loaded
+PASS playback started
+playback samples ms=663,1673,2673,3433,4433 wall=4018
+PASS playback position advances every sample
+PASS playback advances near real time
+PASS still muted
+stage sustained playback
+sustained ms=60600 wall=60447
+PASS one minute of continuous playback
+position advances=241
+PASS at least two position updates per second on average
+stage pause
+PASS paused
+paused ms=65183,65183
+PASS paused position stationary
+stage resume
+PASS resumed
+PASS resume keeps position
+PASS resume started
+resume samples ms=65353,66363,67373,68373,69373 wall=4024
+PASS resume position advances every sample
+PASS resume advances near real time
+stage seek
+PASS duration known
+PASS seek reached 116860
+PASS after seek started
+after seek samples ms=116974,117974,118984,119984,120994 wall=4028
+PASS after seek position advances every sample
+PASS after seek advances near real time
+PASS position continues from seek target
+stage lyrics
+INFO timed lyric lines=95 active line@ms=49@122774,50@125794,51@127294,52@131074
+stage play next
+PASS play next inserted after current
+stage next
+PASS next selects queued song
+PASS next song started
+next song samples ms=680,1680,2690,3700,4700 wall=4025
+PASS next song position advances every sample
+PASS next song advances near real time
+stage repeat one
+PASS repeat ALL
+PASS repeat ONE
+PASS track duration available
+PASS playing near end
+PASS same song restarted
+PASS repeat started
+repeat samples ms=540,1540,2550,3550,4560 wall=4020
+PASS repeat position advances every sample
+PASS repeat advances near real time
+PASS repeat OFF
+stage automatic advance
+PASS track duration available
+PASS playing near end
+PASS automatic advance follows queue order
+PASS following song started
+following song samples ms=590,1600,2600,3610,4360 wall=4016
+PASS following song position advances every sample
+PASS following song advances near real time
+PASS stopped
+DONE
