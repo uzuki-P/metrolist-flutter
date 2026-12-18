@@ -59,7 +59,7 @@ class _ShelfHeading extends StatelessWidget {
     void browse() => _openShelf(context, ctrl, shelf);
     return Row(
       children: [
-        Flexible(
+        Expanded(
           child: InkWell(
             onTap: browse,
             borderRadius: BorderRadius.circular(12),
@@ -70,8 +70,9 @@ class _ShelfHeading extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 28,
+                  height: 36 / 28,
+                  fontWeight: FontWeight.w500,
                   color: cs.primary,
                 ),
               ),
@@ -91,7 +92,7 @@ class _ShelfHeading extends StatelessWidget {
           ),
         ),
         if ((shuffle || shelf.action == 'PLAY_ALL') && keys.isNotEmpty) ...[
-          const Spacer(),
+          const SizedBox(width: 8),
           FilledButton.tonalIcon(
             onPressed: () => ctrl.send(
               'collection ${ctrl.requestId} ${shuffle ? 'shuffle' : 'play'} shelf ${keys.join(',')}',
@@ -274,7 +275,7 @@ class _ChipRow extends StatefulWidget {
   State<_ChipRow> createState() => _ChipRowState();
 }
 
-class _ChipRowState extends State<_ChipRow> {
+mixin _ShelfPaging<T extends StatefulWidget> on State<T> {
   final _scroll = ScrollController();
   bool _back = false;
   bool _forward = false;
@@ -314,7 +315,9 @@ class _ChipRowState extends State<_ChipRow> {
       );
     }
   }
+}
 
+class _ChipRowState extends State<_ChipRow> with _ShelfPaging<_ChipRow> {
   @override
   Widget build(BuildContext context) {
     final overflow = _back || _forward;

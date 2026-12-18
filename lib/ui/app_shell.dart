@@ -494,9 +494,9 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                 Expanded(
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(
-                      8,
+                      useBottomNav ? 8 : 3,
                       4,
-                      useBottomNav ? 8 : 12,
+                      8,
                       0,
                     ),
                     child: Row(
@@ -510,7 +510,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                             narrowRail: narrowRail,
                             reduced: reduced,
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 12),
                         ],
                         // Primary workspace + docked or modal overlay side sheet
                         Expanded(
@@ -593,7 +593,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     return SizedBox(
       height: 54,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 14, 4),
+        padding: const EdgeInsets.fromLTRB(8, 0, 12, 2),
         child: Row(
           children: [
             IconButton(
@@ -626,159 +626,170 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                   return FadeTransition(opacity: anim, child: child);
                 },
                 child: showInlineSearch
-                    ? Center(
+                    ? Padding(
+                        padding: EdgeInsets.only(
+                          right: layout.isExpandedOrWider ? 210 : 0,
+                        ),
                         key: const ValueKey<String>('search_pill'),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 480),
-                          child: SearchSuggestionsAnchor(
-                            suggestions: _suggestions,
-                            focusNode: _searchFocus,
-                            onSelected: _submitSearch,
-                            child: Container(
-                              height: 38,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                              ),
-                              decoration: BoxDecoration(
-                                color: cs.surfaceContainerHigh,
-                                borderRadius: BorderRadius.circular(19),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.search_rounded,
-                                    size: 18,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: SearchKeys(
-                                      suggestions: _suggestions,
-                                      text: _searchCtrl,
-                                      onFill: _onSearchChanged,
-                                      child: TextField(
-                                        controller: _searchCtrl,
-                                        focusNode: _searchFocus,
-                                        onTap: () =>
-                                            _suggestions.open(_searchCtrl.text),
-                                        onChanged: _onSearchChanged,
-                                        onSubmitted: (value) => _submitSearch(
-                                          _suggestions.selectedText ?? value,
-                                        ),
-                                        style: const TextStyle(fontSize: 14),
-                                        decoration: InputDecoration(
-                                          hintText: c.label(
-                                            'search_music',
-                                            'Search music...',
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: layout.width < 1200 ? 280 : 420,
+                            ),
+                            child: SearchSuggestionsAnchor(
+                              suggestions: _suggestions,
+                              focusNode: _searchFocus,
+                              onSelected: _submitSearch,
+                              child: Container(
+                                height: 38,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: cs.surfaceContainerHigh,
+                                  borderRadius: BorderRadius.circular(19),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.search_rounded,
+                                      size: 18,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: SearchKeys(
+                                        suggestions: _suggestions,
+                                        text: _searchCtrl,
+                                        onFill: _onSearchChanged,
+                                        child: TextField(
+                                          controller: _searchCtrl,
+                                          focusNode: _searchFocus,
+                                          onTap: () => _suggestions.open(
+                                            _searchCtrl.text,
                                           ),
-                                          hintStyle: TextStyle(
-                                            color: cs.onSurfaceVariant,
+                                          onChanged: _onSearchChanged,
+                                          onSubmitted: (value) => _submitSearch(
+                                            _suggestions.selectedText ?? value,
                                           ),
-                                          isDense: true,
-                                          border: InputBorder.none,
+                                          style: const TextStyle(fontSize: 14),
+                                          decoration: InputDecoration(
+                                            hintText: c.label(
+                                              'search_music',
+                                              'Search music...',
+                                            ),
+                                            hintStyle: TextStyle(
+                                              color: cs.onSurfaceVariant,
+                                            ),
+                                            isDense: true,
+                                            border: InputBorder.none,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                  ListenableBuilder(
-                                    listenable: _searchCtrl,
-                                    builder: (context, _) => Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (_searchCtrl.text.isEmpty &&
-                                            !c.hideRecent &&
-                                            c.searchHistory.isNotEmpty)
-                                          PopupMenuButton<int>(
-                                            tooltip: c.label(
-                                              'recent_searches',
-                                              'Recent searches',
-                                            ),
-                                            icon: const Icon(
-                                              Icons.history_rounded,
-                                              size: 18,
-                                            ),
-                                            onSelected: (index) {
-                                              if (index < 0) {
-                                                c.clearSearchHistory();
-                                              } else {
-                                                _searchFocus.unfocus();
-                                                c.submitSearch(
-                                                  c.searchHistory[index],
-                                                );
-                                              }
-                                            },
-                                            itemBuilder: (_) => [
-                                              for (final (i, query)
-                                                  in c.searchHistory.indexed)
-                                                PopupMenuItem(
-                                                  value: i,
+                                    ListenableBuilder(
+                                      listenable: _searchCtrl,
+                                      builder: (context, _) => Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (_searchCtrl.text.isEmpty &&
+                                              !c.hideRecent &&
+                                              c.searchHistory.isNotEmpty)
+                                            PopupMenuButton<int>(
+                                              tooltip: c.label(
+                                                'recent_searches',
+                                                'Recent searches',
+                                              ),
+                                              icon: const Icon(
+                                                Icons.history_rounded,
+                                                size: 18,
+                                              ),
+                                              onSelected: (index) {
+                                                if (index < 0) {
+                                                  c.clearSearchHistory();
+                                                } else {
+                                                  _searchFocus.unfocus();
+                                                  c.submitSearch(
+                                                    c.searchHistory[index],
+                                                  );
+                                                }
+                                              },
+                                              itemBuilder: (_) => [
+                                                for (final (i, query)
+                                                    in c.searchHistory.indexed)
+                                                  PopupMenuItem(
+                                                    value: i,
+                                                    child: Text(
+                                                      query,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                  ),
+                                                const PopupMenuDivider(),
+                                                const PopupMenuItem(
+                                                  value: -1,
                                                   child: Text(
-                                                    query,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
+                                                    'Clear recent searches',
                                                   ),
                                                 ),
-                                              const PopupMenuDivider(),
-                                              const PopupMenuItem(
-                                                value: -1,
-                                                child: Text(
-                                                  'Clear recent searches',
+                                              ],
+                                            ),
+                                          if (_searchCtrl.text.isNotEmpty ||
+                                              _compactSearchOpen)
+                                            IconButton(
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              iconSize: 16,
+                                              onPressed: () {
+                                                if (_searchCtrl
+                                                    .text
+                                                    .isNotEmpty) {
+                                                  _searchCtrl.clear();
+                                                  _suggestions.update('');
+                                                  c.setQuery('');
+                                                  if (c.route.startsWith(
+                                                    'search ',
+                                                  )) {
+                                                    c.leaveSearch();
+                                                  }
+                                                } else {
+                                                  setState(
+                                                    () => _compactSearchOpen =
+                                                        false,
+                                                  );
+                                                  _searchFocus.unfocus();
+                                                }
+                                              },
+                                              icon: const Icon(
+                                                Icons.close_rounded,
+                                              ),
+                                            )
+                                          else if (!hideSearch)
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 8,
+                                                    vertical: 2,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: cs.surfaceContainer,
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
+                                              ),
+                                              child: Text(
+                                                'Ctrl+K',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: cs.onSurfaceVariant,
                                                 ),
                                               ),
-                                            ],
-                                          ),
-                                        if (_searchCtrl.text.isNotEmpty ||
-                                            _compactSearchOpen)
-                                          IconButton(
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            iconSize: 16,
-                                            onPressed: () {
-                                              if (_searchCtrl.text.isNotEmpty) {
-                                                _searchCtrl.clear();
-                                                _suggestions.update('');
-                                                c.setQuery('');
-                                                if (c.route.startsWith(
-                                                  'search ',
-                                                )) {
-                                                  c.leaveSearch();
-                                                }
-                                              } else {
-                                                setState(
-                                                  () => _compactSearchOpen =
-                                                      false,
-                                                );
-                                                _searchFocus.unfocus();
-                                              }
-                                            },
-                                            icon: const Icon(
-                                              Icons.close_rounded,
                                             ),
-                                          )
-                                        else if (!hideSearch)
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: cs.surfaceContainer,
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                            ),
-                                            child: Text(
-                                              'Ctrl+K',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: cs.onSurfaceVariant,
-                                              ),
-                                            ),
-                                          ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -888,12 +899,21 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                   ),
                 ],
               ],
-              child: CircleAvatar(
-                radius: 17,
-                backgroundColor: cs.primaryContainer,
-                foregroundColor: cs.onPrimaryContainer,
-                child: const Icon(Icons.person_rounded, size: 19),
-              ),
+              child: !c.signedIn
+                  ? SizedBox.square(
+                      dimension: 40,
+                      child: Icon(
+                        Icons.account_circle_outlined,
+                        color: cs.onSurfaceVariant,
+                        size: 24,
+                      ),
+                    )
+                  : CircleAvatar(
+                      radius: 17,
+                      backgroundColor: cs.primaryContainer,
+                      foregroundColor: cs.onPrimaryContainer,
+                      child: const Icon(Icons.person_rounded, size: 19),
+                    ),
             ),
           ],
         ),
@@ -920,7 +940,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
       child: Column(
         children: [
           SizedBox(
-            height: 44,
+            height: 40,
             child: Row(
               mainAxisAlignment: narrowRail
                   ? MainAxisAlignment.center
@@ -961,6 +981,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
               ],
             ),
           ),
+          if (narrowRail) const SizedBox(height: 46),
           if (narrowRail)
             Expanded(
               child: NavigationRail(
@@ -983,7 +1004,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                   NavigationRailDestination(
                     icon: Icon(Icons.history_rounded),
                     selectedIcon: Icon(Icons.history_rounded),
-                    label: Text(c.label('history', 'History')),
+                    label: const Text('History'),
                   ),
                   NavigationRailDestination(
                     icon: Icon(Icons.show_chart_rounded),
@@ -1114,9 +1135,9 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                     ),
                     clipBehavior: Clip.antiAlias,
                     padding: EdgeInsets.fromLTRB(
-                      compact ? 14 : 20,
-                      16,
-                      compact ? 14 : 20,
+                      compact ? 14 : 24,
+                      compact ? 16 : 24,
+                      compact ? 14 : 24,
                       12,
                     ),
                     child: AnimatedSwitcher(

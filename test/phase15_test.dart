@@ -73,6 +73,26 @@ void main() {
     expect(find.byTooltip('Scroll chips right'), findsNothing);
   });
 
+  testWidgets('Speed dial pages in both directions at desktop tile size', (
+    tester,
+  ) async {
+    final page = PageData(
+      shelves: [
+        Shelf(style: 'SPEED_DIAL', title: 'Speed dial', items: _songs(32)),
+      ],
+    );
+    await _pump(tester, _controller('home', page));
+    final dice = find.byTooltip('Play random from Speed dial');
+    expect(tester.getSize(dice), const Size.square(170));
+    expect(find.byTooltip('Scroll Speed dial left'), findsNothing);
+    await tester.tap(find.byTooltip('Scroll Speed dial right'));
+    await tester.pumpAndSettle();
+    expect(dice.hitTestable(), findsNothing);
+    await tester.tap(find.byTooltip('Scroll Speed dial left'));
+    await tester.pumpAndSettle();
+    expect(dice.hitTestable(), findsOneWidget);
+  });
+
   testWidgets('surprise pin survives a new Speed dial', (tester) async {
     final page = PageData(
       shelves: [Shelf(style: 'SPEED_DIAL', title: 'Dial', items: _songs(2))],

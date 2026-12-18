@@ -106,7 +106,7 @@ class HomeBrowseView extends StatelessWidget {
             const SizedBox(height: 16),
           ],
           if (p.chips.isNotEmpty) ...[
-            _ChipRow(ctrl: ctrl, page: p, height: 40),
+            _ChipRow(ctrl: ctrl, page: p, height: 32),
             const SizedBox(height: 10),
           ],
           // Revalidation progress indicator matching v14 HomeRevalidationIndicator
@@ -134,7 +134,7 @@ class HomeBrowseView extends StatelessWidget {
             ),
           ),
           if (p.chips.isNotEmpty && !ctrl.pageLoading)
-            const SizedBox(height: 6),
+            const SizedBox(height: 20),
           if (browseKeys.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 16),
@@ -291,7 +291,7 @@ class _ExpressiveFilterChipState extends State<_ExpressiveFilterChip> {
             },
             onTap: widget.onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               child: Center(
                 child: AnimatedDefaultTextStyle(
                   duration: reducedMotion
@@ -299,7 +299,7 @@ class _ExpressiveFilterChipState extends State<_ExpressiveFilterChip> {
                       : MetrolistMotion.fastEffectsDuration,
                   curve: MetrolistMotion.fastFadeCurve,
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 14,
                     fontWeight: widget.selected
                         ? FontWeight.w600
                         : FontWeight.w500,
@@ -345,7 +345,7 @@ class _ShelfSection extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: _isSpeedDial ? 16 : 12),
         ],
         if (_isSpeedDial)
           _SpeedDialSection(shelf: shelf, ctrl: ctrl, compact: compact)
@@ -403,7 +403,7 @@ class _ExpressiveActionPillState extends State<_ExpressiveActionPill> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
-    final radius = _pressed ? 8.0 : 13.0;
+    final radius = _pressed ? 8.0 : 16.0;
     return AnimatedScale(
       scale: _pressed ? 0.92 : 1.0,
       duration: reducedMotion
@@ -415,8 +415,8 @@ class _ExpressiveActionPillState extends State<_ExpressiveActionPill> {
             ? Duration.zero
             : MetrolistMotion.fastSpatialDuration,
         curve: MetrolistMotion.fastSpatialCurve,
-        width: 34,
-        height: 26,
+        width: 40,
+        height: 32,
         decoration: BoxDecoration(
           color: cs.primary,
           borderRadius: BorderRadius.circular(radius),
@@ -455,7 +455,7 @@ class _SpeedDialSection extends StatefulWidget {
 }
 
 class _SpeedDialSectionState extends State<_SpeedDialSection>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, _ShelfPaging<_SpeedDialSection> {
   final Random _rng = Random();
   late final AnimationController _rollCtrl;
   late final AnimationController _highlightCtrl;
@@ -540,114 +540,148 @@ class _SpeedDialSectionState extends State<_SpeedDialSection>
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final tileSize = widget.compact ? 112.0 : 138.0;
-    const gap = 8.0;
+    final tileSize = widget.compact ? 136.0 : 170.0;
+    const gap = 6.0;
     final total = widget.shelf.items.length + 1;
 
     return SizedBox(
       height: tileSize * 3 + gap * 2,
-      child: GridView.builder(
-        scrollDirection: Axis.horizontal,
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3,
-          mainAxisSpacing: gap,
-          crossAxisSpacing: gap,
-          childAspectRatio: 1,
-        ),
-        itemCount: total,
-        itemBuilder: (context, idx) {
-          if (idx == 0) {
-            return MediaMenuTarget(
-              open: (pos) => showMediaMenu(
-                context,
-                pos,
-                title: 'Surprise me',
-                subtitle: 'Speed dial',
-                art: '',
-                primary: [
-                  (
-                    icon: Icons.casino_rounded,
-                    title: 'Roll dice',
-                    run: _rollDice,
-                  ),
-                  (
-                    icon: _surprisePinned
-                        ? Icons.push_pin_outlined
-                        : Icons.push_pin_rounded,
-                    title: _surprisePinned
-                        ? 'Unpin from Speed dial'
-                        : 'Pin to Speed dial',
-                    run: _toggleSurprisePin,
-                  ),
-                ],
-                groups: [
-                  [
-                    (
-                      icon: Icons.grid_view_rounded,
-                      title: 'View all',
-                      run: () => _openShelf(context, widget.ctrl, widget.shelf),
-                    ),
-                  ],
-                ],
-              ),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  _SpeedDialDiceTile(
-                    face: _diceFace,
-                    rollAnimation: _rollCtrl,
-                    onTap: _rollDice,
-                  ),
-                  if (_surprisePinned)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Icon(
-                        Icons.push_pin_rounded,
-                        size: 16,
-                        color: cs.onSecondaryContainer,
-                        semanticLabel: 'Surprise tile pinned',
-                      ),
-                    ),
-                ],
-              ),
-            );
-          }
-          final itemIdx = idx - 1;
-          final c = widget.shelf.items[itemIdx];
-          final isCurrent = c.id.isNotEmpty && c.id == widget.ctrl.track.id;
-          return AnimatedBuilder(
-            animation: _highlightCtrl,
-            builder: (context, child) {
-              final highlight = _highlightedIndex == itemIdx
-                  ? _highlightCtrl.value
-                  : 0.0;
-              return _withCardMenu(
-                context,
-                widget.ctrl,
-                c,
-                _SpeedDialMediaTile(
-                  item: c,
-                  tileSize: tileSize,
-                  isCurrent: isCurrent,
-                  rollHighlight: highlight,
-                  primaryColor: cs.primary,
-                  onTap: () {
-                    if (_rolling) {
-                      _rollCtrl.stop();
-                      _highlightCtrl.stop();
-                      setState(() {
-                        _rolling = false;
-                        _highlightedIndex = null;
-                      });
-                    }
-                    widget.ctrl.playCard(c);
-                  },
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          NotificationListener<ScrollMetricsNotification>(
+            onNotification: (n) => _update(n.metrics),
+            child: NotificationListener<ScrollUpdateNotification>(
+              onNotification: (n) => _update(n.metrics),
+              child: GridView.builder(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  mainAxisSpacing: gap,
+                  crossAxisSpacing: gap,
+                  childAspectRatio: 1,
                 ),
-              );
-            },
-          );
-        },
+                itemCount: total,
+                itemBuilder: (context, idx) {
+                  if (idx == 0) {
+                    return MediaMenuTarget(
+                      open: (pos) => showMediaMenu(
+                        context,
+                        pos,
+                        title: 'Surprise me',
+                        subtitle: 'Speed dial',
+                        art: '',
+                        primary: [
+                          (
+                            icon: Icons.casino_rounded,
+                            title: 'Roll dice',
+                            run: _rollDice,
+                          ),
+                          (
+                            icon: _surprisePinned
+                                ? Icons.push_pin_outlined
+                                : Icons.push_pin_rounded,
+                            title: _surprisePinned
+                                ? 'Unpin from Speed dial'
+                                : 'Pin to Speed dial',
+                            run: _toggleSurprisePin,
+                          ),
+                        ],
+                        groups: [
+                          [
+                            (
+                              icon: Icons.grid_view_rounded,
+                              title: 'View all',
+                              run: () => _openShelf(
+                                context,
+                                widget.ctrl,
+                                widget.shelf,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _SpeedDialDiceTile(
+                            face: _diceFace,
+                            rollAnimation: _rollCtrl,
+                            onTap: _rollDice,
+                          ),
+                          if (_surprisePinned)
+                            Positioned(
+                              top: 8,
+                              right: 8,
+                              child: Icon(
+                                Icons.push_pin_rounded,
+                                size: 16,
+                                color: cs.onSecondaryContainer,
+                                semanticLabel: 'Surprise tile pinned',
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  }
+                  final itemIdx = idx - 1;
+                  final c = widget.shelf.items[itemIdx];
+                  final isCurrent =
+                      c.id.isNotEmpty && c.id == widget.ctrl.track.id;
+                  return AnimatedBuilder(
+                    animation: _highlightCtrl,
+                    builder: (context, child) {
+                      final highlight = _highlightedIndex == itemIdx
+                          ? _highlightCtrl.value
+                          : 0.0;
+                      return _withCardMenu(
+                        context,
+                        widget.ctrl,
+                        c,
+                        _SpeedDialMediaTile(
+                          item: c,
+                          tileSize: tileSize,
+                          isCurrent: isCurrent,
+                          rollHighlight: highlight,
+                          primaryColor: cs.primary,
+                          onTap: () {
+                            if (_rolling) {
+                              _rollCtrl.stop();
+                              _highlightCtrl.stop();
+                              setState(() {
+                                _rolling = false;
+                                _highlightedIndex = null;
+                              });
+                            }
+                            widget.ctrl.playCard(c);
+                          },
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
+          for (final direction in [-1, 1])
+            if (direction < 0 ? _back : _forward)
+              Positioned(
+                left: direction < 0 ? 8 : null,
+                right: direction > 0 ? 8 : null,
+                child: IconButton.filledTonal(
+                  tooltip: direction < 0
+                      ? 'Scroll Speed dial left'
+                      : 'Scroll Speed dial right',
+                  onPressed: () => _page(direction),
+                  icon: Icon(
+                    direction < 0
+                        ? Icons.chevron_left_rounded
+                        : Icons.chevron_right_rounded,
+                  ),
+                ),
+              ),
+        ],
       ),
     );
   }
@@ -682,7 +716,7 @@ class _SpeedDialDiceTile extends StatelessWidget {
         return Tooltip(
           message: 'Play random from Speed dial',
           child: ClipPath(
-            clipper: _DiceMorphClipper(morph: morph, baseRadius: 16.0),
+            clipper: _DiceMorphClipper(morph: morph, baseRadius: 12.0),
             child: Material(
               color: cs.secondaryContainer,
               child: InkWell(
@@ -832,7 +866,7 @@ class _SpeedDialMediaTileState extends State<_SpeedDialMediaTile> {
   @override
   Widget build(BuildContext context) {
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
-    final radius = _pressed ? 12.0 : 16.0;
+    final radius = _pressed ? 6.0 : 10.0;
     final br = BorderRadius.circular(radius);
 
     return AnimatedScale(

@@ -3,8 +3,20 @@ import 'package:flutter/material.dart';
 class MetrolistTheme {
   static const Color defaultSeed = Color(0xFF425F89);
 
+  static final _defaultLight = ColorScheme.fromSeed(seedColor: defaultSeed);
+
   static ThemeData build(ColorScheme scheme, [String? fontFamily]) {
     final isDark = scheme.brightness == Brightness.dark;
+    // Match desktop v14's default light palette without overriding artwork themes.
+    if (!isDark && scheme == _defaultLight) {
+      scheme = scheme.copyWith(
+        primary: const Color(0xff426189),
+        surface: const Color(0xfff9f9fe),
+        surfaceContainer: const Color(0xffeceef5),
+        surfaceContainerHigh: const Color(0xffe8eaf2),
+        onSecondaryContainer: const Color(0xff475263),
+      );
+    }
     return ThemeData(
       useMaterial3: true,
       fontFamily: fontFamily,
@@ -19,19 +31,21 @@ class MetrolistTheme {
         indicatorShape: const StadiumBorder(),
         selectedIconTheme: IconThemeData(
           color: scheme.onSecondaryContainer,
-          size: 22,
+          size: 24,
         ),
         unselectedIconTheme: IconThemeData(
           color: scheme.onSurfaceVariant,
-          size: 22,
+          size: 24,
         ),
         selectedLabelTextStyle: TextStyle(
-          fontSize: 11,
+          fontSize: 13,
+          height: 20 / 13,
           fontWeight: FontWeight.w600,
           color: scheme.onSurface,
         ),
         unselectedLabelTextStyle: TextStyle(
-          fontSize: 11,
+          fontSize: 13,
+          height: 20 / 13,
           fontWeight: FontWeight.w500,
           color: scheme.onSurfaceVariant,
         ),
