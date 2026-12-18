@@ -1,0 +1,20 @@
+stage startup
+PASS engine ready
+PASS signed out
+PASS fresh profile is idle
+PASS player muted
+stage search
+PASS search results
+PASS four distinct search results
+PASS Manual Google Translate configured for Japanese
+stage play
+PASS first song and queue loaded
+PASS playback started
+playback samples ms=683,1683,2703,3713,4723 wall=4023
+PASS playback position advances every sample
+PASS playback advances near real time
+PASS still muted
+stage live translation
+PASS source lyrics available
+PASS no Japanese lines before manual request
+FAIL stage=live translation TimeoutException: timed out after 120s: Japanese translations received

@@ -203,7 +203,7 @@ class _StorageSettingsState extends State<StorageSettings> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(_error!, style: TextStyle(color: cs.error)),
           ),
-        _header(cs, 'Storage'),
+        if (_data.isNotEmpty) _summary(cs),
         for (var i = 0; i < _caches.length; i++)
           _row(
             first: i == 0,
@@ -211,6 +211,10 @@ class _StorageSettingsState extends State<StorageSettings> {
             title: _caches[i].title,
             subtitle: _loading ? 'Calculating...' : _cacheSubtitle(_caches[i]),
             icon: _caches[i].icon,
+            meter: _data.isEmpty
+                ? null
+                : _meter(_used(_caches[i]), _capacity(_caches[i])),
+
             onTap: _busy
                 ? null
                 : () => _clear(_caches[i].target, _caches[i].title),
@@ -306,6 +310,74 @@ class _StorageSettingsState extends State<StorageSettings> {
     );
   }
 
+  int _used(_Cache cache) => (_data[cache.bytesKey] as num?)?.toInt() ?? 0;
+
+  int _capacity(_Cache cache) {
+    if (cache.limitKey == null) {
+      return (_data['capacityBytes'] as num?)?.toInt() ?? 0;
+    }
+    return ((_data[cache.limitKey] as num?)?.toInt() ?? 0) * 1024 * 1024;
+  }
+
+  Widget _meter(int used, int capacity, {double height = 4}) =>
+      LinearProgressIndicator(
+        value: capacity <= 0 ? 0 : (used / capacity).clamp(0.0, 1.0),
+        minHeight: height,
+        borderRadius: BorderRadius.circular(height / 3),
+      );
+
+  Widget _summary(ColorScheme cs) {
+    // v14 excludes downloads and uses the largest song preset for unlimited.
+    var used = 0, capacity = 0;
+    for (final cache in _caches.where((c) => c.limitKey != null)) {
+      used += _used(cache);
+      final limit = _capacity(cache);
+      capacity += limit < 0 ? _limitsMb.last * 1024 * 1024 : limit;
+    }
+    final parts = formatBytes(used).split(' ');
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 760),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: parts.first,
+                            style: TextStyle(fontSize: 56, color: cs.onSurface),
+                          ),
+                          TextSpan(text: ' ${parts.last} used'),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Flexible(
+                  child: Text(
+                    '${formatBytes(capacity)} in total',
+                    textAlign: TextAlign.end,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _meter(used, capacity, height: 36),
+          ],
+        ),
+      ),
+    );
+  }
+
   String _cacheSubtitle(_Cache cache) {
     final used = formatBytes((_data[cache.bytesKey] as num?) ?? 0);
     final limit = cache.limitKey == null ? null : _data[cache.limitKey] as num?;
@@ -358,6 +430,7 @@ class _StorageSettingsState extends State<StorageSettings> {
     required String title,
     String? subtitle,
     IconData? icon,
+    Widget? meter,
     bool first = false,
     bool last = false,
     VoidCallback? onTap,
@@ -399,6 +472,7 @@ class _StorageSettingsState extends State<StorageSettings> {
                     style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
                   ),
                 ],
+                if (meter != null) ...[const SizedBox(height: 9), meter],
               ],
             ),
           ),

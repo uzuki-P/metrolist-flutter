@@ -1,6 +1,7 @@
 # Run from an interactive Windows PowerShell session with Metrolist closed.
 # Silent playback check for a test VM. This online integration test uses a
 # fresh, signed-out portable profile and mutes the player before it plays.
+# -Translation or -AutomaticTranslation checks Japanese output from Google Translate.
 # -Extended adds: download one search track, replay it from Downloads, Library
 # and search, then at least 5 minutes of repeat-one playback with engine memory
 # samples (recorded, no pass/fail limit). Allow up to 26 minutes in total.
@@ -9,6 +10,8 @@
 param(
     [switch]$SilentVm,
     [switch]$Extended,
+    [switch]$Translation,
+    [switch]$AutomaticTranslation,
     [ValidateRange(0, 720)][int]$SoakMinutes = 0,
     [switch]$NetworkRecovery,
     [switch]$InterruptStream,
@@ -17,6 +20,10 @@ param(
     [string]$Engine = "$env:LOCALAPPDATA\Programs\Metrolist Flutter\backend\Metrolist.exe"
 )
 $ErrorActionPreference = "Stop"
+if ($AutomaticTranslation) { $Translation = $true }
+if ($Translation -and ($Extended -or $SoakMinutes -or $NetworkRecovery -or $InterruptStream)) {
+    throw "Run -Translation separately."
+}
 if ($SoakMinutes) { $Extended = $true }
 if (!$SilentVm) { throw "This test starts real playback. Pass -SilentVm to confirm you are on a silent test VM." }
 if (Get-Process -Name Metrolist -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path -LiteralPath $Engine).Path }) { throw "Close Metrolist before running this test." }
@@ -45,7 +52,7 @@ using Dict=System.Collections.Generic.Dictionary<string,object>;
 public class Test {
   static JavaScriptSerializer json = new JavaScriptSerializer(){MaxJsonLength=20000000};
   static BlockingCollection<string> inbox = new BlockingCollection<string>();
-  static Dict state, results, queue, lyrics, sleep, reply;
+  static Dict prefs, state, results, queue, lyrics, sleep, reply;
   static Dict[] downloads = new Dict[0];
   static string stage = "startup";
   static int messages, advances;
@@ -75,6 +82,7 @@ public class Test {
     if(e.ContainsKey("results") && e.ContainsKey("request")) results=e;
     if(e.ContainsKey("queue") && !(e["queue"] is string)) queue=e;
     if(e.ContainsKey("sleepTimer")) sleep=(Dict)e["sleepTimer"];
+    if(e.ContainsKey("settings") && e["settings"] is Dict) prefs=(Dict)((Dict)e["settings"])["advanced"];
     if(e.ContainsKey("sheetLines")) lyrics=e;
     if(e.ContainsKey("downloads") && !(e["downloads"] is string)) downloads=Rows(e,"downloads");
     if(e.ContainsKey("mediaId")) reply=e;
@@ -366,12 +374,41 @@ public class Test {
       NetworkRecovery(found,picks);
       return;
     }
+    string activation=Environment.GetEnvironmentVariable("CHECK_TRANSLATION");
+    bool translate=!String.IsNullOrEmpty(activation);
+    if(translate){
+      Send("preference lyricsAiProvider Google Translate");
+      Send("preference lyricsAiTargetLanguage ja");
+      Send("preference lyricsAiActivationMode "+activation);
+      Send("preference lyricsRomanizationEnabled false");
+      Send("preference lyricsAiTranslationEnabled true");
+      Send("preferencesReady");
+      Until(()=>prefs!=null && (string)prefs["lyricsAiProvider"]=="Google Translate" &&
+        (string)prefs["lyricsAiTargetLanguage"]=="ja" && (string)prefs["lyricsAiActivationMode"]==activation &&
+        (bool)prefs["lyricsAiTranslationEnabled"],15,activation+" Google Translate configured for Japanese");
+    }
     Stage("play");
     Send("sheet queue");
     Send("collection 1 play shelf "+String.Join(",",picks.Take(3)));
     Until(()=>Track()==ids[0] && QueueIds().Take(3).SequenceEqual(ids.Take(3)),60,"first song and queue loaded");
     Advancing("playback");
     Check(Convert.ToDouble(state["volume"])==0,"still muted");
+    if(translate){
+      Stage("live translation");
+      Send("sheet lyrics");
+      Until(()=>lyrics!=null && !(bool)lyrics["waiting"] && Rows(lyrics,"sheetLines").Length>5,60,"source lyrics available");
+      Func<int> count=()=>Rows(lyrics,"sheetLines").Count(r=>r.ContainsKey("translation") &&
+        ((string)r["translation"]).Any(c=>c>=0x3041 && c<=0x30ff));
+      if(activation=="Manual"){
+        Check(count()==0,"no Japanese lines before manual request");
+        Send("translateLyrics "+Track());
+      }
+      Until(()=>count()>=5,120,"Japanese translations received");
+      Log("translated line count="+count());
+      Send("preference lyricsShowTranslations false");
+      Until(()=>count()==0 && Rows(lyrics,"sheetLines").Length>5,10,"hide translations");
+      return;
+    }
     Stage("sleep timer defaults");
     Until(()=>sleep!=null,10,"timer available");
     Check(!(bool)sleep["active"] && Convert.ToInt32(sleep["defaultMinutes"])==15,"initial timer defaults");
@@ -473,7 +510,12 @@ public class Test {
     int limit=Environment.GetEnvironmentVariable("CHECKEXTENDED")=="1" ? 1500000 + 60000*Int32.Parse(Environment.GetEnvironmentVariable("SOAK_MINUTES")) : 480000;
     var watchdog=new Timer(_=>{Log("FAIL TIMEOUT watchdog at stage "+stage);Environment.Exit(1);},null,limit,Timeout.Infinite);
     var reader=new Thread(()=>{
-      try{string line;while((line=Console.ReadLine())!=null)inbox.Add(line);}
+      try{
+        using(var input=new StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8)){
+          string line;
+          while((line=input.ReadLine())!=null)inbox.Add(line);
+        }
+      }
       finally{inbox.CompleteAdding();}
     }){IsBackground=true};
     reader.Start();
@@ -497,6 +539,7 @@ $start.EnvironmentVariables["APPIMAGE"] = "$root\launcher"
 $start.EnvironmentVariables["METROLIST_MYGO"] = "$root\check.exe"
 $start.EnvironmentVariables["METROLIST_BACKUP"] = ""
 $start.EnvironmentVariables["CHECKLOG"] = "$root\checks.log"
+$start.EnvironmentVariables["CHECK_TRANSLATION"] = if ($AutomaticTranslation) { "Automatic" } elseif ($Translation) { "Manual" } else { "" }
 $start.EnvironmentVariables["CHECKROOT"] = $root
 $start.EnvironmentVariables["CHECKEXTENDED"] = if ($Extended) { "1" } else { "" }
 $start.EnvironmentVariables["OUTAGE_ACTION"] = $DuringOutage

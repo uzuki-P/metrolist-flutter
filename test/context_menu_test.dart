@@ -70,8 +70,8 @@ void main() {
       ('Layout and library', 'Bottom navigation'),
       ('Lyrics', 'Auto-scroll'),
     ]) {
-      await tester.ensureVisible(find.text(pair.$1).first);
-      await tester.tap(find.text(pair.$1).first);
+      await tester.ensureVisible(find.text(pair.$1).last);
+      await tester.tap(find.text(pair.$1).last);
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text(pair.$2));
       await tester.tap(find.text(pair.$2));

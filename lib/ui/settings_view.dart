@@ -18,6 +18,22 @@ class _SettingsViewState extends State<SettingsView> {
   late String _section = widget.shortcuts ? 'about' : 'appearance';
   String _query = '';
 
+  static const _groups = {
+    'appearance': 'Interface',
+    'layout': 'Interface',
+    'playback': 'Playback',
+    'sound': 'Playback',
+    'queue': 'Playback',
+    'lyrics': 'Lyrics',
+    'floating': 'Lyrics',
+    'sources': 'Lyrics',
+    'translation': 'Lyrics',
+    'content': 'Privacy & security',
+    'storage': 'Storage & data',
+    'account': 'Storage & data',
+    'about': 'Application',
+  };
+
   static const _sections = [
     (
       'appearance',
@@ -26,22 +42,16 @@ class _SettingsViewState extends State<SettingsView> {
       'Theme and artwork colors',
     ),
     (
-      'playback',
-      Icons.play_arrow_rounded,
-      'Player and audio',
-      'Autoplay, shuffle, repeat, queue, seek and taskbar',
-    ),
-    (
       'layout',
       Icons.dashboard_outlined,
       'Layout and library',
       'Density, navigation, titles, playlists and search',
     ),
     (
-      'lyrics',
-      Icons.lyrics_outlined,
-      'Lyrics',
-      'Text size, spacing, auto-scroll, tap to seek and captions',
+      'playback',
+      Icons.play_arrow_rounded,
+      'Player and audio',
+      'Autoplay, shuffle, repeat, queue, seek and taskbar',
     ),
     (
       'sound',
@@ -56,16 +66,10 @@ class _SettingsViewState extends State<SettingsView> {
       'Resume, duplicates, shuffle and playback errors',
     ),
     (
-      'storage',
-      Icons.storage_rounded,
-      'Storage and blocked content',
-      'Downloads, cache limits, blocked artists and songs',
-    ),
-    (
-      'content',
-      Icons.manage_search_rounded,
-      'Content and privacy',
-      'Explicit content, short songs, history, cache and downloads',
+      'lyrics',
+      Icons.lyrics_outlined,
+      'Lyrics',
+      'Text size, spacing, auto-scroll, tap to seek and captions',
     ),
     (
       'floating',
@@ -84,6 +88,18 @@ class _SettingsViewState extends State<SettingsView> {
       Icons.translate_rounded,
       'Lyrics translation',
       'Provider, target language, trigger and mode',
+    ),
+    (
+      'content',
+      Icons.manage_search_rounded,
+      'Content and privacy',
+      'Explicit content, short songs, history, cache and downloads',
+    ),
+    (
+      'storage',
+      Icons.storage_rounded,
+      'Storage',
+      'Downloads, cache limits, blocked artists and songs',
     ),
     (
       'account',
@@ -254,6 +270,7 @@ class _SettingsViewState extends State<SettingsView> {
       };
       return '${item.$3} ${item.$4} $extra'.toLowerCase().contains(_query);
     }).toList();
+    String groupAt(int i) => _groups[matches[i].$1]!;
     final selected = matches.any((item) => item.$1 == _section)
         ? _section
         : matches.firstOrNull?.$1;
@@ -318,44 +335,36 @@ class _SettingsViewState extends State<SettingsView> {
                     Expanded(
                       child: ListView(
                         children: [
-                          for (final item in matches) ...[
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                16,
-                                16,
-                                12,
-                                10,
-                              ),
-                              child: Text(
-                                const {
-                                  'appearance': 'Interface',
-                                  'playback': 'Playback',
-                                  'layout': 'Workspace',
-                                  'lyrics': 'Player',
-                                  'sound': 'Audio',
-                                  'queue': 'Queue',
-                                  'storage': 'Storage & data',
-                                  'content': 'Library',
-                                  'floating': 'Lyrics',
-                                  'sources': 'Sources',
-                                  'translation': 'Lyrics',
-                                  'account': 'Storage & data',
-                                  'about': 'Application',
-                                }[item.$1]!,
-                                style: TextStyle(
-                                  color: cs.primary,
-                                  fontWeight: FontWeight.w600,
+                          for (var i = 0; i < matches.length; i++) ...[
+                            if (i == 0 || groupAt(i) != groupAt(i - 1))
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  16,
+                                  12,
+                                  10,
                                 ),
-                              ),
-                            ),
+                                child: Text(
+                                  groupAt(i),
+                                  style: TextStyle(
+                                    color: cs.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              )
+                            else
+                              const SizedBox(height: 4),
                             _SettingsNavRow(
-                              icon: item.$2,
-                              title: item.$3,
-                              subtitle: item.$4,
-                              selected: selected == item.$1,
-                              isFirst: true,
-                              isLast: true,
-                              onTap: () => setState(() => _section = item.$1),
+                              icon: matches[i].$2,
+                              title: matches[i].$3,
+                              subtitle: matches[i].$4,
+                              selected: selected == matches[i].$1,
+                              isFirst: i == 0 || groupAt(i) != groupAt(i - 1),
+                              isLast:
+                                  i == matches.length - 1 ||
+                                  groupAt(i) != groupAt(i + 1),
+                              onTap: () =>
+                                  setState(() => _section = matches[i].$1),
                             ),
                           ],
                         ],

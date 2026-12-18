@@ -1,0 +1,23 @@
+stage startup
+PASS engine ready
+PASS signed out
+PASS fresh profile is idle
+PASS player muted
+stage search
+PASS search results
+PASS four distinct search results
+PASS Google Translate configured for Japanese
+stage play
+PASS first song and queue loaded
+PASS playback started
+playback samples ms=653,1663,2673,3683,4693 wall=4026
+PASS playback position advances every sample
+PASS playback advances near real time
+PASS still muted
+stage live translation
+PASS source lyrics available
+PASS no Japanese lines before manual request
+PASS Japanese translations received
+translated line count=44
+PASS hide translations
+DONE

@@ -66,6 +66,26 @@ void main() {
     final ctrl = await _pump(tester);
     expect(ctrl.calls, ['overview']);
     expect(find.text('300 MB of 1 GB'), findsOneWidget);
+    expect(find.text('300 MB used', findRichText: true), findsOneWidget);
+    expect(
+      tester.getTopRight(find.text('3.5 GB in total')).dx,
+      closeTo(
+        tester.getTopRight(find.byType(LinearProgressIndicator).first).dx,
+        1,
+      ),
+    );
+    expect(find.text('3.5 GB in total'), findsOneWidget);
+    final meters = tester
+        .widgetList<LinearProgressIndicator>(
+          find.byType(LinearProgressIndicator),
+        )
+        .toList();
+    expect(meters, hasLength(5));
+    expect(
+      meters.first.value,
+      (300 * 1024 * 1024 + 1024) / (3584 * 1024 * 1024),
+    );
+    expect(meters[2].value, 300 / 1024);
     expect(find.text('Music video cache'), findsNothing);
     expect(find.text('Blocked Band'), findsOneWidget);
     expect(find.text('Bad Song'), findsOneWidget);

@@ -8,6 +8,8 @@ See [Phases 15 through 19](PHASES_15_19.md) for the 14.2.37 feature list, Window
 
 See [Phases 20 through 22](PHASES_20_22.md) for storage, lyrics translation, playlist editing and Windows playback checks.
 
+See [translation and storage](TRANSLATION_AND_STORAGE.md) for the 14.2.45 Windows checks.
+
 ## Remaining checks
 
 1. Check session recovery using an original signed-in backup in an isolated profile. Keep the archive off the repository. Use a disposable remote playlist with edit permission.
