@@ -195,7 +195,19 @@ class HomeBrowseView extends StatelessWidget {
               children: [
                 for (final sh in shelves)
                   if (sh.items.isNotEmpty) ...[
-                    if (ctrl.route.startsWith('search ') && sh.title.isEmpty)
+                    if (ctrl.route.startsWith('search ') &&
+                        sh.title.isNotEmpty) ...[
+                      _ShelfHeading(ctrl: ctrl, shelf: sh),
+                      const SizedBox(height: 12),
+                      for (final item in sh.items)
+                        _ResultRow(
+                          ctrl: ctrl,
+                          item: item,
+                          featured:
+                              sh.title.toLowerCase().startsWith('top result') &&
+                              !compact,
+                        ),
+                    ] else if (ctrl.route.startsWith('search '))
                       Material(
                         borderRadius: BorderRadius.circular(24),
                         color: cs.surfaceContainerHigh,

@@ -12,6 +12,8 @@ See [translation and storage](TRANSLATION_AND_STORAGE.md) for the 14.2.45 Window
 
 See the [Home comparison](audit/home46/README.md) for 14.2.47 Windows images and pixel differences.
 
+See the [Windows screen comparison](audit/screens49/README.md) for 14.2.49 captures, differences and remaining checks.
+
 ## Remaining checks
 
 1. Check session recovery using an original signed-in backup in an isolated profile. Keep the archive off the repository. Use a disposable remote playlist with edit permission.
