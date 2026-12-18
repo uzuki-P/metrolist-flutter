@@ -31,3 +31,23 @@ The goal is visual parity with v14. The original captures, comparison area and R
 All counts use 600,160 pixels per screen. The Statistics shuffle button, divider and section arrows now share the reference vertical bounds. The five automatic Library rows also align vertically. The missing Podcasts chip is intentional.
 
 Both Windows and Linux passed 178 tests. The Windows release runner opened the Calendar period from the new menu and showed the current week. Empty History also fit at 420 pixels. These checks cover a signed-out light theme. DNS resolution for the music service remained unavailable.
+
+## Windows default light theme in 14.2.53+54
+
+The goal is to match v14 across desktop screens. The five automatic playlist covers match the WebP files at Metrolist+ revision `097d9b19962b348c916cba3de6d4ff961cb659dc` byte for byte. Their original names are `library_cover_*.webp` in the shared Compose drawable directory. Flutter calls the downloaded cover `downloads.webp`.
+
+| Panel | Different pixels in 14.2.52 | Different pixels in 14.2.53 |
+| --- | ---: | ---: |
+| [Library](library-53.png) | 40,670 | 30,936 |
+| [History](history-53.png) | 3,182 | 2,952 |
+| [Statistics](stats-53.png) | 71,890 | 16,053 |
+
+Use the same reference and 600,160 pixel area as above. From this directory run
+
+```sh
+sed 's/{screen}-52/{screen}-53/' compare52.py | python3 -
+```
+
+The largest change comes from the disabled Statistics shuffle button. Its background now uses the v14 surface text color at 10% opacity. Pixel counts are sensitive to flat fills and do not measure interaction quality. Text rasterization, button edges, menu placement and the excluded Podcasts chip still contribute differences.
+
+The Windows release showed [grid artwork](grid-53.png) and [Settings](settings-53.png) with the signed-out engine. The guest container had only loopback connectivity. The offline fixture exercised [search](search-53.png), [playlist detail](playlist-53.png), [expanded queue](player-53.png), docked lyrics and compact playback. Live service, authenticated profiles, dark themes and physical display timing remain unverified in this run. The full Flutter suite passed on Linux and Windows with 178 tests each.

@@ -1115,7 +1115,7 @@ class _StatsViewState extends State<StatsView> {
                   ),
                   const SizedBox(height: 8),
                   _playButtons(st),
-                  const Divider(height: 33),
+                  Divider(height: 33, color: cs.outlineVariant),
                   const SizedBox(height: 14),
                 ],
                 SizedBox(
@@ -1147,7 +1147,7 @@ class _StatsViewState extends State<StatsView> {
                         ],
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: cs.surfaceContainerHigh,
+                            color: cs.surfaceContainer,
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Padding(
@@ -1463,7 +1463,12 @@ class _StatsViewState extends State<StatsView> {
         SizedBox(
           height: 56,
           child: FilledButton.icon(
-            style: FilledButton.styleFrom(shape: const StadiumBorder()),
+            style: FilledButton.styleFrom(
+              shape: const StadiumBorder(),
+              disabledBackgroundColor: Theme.of(
+                context,
+              ).colorScheme.onSurface.withValues(alpha: 0.10),
+            ),
             onPressed: ctrl.pageLoading || !playable
                 ? null
                 : () => ctrl.send('shuffleAll ${ctrl.requestId}'),
@@ -1491,8 +1496,11 @@ class _StatsViewState extends State<StatsView> {
   }
 
   Widget _noData(ColorScheme cs) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: Text('No data', style: TextStyle(color: cs.onSurfaceVariant)),
+    padding: const EdgeInsets.only(top: 3, bottom: 4),
+    child: Text(
+      'No data',
+      style: TextStyle(fontSize: 16, color: cs.onSurfaceVariant),
+    ),
   );
 
   Widget _sectionHeader(ColorScheme cs, String title, _StatsDetail detail) =>

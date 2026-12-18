@@ -350,6 +350,9 @@ class _LibraryViewState extends State<LibraryView> {
           bottom: 4,
           child: FloatingActionButton.extended(
             heroTag: 'library-new-playlist',
+            backgroundColor: cs.primaryContainer,
+            shape: const StadiumBorder(),
+            elevation: 0,
             onPressed: () => _showPlaylistDialog(
               context,
               title: ctrl.label('new_playlist', 'New playlist'),
@@ -400,9 +403,6 @@ class _LibraryViewState extends State<LibraryView> {
       String title,
       String subtitle,
       String kind,
-      IconData icon,
-      List<Color> bg,
-      Color fg,
       VoidCallback open,
     ) {
       final key = LibraryPrefs.itemKey('auto', kind);
@@ -412,18 +412,7 @@ class _LibraryViewState extends State<LibraryView> {
           key,
           title,
           subtitle,
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: bg,
-              ),
-            ),
-            child: Center(
-              child: Icon(icon, color: fg, size: grid ? 52 : 24),
-            ),
-          ),
+          Image.asset('lib/assets/covers/$kind.webp', fit: BoxFit.cover),
           open,
           (context, pos) => showCollectionMenu(
             context,
@@ -443,9 +432,6 @@ class _LibraryViewState extends State<LibraryView> {
           'Liked',
           'Favorite songs',
           'liked',
-          Icons.favorite_rounded,
-          const [Color(0xFFF2477E), Color(0xFFC2185B)],
-          const Color(0xFF5B0A2A),
           () => ctrl.openLibraryTab('liked'),
         );
       }
@@ -454,36 +440,16 @@ class _LibraryViewState extends State<LibraryView> {
           'Downloaded',
           'Offline songs',
           'downloads',
-          Icons.download_rounded,
-          const [Color(0xFFFFB347), Color(0xFFFF8A4C)],
-          const Color(0xFF4A2200),
           () => ctrl.openLibraryTab('downloads'),
         );
       }
-      void automatic(
-        String route,
-        String title,
-        String subtitle,
-        IconData icon,
-        List<Color> bg,
-        Color fg,
-      ) => special(
-        title,
-        subtitle,
-        route,
-        icon,
-        bg,
-        fg,
-        () => ctrl.open(route, title),
-      );
+      void automatic(String route, String title, String subtitle) =>
+          special(title, subtitle, route, () => ctrl.open(route, title));
       if (ctrl.showTop) {
         automatic(
           'top100',
           ctrl.label('my_top_100', 'My top 100'),
           'Your top songs',
-          Icons.trending_up_rounded,
-          const [Color(0xFFB4EDA0), Color(0xFF6FD08C)],
-          const Color(0xFF0F3D1F),
         );
       }
       if (ctrl.showCached) {
@@ -491,9 +457,6 @@ class _LibraryViewState extends State<LibraryView> {
           'cached',
           ctrl.label('cached_playlist', 'Cached'),
           'Cached songs',
-          Icons.cached_rounded,
-          const [Color(0xFFB6D96B), Color(0xFF6D7FE0)],
-          const Color(0xFF1B2A4A),
         );
       }
       if (ctrl.showUploaded) {
@@ -501,9 +464,6 @@ class _LibraryViewState extends State<LibraryView> {
           'uploaded',
           ctrl.label('uploaded_playlist_name', 'Uploaded'),
           'Your uploaded songs',
-          Icons.cloud_upload_outlined,
-          const [Color(0xFF8FD3F4), Color(0xFF5C9CF5)],
-          const Color(0xFF0D2B5A),
         );
       }
     }
@@ -830,8 +790,8 @@ class _LibraryFilterChipState extends State<_LibraryFilterChip> {
     final cs = Theme.of(context).colorScheme;
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
     final radius = _pressed ? 8.0 : (widget.selected ? 10.0 : 18.0);
-    final bg = widget.selected ? cs.primaryContainer : cs.surfaceContainer;
-    final fg = widget.selected ? cs.onPrimaryContainer : cs.onSurfaceVariant;
+    final bg = widget.selected ? cs.secondaryContainer : cs.surfaceContainer;
+    final fg = widget.selected ? cs.onSecondaryContainer : cs.onSurface;
 
     return AnimatedScale(
       scale: _pressed ? 0.96 : 1.0,

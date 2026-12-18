@@ -11,6 +11,10 @@ class MetrolistTheme {
     if (!isDark && scheme == _defaultLight) {
       scheme = scheme.copyWith(
         primary: const Color(0xff426189),
+        primaryContainer: const Color(0xffafcefd),
+        onSurface: const Color(0xff2e333a),
+        onSurfaceVariant: const Color(0xff5b5f67),
+        outlineVariant: const Color(0xffaeb2bb),
         surface: const Color(0xfff9f9fe),
         surfaceContainer: const Color(0xffeceef5),
         surfaceContainerHigh: const Color(0xffe8eaf2),
