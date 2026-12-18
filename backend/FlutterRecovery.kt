@@ -15,8 +15,20 @@ internal class FlutterRecovery(private val scope: CoroutineScope) {
     private var retry: Job? = null
     private var attempted: Long? = null
 
+    private var replacement: Long? = null
+    private var pendingSeek: (() -> Boolean)? = null
+
+    val waitingForSeek: Boolean
+        get() = retry?.isActive == true && pendingSeek?.invoke() == true
+
     fun seek(position: Long) {
-        val playing = PlayerState.isPlaying
+        // Avoid a second decoder seek while the first one is blocked on the network.
+        if (waitingForSeek && attempted == PlayerState.explicitPlaybackGeneration) {
+            replacement = position
+            return
+        }
+        // The decoder can stop while an earlier seek is waiting for connectivity.
+        val playing = PlayerState.isPlaying || waitingForSeek
         PlayerState.seekToPosition(position)
         retry?.cancel()
         if (playing && !PlayerState.isLiveStream) schedule(position)
@@ -38,9 +50,12 @@ internal class FlutterRecovery(private val scope: CoroutineScope) {
             return PlayerState.explicitPlaybackGeneration == generation &&
                 PlayerState.currentTrack?.id == track.id && queue.entries.getOrNull(queue.currentIndex)?.key == entry
         }
+        replacement = null
+        pendingSeek = if (target != null) ::current else null
         val started = System.nanoTime()
         fun reached(): Boolean {
             if (target == null) return !PlayerState.showPlayerError
+            if (replacement != null) return false
             val elapsed = (System.nanoTime() - started) / 1_000_000
             return PlayerState.player.currentPlaybackPositionMs() in (target + 300)..(target + 1500 + elapsed * 3)
         }
@@ -58,7 +73,7 @@ internal class FlutterRecovery(private val scope: CoroutineScope) {
                 if (!online) offline = true
                 else if (offline || PlayerState.showPlayerError || target != null) {
                     System.err.println("Retrying Flutter stream after " + if (target == null) "load failure" else "unconfirmed seek")
-                    PlayerState.retryFlutterStream(target)
+                    PlayerState.retryFlutterStream(replacement ?: target)
                     return@launch
                 } else return@launch
                 delay(3000)

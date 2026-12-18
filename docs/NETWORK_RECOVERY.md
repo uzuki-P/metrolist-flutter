@@ -28,3 +28,21 @@ The [offline start](audit/network38.txt) passed 40 checks. Downloads, Search and
 Static analysis was clean. All 161 Flutter tests passed on Windows and Linux. These two outage tests cover specific failures on a silent VM. They do not establish recovery after every network change or continuous playback across a long outage. Cancellation by a new user command was checked in code only.
 
 The unsigned Windows installer upgraded the VM to 14.2.38. SHA-256 hashes of the installed runner, Flutter app and both engine JARs matched the staged files.
+
+## Replacement seeks and Pause
+
+A second seek can arrive while the decoder has stopped for an earlier seek.
+The adapter keeps playback requested while recovery is active for the same
+command, track and queue entry. A replacement seek inherits that request.
+Pause explicitly clears playback intent and invalidates the retry.
+
+Run these checks on an isolated silent Windows VM with a disposable engine.
+
+```powershell
+.\scripts\check-playback.ps1 -SilentVm -InterruptStream -DuringOutage SeekAgain -OutageSeconds 45 -Engine C:\test\backend\Metrolist.exe
+.\scripts\check-playback.ps1 -SilentVm -InterruptStream -DuringOutage Pause -Engine C:\test\backend\Metrolist.exe
+```
+
+The first check replaces a seek to two thirds of the track with one to one
+third. The second pauses while the network is blocked, then checks for
+unwanted playback 15 seconds after the firewall rule is removed.

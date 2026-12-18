@@ -13,12 +13,61 @@ Future<String?> Function() pickCoverImage = () async => (await openFile(
   confirmButtonText: 'Use cover',
 ))?.path;
 
+/// A song's artwork as a local image path the backend can copy, or null for
+/// remote art, which the file-based cover command cannot take.
+String? localArtworkPath(String art) {
+  final value = art.trim();
+  if (value.isEmpty) return null;
+  final uri = Uri.tryParse(value);
+  if (uri != null && uri.scheme == 'file') {
+    if (uri.host.isNotEmpty || uri.hasQuery || uri.hasFragment) return null;
+    try {
+      final path = uri.toFilePath();
+      return RegExp(r'\.(jpe?g|png)$', caseSensitive: false).hasMatch(path)
+          ? path
+          : null;
+    } on UnsupportedError {
+      return null;
+    }
+  }
+  final windows = RegExp(r'^[A-Za-z]:[\\/]').hasMatch(value);
+  if (value.startsWith('/') || windows) {
+    return RegExp(r'\.(jpe?g|png)$', caseSensitive: false).hasMatch(value)
+        ? value
+        : null;
+  }
+  return null;
+}
+
+String? _artworkSource(String art) {
+  final uri = Uri.tryParse(art);
+  if (uri != null &&
+      uri.scheme == 'https' &&
+      uri.port == 443 &&
+      uri.userInfo.isEmpty &&
+      (uri.host.endsWith('.ytimg.com') ||
+          uri.host.endsWith('.googleusercontent.com') ||
+          uri.host.endsWith('.ggpht.com'))) {
+    return art;
+  }
+  return localArtworkPath(art);
+}
+
+List<Song> artworkCoverChoices(List<Song> songs) {
+  final seen = <String>{};
+  return [
+    for (final song in songs)
+      if (_artworkSource(song.art) case final path? when seen.add(path)) song,
+  ];
+}
+
 Future<void> editPlaylistDetails(
   BuildContext context,
   MetrolistController ctrl,
 ) async {
   final request = ctrl.requestId;
   final page = ctrl.page!;
+  final choices = artworkCoverChoices(ctrl.songs);
   var name = page.title;
   var description = page.description;
   // Null keeps the cover, an empty path clears it.
@@ -75,8 +124,31 @@ Future<void> editPlaylistDetails(
                       icon: const Icon(Icons.image_outlined),
                       label: const Text('Choose cover'),
                     ),
+                    if (choices.isNotEmpty)
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final song = await showDialog<Song>(
+                            context: context,
+                            builder: (_) => _ArtworkCoverPicker(songs: choices),
+                          );
+                          final path = song == null
+                              ? null
+                              : _artworkSource(song.art);
+                          if (path != null && context.mounted) {
+                            update(() {
+                              cover = path;
+                              coverError = null;
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.photo_library_outlined),
+                        label: const Text('Use song artwork'),
+                      ),
                     TextButton(
-                      onPressed: () => update(() => cover = ''),
+                      onPressed: () => update(() {
+                        cover = '';
+                        coverError = null;
+                      }),
                       child: const Text('Remove cover'),
                     ),
                   ],
@@ -112,6 +184,46 @@ Future<void> editPlaylistDetails(
   if (save == true && context.mounted && request == ctrl.requestId) {
     ctrl.editPlaylist(name, description, cover: cover);
   }
+}
+
+class _ArtworkCoverPicker extends StatelessWidget {
+  const _ArtworkCoverPicker({required this.songs});
+  final List<Song> songs;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Choose song artwork'),
+    content: SizedBox(
+      width: 420,
+      height: 360,
+      child: ListView.builder(
+        itemCount: songs.length,
+        itemBuilder: (context, index) {
+          final song = songs[index];
+          return ListTile(
+            leading: MetrolistArtwork(url: song.art, size: 44),
+            title: Text(
+              song.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              song.artist,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            onTap: () => Navigator.pop(context, song),
+          );
+        },
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+    ],
+  );
 }
 
 Future<void> addPlaylistSong(

@@ -1374,12 +1374,6 @@ Future<void> showSongContextMenu(
           );
         },
       ),
-      if (ctrl.sleepTimer.value.guest && available)
-        _MenuEntry(
-          icon: Icons.groups_outlined,
-          title: 'Suggest to room',
-          onRun: () => ctrl.changeSong(song, 'suggestTrack'),
-        ),
     ]),
   ];
 

@@ -815,9 +815,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                 borderRadius: BorderRadius.circular(18),
               ),
               onSelected: (v) {
-                if (v == 'integrations') {
-                  c.showDesktopSettings('integrations');
-                } else if (v == 'desktop') {
+                if (v == 'desktop') {
                   c.showDesktopSettings('desktop');
                 } else if (v == 'settings') {
                   _showSettings(context, c);
@@ -860,15 +858,6 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(Icons.tune_rounded, size: 20),
                       title: Text('Advanced settings'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'integrations',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.extension_outlined, size: 20),
-                      title: Text(c.label('integrations', 'Integrations')),
                     ),
                   ),
                 ],

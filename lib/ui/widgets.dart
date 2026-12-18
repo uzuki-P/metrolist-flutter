@@ -22,6 +22,21 @@ class LyricsToolsButton extends StatelessWidget {
     if (!ctrl.hasDesktopSettings || ctrl.track.id.isEmpty) {
       return const SizedBox.shrink();
     }
+    if (ctrl.advanced['lyricsAiTranslationEnabled'] == true &&
+        ctrl.advanced['lyricsAiActivationMode'] == 'Manual') {
+      return PopupMenuButton<String>(
+        tooltip: 'Lyrics tools',
+        icon: const Icon(Icons.tune_rounded, size: 20),
+        onSelected: (action) => ctrl.send('$action ${ctrl.track.id}'),
+        itemBuilder: (_) => const [
+          PopupMenuItem(
+            value: 'translateLyrics',
+            child: Text('Toggle translation'),
+          ),
+          PopupMenuItem(value: 'lyricsTools', child: Text('Lyrics tools')),
+        ],
+      );
+    }
     return IconButton(
       tooltip: 'Lyrics tools',
       icon: const Icon(Icons.tune_rounded, size: 20),
@@ -2096,6 +2111,22 @@ class _AnimatedLyricLineState extends State<_AnimatedLyricLine>
               },
             ),
     );
+    if (line.translation.isNotEmpty) {
+      content = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          content,
+          Text(
+            line.translation,
+            textAlign: widget.textAlign,
+            style: style.copyWith(
+              fontSize: _target.fontSize * .78,
+              fontWeight: FontWeight.normal,
+            ),
+          ),
+        ],
+      );
+    }
     if ((scale - 1.0).abs() > 0.0005) {
       content = Transform.scale(
         scale: scale,

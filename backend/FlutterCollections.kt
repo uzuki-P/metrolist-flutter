@@ -89,6 +89,27 @@ internal suspend fun saveCollection(db: MusicDatabase, mode: String, page: JsonO
 }
 
 // Copy the image into the portable profile. Never send a caller-supplied filesystem path to the renderer.
+private fun coverSource(path: String): Any {
+    if (!path.startsWith("https://")) {
+        return File(path).also { require(it.isFile && it.length() in 1..25_000_000L) }
+    }
+    val uri = java.net.URI(path)
+    require(uri.userInfo == null && uri.port in setOf(-1, 443))
+    require(listOf(".ytimg.com", ".googleusercontent.com", ".ggpht.com").any { uri.host.lowercase().endsWith(it) })
+    val connection = uri.toURL().openConnection() as java.net.HttpURLConnection
+    try {
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 5000
+        connection.readTimeout = 10000
+        require(connection.responseCode == 200)
+        val bytes = connection.inputStream.use { it.readNBytes(8_000_001) }
+        require(bytes.size in 1..8_000_000)
+        return bytes.inputStream()
+    } finally {
+        connection.disconnect()
+    }
+}
+
 internal suspend fun changePlaylistCover(db: MusicDatabase, id: String, path: String): Boolean {
     val repository = GlobalYouTubeRepository.instance
     val previous = db.dao().findPlaylistEntity(id)?.customThumbnailUrl
@@ -96,9 +117,7 @@ internal suspend fun changePlaylistCover(db: MusicDatabase, id: String, path: St
     val ok = if (path.isEmpty()) {
         removeStoredPlaylistCover(db, repository, id, removeFromYouTube = false).isSuccess
     } else {
-        val source = File(path)
-        require(source.isFile && source.length() in 1..25_000_000L)
-        ImageIO.createImageInputStream(source).use { input ->
+        ImageIO.createImageInputStream(coverSource(path)).use { input ->
             val reader = ImageIO.getImageReaders(input).next()
             try {
                 reader.input = input

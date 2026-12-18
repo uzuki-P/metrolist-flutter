@@ -173,6 +173,13 @@ public class Test {
       Check(File.Exists(cover) && (string)page["description"]=="Test","cover and description");
       Send("playlistEdit 14 "+playlist+" "+json.Serialize(new {name="Artwork",description="Test",cover=""}));
       Check((bool)Wait("playlistChanged",playlist)["success"] && !File.Exists(cover),"remove cover");
+      Send("songAction 14 "+id+" add "+playlist);
+      Check((bool)Wait("playlistChanged",playlist)["success"],"add song for artwork");
+      var artwork=(string)Row(View(140,"playlist 0"),"results",0)["art"];
+      Check(artwork.StartsWith("https://"),"remote song artwork available");
+      Send("playlistEdit 140 "+playlist+" "+json.Serialize(new {name="Artwork",description="Test",cover=artwork}));
+      Check((bool)Wait("playlistChanged",playlist)["success"],"use remote song artwork");
+      Check(File.Exists((string)((Dict)View(141,"playlist 0")["page"])["art"]),"song artwork copied locally");
       int n=15;
       foreach(var route in new[]{"top100","cached","uploaded"}){
         var result=View(n++,route);

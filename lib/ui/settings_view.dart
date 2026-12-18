@@ -1,3 +1,4 @@
+import 'package:metrolist_flutter/ui/storage_settings.dart';
 import 'package:metrolist_flutter/ui/desktop_shortcuts.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:metrolist_flutter/ui/motion.dart';
@@ -55,6 +56,12 @@ class _SettingsViewState extends State<SettingsView> {
       'Resume, duplicates, shuffle and playback errors',
     ),
     (
+      'storage',
+      Icons.storage_rounded,
+      'Storage and blocked content',
+      'Downloads, cache limits, blocked artists and songs',
+    ),
+    (
       'content',
       Icons.manage_search_rounded,
       'Content and privacy',
@@ -71,6 +78,12 @@ class _SettingsViewState extends State<SettingsView> {
       Icons.playlist_play_rounded,
       'Lyrics providers',
       'Order and enable lyric sources',
+    ),
+    (
+      'translation',
+      Icons.translate_rounded,
+      'Lyrics translation',
+      'Provider, target language, trigger and mode',
     ),
     (
       'account',
@@ -209,9 +222,11 @@ class _SettingsViewState extends State<SettingsView> {
           const {
             'sound',
             'queue',
+            'storage',
             'content',
             'floating',
             'sources',
+            'translation',
           }.contains(item.$1)) {
         return false;
       }
@@ -224,15 +239,17 @@ class _SettingsViewState extends State<SettingsView> {
           'app layout canvas stage display density bottom navigation floating search multiline titles liked songs downloads my top 100 cached uploaded pause search history hide recent searches',
         'lyrics' =>
           'alignment active lyric above artwork neutral colors click to seek line spacing',
+        'storage' => 'clear unblock blocked songs artwork images',
         'sources' => 'lyprio betterlyrics lrc.red unison lrclib kugou paxsenix',
+        'translation' =>
+          'translate translation ai deepl google openrouter gemini anthropic provider target language formality literal transcribed automatic manual',
         'sound' => 'varispeed loudness gapless skip silence',
         'queue' => 'persistent queue legacy shuffle auto skip keep paused',
         'content' =>
           'filter listening offline ai artists video downloads liked collections',
         'floating' =>
           'youtube captions word synced opacity click through controls',
-        'account' when c.hasDesktopSettings =>
-          'advanced settings integrations discord last.fm lastfm scrobbling listenbrainz teal listen together',
+        'account' when c.hasDesktopSettings => 'advanced settings',
         _ => '',
       };
       return '${item.$3} ${item.$4} $extra'.toLowerCase().contains(_query);
@@ -317,9 +334,11 @@ class _SettingsViewState extends State<SettingsView> {
                                   'lyrics': 'Player',
                                   'sound': 'Audio',
                                   'queue': 'Queue',
+                                  'storage': 'Storage & data',
                                   'content': 'Library',
                                   'floating': 'Lyrics',
                                   'sources': 'Sources',
+                                  'translation': 'Lyrics',
                                   'account': 'Storage & data',
                                   'about': 'Application',
                                 }[item.$1]!,
@@ -652,6 +671,12 @@ class _SettingsViewState extends State<SettingsView> {
         ],
       );
     }
+    if (selected == 'storage') {
+      return ListView(
+        key: const PageStorageKey('storage'),
+        children: [storageSettings(c)],
+      );
+    }
     if (selected == 'content') {
       return ListView(
         key: const PageStorageKey('content'),
@@ -810,6 +835,120 @@ class _SettingsViewState extends State<SettingsView> {
         ],
       );
     }
+    if (selected == 'translation') {
+      const providers = [
+        'OpenRouter',
+        'OpenCodeZen',
+        'OpenCodeGo',
+        'Kilo',
+        'Groq',
+        'OpenAI',
+        'Anthropic',
+        'Gemini',
+        'XAi',
+        'Mistral',
+        'Inception',
+        'DeepSeek',
+        'Perplexity',
+        'OpenAI-compatible',
+        'Anthropic-compatible',
+        'Gemini-compatible',
+        'DeepL',
+        'DeepL (keyless)',
+        'Google Translate',
+      ];
+      final provider = prefs['lyricsAiProvider'] as String? ?? 'OpenRouter';
+      final direct =
+          provider == 'DeepL (keyless)' || provider == 'Google Translate';
+      final enabled = prefs['lyricsAiTranslationEnabled'] == true;
+      final languages = <String, String>{'device': 'Device language'};
+      for (final item
+          in prefs['lyricsTranslationLanguages'] as List? ?? const []) {
+        if (item is Map && item['id'] is String) {
+          languages[item['id'] as String] = '${item['label'] ?? item['id']}';
+        }
+      }
+      return ListView(
+        key: const PageStorageKey('translation'),
+        children: [
+          _groupHeader(cs, 'Translation'),
+          toggle(
+            'lyricsAiTranslationEnabled',
+            'Translate lyrics',
+            'Translate lyrics with the selected provider',
+            first: true,
+            last: !enabled,
+          ),
+          if (enabled) ...[
+            select('lyricsAiActivationMode', 'Trigger', const {
+              'Automatic': 'Automatic',
+              'Manual': 'Manual',
+            }),
+            if (!direct)
+              select('lyricsAiTranslationMode', 'Mode', const {
+                'Literal': 'Literal',
+                'Transcribed': 'Transcribed',
+              }),
+            select(
+              'lyricsAiTargetLanguage',
+              'Target language',
+              languages,
+              last: true,
+            ),
+          ],
+          _groupHeader(cs, 'Provider'),
+          select(
+            'lyricsAiProvider',
+            'Provider',
+            {for (final id in providers) id: id},
+            first: true,
+            last: provider != 'DeepL',
+          ),
+          if (provider == 'DeepL')
+            select('lyricsDeepLFormality', 'Formality', const {
+              'default': 'Default',
+              'prefer_more': 'More formal',
+              'prefer_less': 'Less formal',
+            }, last: true),
+          if (!direct)
+            _SettingsGroupedRow(
+              isFirst: true,
+              isLast: true,
+              title: 'Credentials',
+              subtitle: prefs['lyricsAiConfigured'] == true
+                  ? 'Configured'
+                  : 'Required. Enter it in Advanced settings',
+              trailing: Icon(
+                prefs['lyricsAiConfigured'] == true
+                    ? Icons.check_circle_outline_rounded
+                    : Icons.info_outline_rounded,
+              ),
+            ),
+          _groupHeader(cs, 'Display'),
+          toggle(
+            'lyricsShowTranslations',
+            'Show translations',
+            'Display translated lines under the lyrics',
+            first: true,
+          ),
+          toggle(
+            'lyricsRomanizationEnabled',
+            'Romanization',
+            'Show pronunciation in Latin script',
+            last: true,
+          ),
+          if (enabled && languages.length > 1)
+            _SkippedLanguages(ctrl: c, languages: languages),
+          if (!direct)
+            TextButton.icon(
+              onPressed: () => c.showDesktopSettings('desktop'),
+              icon: const Icon(Icons.open_in_new_rounded),
+              label: const Text('Advanced provider settings'),
+            ),
+        ],
+      );
+    }
+
     if (selected == 'floating') {
       return ListView(
         key: const PageStorageKey('floating'),
@@ -1704,6 +1843,46 @@ class _SettingsGroupedRowState extends State<_SettingsGroupedRow> {
               : content,
         ),
       ),
+    );
+  }
+}
+
+class _SkippedLanguages extends StatelessWidget {
+  const _SkippedLanguages({required this.ctrl, required this.languages});
+  final MetrolistController ctrl;
+  final Map<String, String> languages;
+
+  @override
+  Widget build(BuildContext context) {
+    final skipped = (ctrl.advanced['lyricsAiSkipLanguages'] as String? ?? '')
+        .split(',')
+        .where((tag) => tag.isNotEmpty)
+        .toSet();
+    return ExpansionTile(
+      title: const Text('Skip languages'),
+      subtitle: Text(
+        skipped.isEmpty
+            ? 'None'
+            : skipped.map((tag) => languages[tag] ?? tag).join(', '),
+      ),
+      children: [
+        for (final entry in languages.entries)
+          if (entry.key != 'device')
+            CheckboxListTile(
+              title: Text(entry.value),
+              value: skipped.contains(entry.key),
+              onChanged: (checked) {
+                if (checked == true) {
+                  skipped.add(entry.key);
+                } else {
+                  skipped.remove(entry.key);
+                }
+                ctrl.send(
+                  'preference lyricsAiSkipLanguages ${skipped.isEmpty ? "NONE" : skipped.join(",")}',
+                );
+              },
+            ),
+      ],
     );
   }
 }

@@ -1,0 +1,170 @@
+stage startup
+PASS engine ready
+PASS signed out
+PASS fresh profile is idle
+PASS player muted
+stage search
+PASS search results
+PASS four distinct search results
+stage play
+PASS first song and queue loaded
+PASS playback started
+playback samples ms=640,1640,2650,3650,4660 wall=4025
+PASS playback position advances every sample
+PASS playback advances near real time
+PASS still muted
+stage sleep timer defaults
+PASS timer available
+PASS initial timer defaults
+PASS save defaults without starting
+PASS saving keeps timer idle
+PASS reject duration beyond 23h59m
+PASS start with fade
+PASS cancel keeps playing
+stage sustained playback
+PASS finish song when timer expires
+PASS live countdown
+sustained ms=60350 wall=60449
+PASS one minute of continuous playback
+position advances=240
+PASS at least two position updates per second on average
+PASS deadline switches to end of song
+PASS cancel end of song
+stage pause
+PASS start one-minute timer
+PASS paused
+expiry ms=60125
+PASS timer paused at deadline
+paused ms=127350,127350
+PASS paused position stationary
+stage resume
+PASS resumed
+PASS resume keeps position
+PASS resume started
+resume samples ms=127530,128540,129540,130550,131550 wall=4021
+PASS resume position advances every sample
+PASS resume advances near real time
+stage seek
+PASS duration known
+PASS seek reached 93860
+PASS after seek started
+after seek samples ms=94034,95044,96044,97054,98054 wall=4020
+PASS after seek position advances every sample
+PASS after seek advances near real time
+PASS position continues from seek target
+stage lyrics
+INFO timed lyric lines=44 active line@ms=16@99604,17@104624
+stage play next
+PASS play next inserted after current
+stage next
+PASS next selects queued song
+PASS next song started
+next song samples ms=600,1610,2610,3620,4620 wall=4023
+PASS next song position advances every sample
+PASS next song advances near real time
+stage repeat one
+PASS repeat ALL
+PASS repeat ONE
+PASS track duration available
+PASS playing near end
+PASS same song restarted
+PASS repeat started
+repeat samples ms=570,1580,2580,3590,4590 wall=4022
+PASS repeat position advances every sample
+PASS repeat advances near real time
+PASS repeat OFF
+stage automatic advance
+PASS track duration available
+PASS playing near end
+PASS automatic advance follows queue order
+PASS following song started
+following song samples ms=670,1680,2680,3690,4690 wall=4019
+PASS following song position advances every sample
+PASS following song advances near real time
+stage sleep at end of song
+PASS end of song with fade
+PASS track duration available
+PASS playing near end
+PASS stopped
+PASS sleep prevents automatic next song
+stage download
+PASS unplayed search track to download
+PASS download completed
+stage format
+PASS media format reply
+INFO format bytes=4340467 mime=none codec=none
+PASS format reports audio bytes
+PASS format bytes match a file in the test profile
+INFO matching file extension=.opus
+PASS media addLibrary reply
+PASS add downloaded track to library
+stage play from downloads
+PASS downloads restarted the downloaded track
+PASS downloads playback started
+downloads playback samples ms=530,1540,2540,3550,4560 wall=4020
+PASS downloads playback position advances every sample
+PASS downloads playback advances near real time
+PASS downloads uses downloaded audio
+PASS seek before next source
+stage play from library
+PASS library view loaded
+PASS downloaded track listed in library
+PASS library restarted the downloaded track
+PASS library playback started
+library playback samples ms=560,1570,2570,3570,4580 wall=4020
+PASS library playback position advances every sample
+PASS library playback advances near real time
+PASS library uses downloaded audio
+PASS seek before next source
+stage play from search
+PASS search view loaded
+PASS downloaded track listed in search
+PASS search restarted the downloaded track
+PASS search playback started
+search playback samples ms=650,1660,2660,3670,4670 wall=4021
+PASS search playback position advances every sample
+PASS search playback advances near real time
+PASS search uses downloaded audio
+PASS seek before next source
+stage long playback
+PASS repeat ALL
+PASS repeat ONE
+INFO memory process=Metrolist pid=7916
+memory s=1 workingSetMB=216 privateMB=228 position=61904
+memory s=10 workingSetMB=216 privateMB=228 position=70954
+memory s=20 workingSetMB=216 privateMB=228 position=81014
+memory s=30 workingSetMB=217 privateMB=228 position=91074
+memory s=40 workingSetMB=215 privateMB=225 position=101124
+memory s=50 workingSetMB=214 privateMB=225 position=111184
+memory s=60 workingSetMB=214 privateMB=224 position=121244
+memory s=70 workingSetMB=212 privateMB=221 position=131294
+memory s=80 workingSetMB=212 privateMB=221 position=141354
+memory s=90 workingSetMB=212 privateMB=221 position=151424
+memory s=100 workingSetMB=212 privateMB=221 position=161474
+memory s=110 workingSetMB=210 privateMB=220 position=171534
+memory s=120 workingSetMB=209 privateMB=220 position=181584
+memory s=130 workingSetMB=209 privateMB=220 position=191644
+memory s=140 workingSetMB=209 privateMB=220 position=201694
+memory s=150 workingSetMB=206 privateMB=220 position=211744
+memory s=160 workingSetMB=206 privateMB=220 position=221804
+memory s=170 workingSetMB=206 privateMB=220 position=230854
+memory s=180 workingSetMB=204 privateMB=220 position=240904
+memory s=190 workingSetMB=201 privateMB=220 position=250954
+memory s=200 workingSetMB=200 privateMB=221 position=261014
+memory s=210 workingSetMB=200 privateMB=221 position=9820
+memory s=220 workingSetMB=198 privateMB=221 position=19890
+memory s=230 workingSetMB=196 privateMB=221 position=29940
+memory s=240 workingSetMB=195 privateMB=221 position=39990
+memory s=250 workingSetMB=193 privateMB=221 position=50040
+memory s=260 workingSetMB=187 privateMB=221 position=60350
+memory s=270 workingSetMB=176 privateMB=221 position=70140
+memory s=280 workingSetMB=168 privateMB=221 position=80190
+memory s=290 workingSetMB=163 privateMB=221 position=90500
+memory s=300 workingSetMB=163 privateMB=221 position=100300
+memory s=310 workingSetMB=162 privateMB=220 position=110350
+long ms played=310876 wall=310881
+PASS requested playback duration reached
+INFO working set MB first=216 min=162 max=217 last=162
+INFO private MB first=228 min=220 max=228 last=220
+PASS repeat OFF
+DONE

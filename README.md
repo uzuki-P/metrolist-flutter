@@ -1,4 +1,4 @@
-# Metrolist Flutter 14.2.38
+# Metrolist Flutter 14.2.42
 
 Native Flutter 3.38.10 Material 3 desktop UI powered by the isolated Metrolist+ v14 Kotlin/JVM backend over newline-delimited JSON stdio IPC.
 
@@ -79,6 +79,15 @@ visibility, imported fonts, Windows taskbar progress and the two pane
 widths are shared. The interface stays in English, including after a backup
 restore. Content and lyric translation languages remain independent.
 Podcasts are hidden and excluded from startup choices.
+
+Search Settings for **Storage** to review cache usage, change limits or
+unblock songs and artists. **Lyrics translation** controls the provider,
+language and display. Configure provider credentials in **Advanced settings**.
+In an editable playlist, choose **Use song artwork** to copy an available
+song image into the profile. Unlocking the playlist for reordering disables
+row swipes.
+
+See [Phases 20 through 22](docs/PHASES_20_22.md) for Windows results.
 
 Use Ctrl+, for Settings, Ctrl+/ for shortcut help, Ctrl+Shift+L for logs,
 and / for search. With text input unfocused, Space toggles playback,

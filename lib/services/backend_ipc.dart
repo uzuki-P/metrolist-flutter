@@ -923,6 +923,11 @@ class MetrolistController extends ChangeNotifier {
     return true;
   }
 
+  Future<Map<String, dynamic>> storageAction(
+    String action,
+    Map<String, dynamic> data,
+  ) => _media('local', 'storage', {'action': action, 'data': data});
+
   Future<Map<String, dynamic>> libraryIndex(String query) =>
       _media('local', 'libraryIndex', {'query': query});
 

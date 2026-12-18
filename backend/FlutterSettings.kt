@@ -28,6 +28,8 @@ import com.metrolist.desktop.ui.screens.settings.IntegrationsOverlay
 import com.metrolist.desktop.ui.screens.settings.SettingsOverlay
 import com.metrolist.desktop.ui.theme.MetrolistTheme
 import com.metrolist.desktop.state.playback.PlayerState
+import com.metrolist.desktop.state.DesktopLocaleManager
+import com.metrolist.shared.api.lyrics.AiProviderPresets
 import com.metrolist.shared.model.LyricsProvider
 import com.metrolist.shared.settings.AppLayout
 import com.metrolist.shared.settings.BlockedContent
@@ -38,6 +40,7 @@ import com.metrolist.shared.settings.ResumeOnOpenMode
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.SliderStyle
 import com.metrolist.shared.settings.ThemeMode
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.awt.EventQueue
@@ -148,6 +151,20 @@ internal class FlutterSettings(private val database: MusicDatabase, private val 
         emit("""{"settingsClosed":true}""")
     }
 
+    private fun directTranslationProvider(id: String) = id == "DeepL (keyless)" || id == "Google Translate"
+
+    private val translationLanguages by lazy { DesktopLocaleManager.languages().filterNot { it.isSystem } }
+
+    // Reports only whether credentials exist. Keys, OAuth tokens, prompts and endpoints are never published.
+    private fun translationConfigured(): Boolean = with(Settings.shared) {
+        val preset = AiProviderPresets.find(lyricsAiProvider) ?: return false
+        when {
+            directTranslationProvider(preset.id) || preset.keyless -> true
+            preset.id == "DeepL" -> lyricsDeepLApiKey.isNotBlank()
+            else -> lyricsAiApiKeyFor(preset.id).isNotBlank() || (preset.supportsOAuth && lyricsOpenRouterOAuthKey.isNotBlank())
+        }
+    }
+
     fun update(arg: String) = with(Settings.shared) {
         val value = arg.substringAfter(' ')
         when (arg.substringBefore(' ')) {
@@ -195,6 +212,30 @@ internal class FlutterSettings(private val database: MusicDatabase, private val 
                 } else if (value == "NONE" || providers.all { it in valid }) {
                     lyricsEnabledProviders = value
                 }
+            }
+            "lyricsShowTranslations" -> value.toBooleanStrictOrNull()?.let { lyricsShowTranslations = it }
+            "lyricsRomanizationEnabled" -> value.toBooleanStrictOrNull()?.let { lyricsRomanizationEnabled = it }
+            "lyricsAiSkipLanguages" -> {
+                val tags = value.split(',').filter { it.isNotBlank() && it != "NONE" }.distinct()
+                if (tags.all { tag -> translationLanguages.any { it.tag == tag } }) lyricsAiSkipLanguages = tags.joinToString(",")
+            }
+            "lyricsAiTranslationEnabled" -> value.toBooleanStrictOrNull()?.let {
+                lyricsAiTranslationEnabled = it
+                if (it) lyricsShowTranslations = true
+            }
+            "lyricsAiActivationMode" -> if (value in setOf("Automatic", "Manual")) lyricsAiActivationMode = value
+            "lyricsAiTranslationMode" -> if (value in setOf("Literal", "Transcribed") && !directTranslationProvider(lyricsAiProvider)) {
+                lyricsAiTranslationMode = value
+            }
+            "lyricsAiTargetLanguage" -> if (value == "device" || translationLanguages.any { it.tag == value }) lyricsAiTargetLanguage = value
+            "lyricsDeepLFormality" -> if (value in setOf("default", "prefer_more", "prefer_less")) lyricsDeepLFormality = value
+            "lyricsAiProvider" -> AiProviderPresets.all.firstOrNull { it.id == value }?.let { selected ->
+                setLyricsAiApiKey(lyricsAiProvider, lyricsAiApiKeyFor(lyricsAiProvider))
+                lyricsAiProvider = selected.id
+                if (selected.id != "OpenRouter") lyricsOpenRouterOAuthSession = ""
+                if (selected.endpoint.isNotBlank()) lyricsAiBaseUrl = selected.endpoint
+                lyricsAiModel = selected.defaultModel
+                if (directTranslationProvider(selected.id)) lyricsAiTranslationMode = "Literal"
             }
             "floatingLyricsWordAnimation" -> if (value in setOf("SWEEP", "GLOW", "LIFT", "NONE")) floatingLyricsWordAnimation = value
             "floatingLyricsActiveLinePosition" -> value.toIntOrNull()?.let { floatingLyricsActiveLinePosition = it.coerceIn(5, 50) / 100f }
@@ -307,6 +348,24 @@ internal class FlutterSettings(private val database: MusicDatabase, private val 
                 put("lyricsYoutubeCaptionsEnabled", lyricsYoutubeCaptionsEnabled)
                 put("lyricsProviderOrder", LyricsProvider.parseUserOrderFromStoredCsv(lyricsProviderOrder).joinToString(",") { it.name })
                 put("lyricsEnabledProviders", LyricsProvider.parseEnabledFromStoredCsv(lyricsEnabledProviders).joinToString(",") { it.name })
+                put("lyricsShowTranslations", lyricsShowTranslations)
+                put("lyricsRomanizationEnabled", lyricsRomanizationEnabled)
+                put("lyricsAiSkipLanguages", lyricsAiSkipLanguages)
+                put("lyricsAiTranslationEnabled", lyricsAiTranslationEnabled)
+                put("lyricsAiActivationMode", lyricsAiActivationMode)
+                put("lyricsAiTranslationMode", lyricsAiTranslationMode)
+                put("lyricsAiTargetLanguage", lyricsAiTargetLanguage)
+                put("lyricsDeepLFormality", lyricsDeepLFormality)
+                put("lyricsAiProvider", AiProviderPresets.find(lyricsAiProvider)?.id ?: lyricsAiProvider)
+                put("lyricsAiConfigured", translationConfigured())
+                put("lyricsTranslationLanguages", buildJsonArray {
+                    translationLanguages.forEach {
+                        add(buildJsonObject {
+                            put("id", it.tag)
+                            put("label", it.displayName ?: it.tag)
+                        })
+                    }
+                })
                 put("floatingLyricsWordAnimation", floatingLyricsWordAnimation)
                 put("floatingLyricsActiveLinePosition", floatingLyricsActiveLinePosition)
                 put("floatingLyricsLineSpacing", floatingLyricsLineSpacing)

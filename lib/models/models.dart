@@ -96,7 +96,9 @@ class PlaylistInfo {
 }
 
 class LyricLine {
+  final String translation;
   const LyricLine({
+    this.translation = '',
     this.words = const [],
     required this.index,
     required this.timeMs,
@@ -125,6 +127,7 @@ class LyricLine {
       ));
     }
     return LyricLine(
+      translation: j['translation'] as String? ?? '',
       words: words,
       index: index,
       timeMs: (j['time'] is num) ? (j['time'] as num).toInt() : -1,

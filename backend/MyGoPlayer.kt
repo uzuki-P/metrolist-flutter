@@ -1,5 +1,6 @@
 package com.metrolist.desktop
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.window.awaitApplication
 import com.metrolist.desktop.floating.FloatingLyricsWindow
@@ -43,6 +44,7 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -141,7 +143,6 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
         put("history", getString(Res.string.history))
         put("statistics", getString(Res.string.statistics))
         put("settings", getString(Res.string.settings))
-        put("integrations", getString(Res.string.integrations))
         put("recent_searches", getString(Res.string.recent_searches))
         put("search_music", getString(Res.string.search_music))
         put("refresh", getString(Res.string.refresh))
@@ -411,7 +412,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                 }
                 val entries = LyricsState.currentLyricsEntries
                 val offset = LyricsUtils.combinedLyricsOffsetMs(LyricsState.currentLyricsOffsetMs, Settings.shared.globalLyricsOffsetMs)
-                val signature = Triple(track?.id to offset, entries, LyricsState.isLyricsLoading)
+                val signature = Triple(track?.id to offset, entries, Triple(LyricsState.isLyricsLoading, Settings.shared.lyricsShowTranslations, Settings.shared.lyricsRomanizationEnabled))
                 if (lastLyrics != signature) {
                     lastLyrics = signature
                     val linesJson = buildJsonArray {
@@ -420,6 +421,11 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                 add(buildJsonObject {
                                     put("time", if (it.time < 0) -1L else (it.time - offset).coerceAtLeast(0))
                                     put("text", it.text)
+                                    val secondary = listOfNotNull(
+                                        it.romanizedText.takeIf { Settings.shared.lyricsRomanizationEnabled },
+                                        it.translatedText.takeIf { Settings.shared.lyricsShowTranslations },
+                                    ).filter { value -> value.isNotBlank() && value != it.text }.distinct()
+                                    if (secondary.isNotEmpty()) put("translation", secondary.joinToString("\n"))
                                     it.words?.takeIf { words -> words.any { word -> !word.isLineTimed } }?.let { words ->
                                         put("words", buildJsonArray {
                                             words.forEach { word ->
@@ -458,6 +464,8 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
             if (showWindows && playerWindows == null) {
                 playerWindows = launch {
                     awaitApplication {
+                        // Keep the composition observing playback when both windows are hidden.
+                        LaunchedEffect(Unit) { awaitCancellation() }
                         FloatingLyricsWindow()
                         com.metrolist.desktop.ui.components.MiniplayerWindow()
                     }
@@ -469,14 +477,13 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
             val state = buildJsonObject {
                 track?.let { put("track", it.summary(queue.entries.getOrNull(queue.currentIndex)?.key ?: -1)) }
                 put("liked", track != null && SongLikeState.isLiked(track.id))
-                put("playing", PlayerState.isPlaying)
+                put("playing", PlayerState.isPlaying || recovery.waitingForSeek)
                 put("loading", PlayerState.isPlaybackLoading)
                 put("downloadPlayback", PlayerState.player.currentPlaybackResource.value?.let {
                     it.videoId == track?.id && it.profileId == "downloaded-audio"
                 } == true)
                 put("surprisePinned", Settings.shared.speedDialSurprisePinned)
                 put("reconnecting", PlayerState.isReconnecting)
-                put("castAvailable", Settings.shared.castEnabled && Settings.shared.showPlayerCastButton && !PlayerState.isListenTogetherGuest())
                 // The cached position updates only once per second without a visible Compose window.
                 put("position", PlayerState.player.currentPlaybackPositionMs())
                 put("duration", PlayerState.player.duration.value)
@@ -528,9 +535,10 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     "preferencesReady" -> settingsReady = true
                     "onboarding" -> showFlutterOnboarding { output.trySend("""{"requestLogin":true}""") }
                     "surprisePin" -> arg.toBooleanStrictOrNull()?.let { Settings.shared.speedDialSurprisePinned = it }
-                    "listenTogether" -> if (Settings.shared.listenTogetherEnabled) showFlutterRoom() else settingsWindow.show("integrations")
-                    "castDialog" -> if (Settings.shared.castEnabled && !PlayerState.isListenTogetherGuest()) showFlutterCast()
                     "miniplayer" -> PlayerState.showMiniplayer = !PlayerState.showMiniplayer
+                    "translateLyrics" -> if (arg == PlayerState.currentTrack?.id && Settings.shared.lyricsAiTranslationEnabled) {
+                        LyricsState.setManualLyricsTranslation(!LyricsState.manualAiTranslationEnabled)
+                    }
                     "lyricsTools" -> showFlutterLyricsTools(arg)
                     "shareLyrics" -> {
                         val payload = runCatching { Json.parseToJsonElement(arg).jsonObject }.getOrNull() ?: continue
@@ -556,6 +564,10 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                             changeHistory(action.removeSuffix("History"), parts[3])
                                         }
                                         buildJsonObject { put("success", ok) }
+                                    }
+                                    "storage" -> {
+                                        val request = Json.parseToJsonElement(parts[3]).jsonObject
+                                        storageAction(request.getValue("action").jsonPrimitive.content, request.getValue("data").toString())
                                     }
                                     "libraryIndex" -> libraryIndex(database, parts[3])
                                     "blockArtistCard", "unblockArtistCard" -> setCollectionArtistBlocked(id, action == "blockArtistCard", parts[3])
@@ -608,11 +620,6 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                             } else saveCollection(database, originalMode, requireNotNull(originalPage), action == "save")
                                         }
                                         buildJsonObject { put("success", ok) }
-                                    }
-                                    "suggestTrack" -> {
-                                        require(PlayerState.isListenTogetherGuest())
-                                        com.metrolist.desktop.state.playback.ListenTogetherState.suggestTrack(requireNotNull(song))
-                                        buildJsonObject { put("success", true) }
                                     }
                                     "refetch" -> {
                                         val refreshed = withContext(Dispatchers.IO) {
@@ -1024,6 +1031,8 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                         if (args.size != 3 || args[0].toIntOrNull() != request || args[1] != activePlaylistId) continue
                         val playlist = playlists.firstOrNull { it.id == activePlaylistId && it.isEditable } ?: continue
                         val data = runCatching { Json.parseToJsonElement(args[2]).jsonObject }.getOrNull() ?: continue
+                        val cover = data["cover"]?.jsonPrimitive?.content
+                        if (cover != null && cover.startsWith("https://") && songs.none { it.thumbnail == cover }) continue
                         val inserted = if (command == "playlistInsert") {
                             val songId = data["song"]?.jsonPrimitive?.content ?: continue
                             if (data["recommended"]?.jsonPrimitive?.booleanOrNull == true) {
@@ -1042,7 +1051,6 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                                 } else {
                                     val name = data["name"]?.jsonPrimitive?.content?.trim().orEmpty()
                                     val description = data["description"]?.jsonPrimitive?.content.orEmpty()
-                                    val cover = data["cover"]?.jsonPrimitive?.content
                                     val unchanged = name == playlist.name && description == playlist.description.orEmpty()
                                     val edited = unchanged || (name.isNotEmpty() && com.metrolist.shared.playlist.updateStoredPlaylist(
                                         database, repository, playlist.id, playlist.name, playlist.description, name, description
@@ -1292,7 +1300,7 @@ internal suspend fun runMyGoPlayer(executable: String) = withContext(Dispatchers
                     "autoplay" -> Settings.shared.autoLoadMore = !Settings.shared.autoLoadMore
                     "volume" -> arg.toFloatOrNull()?.let { PlayerState.setVolumeLevel(it) }
                     "sleepTimer" -> updateSleepTimer(arg)
-                    "toggle" -> PlayerState.togglePlay()
+                    "toggle" -> if (recovery.waitingForSeek) PlayerState.pause() else PlayerState.togglePlay()
                     "next" -> PlayerState.skipNext()
                     "previous" -> PlayerState.skipPrevious()
                     "seek" -> arg.toLongOrNull()?.let { recovery.seek(it) }

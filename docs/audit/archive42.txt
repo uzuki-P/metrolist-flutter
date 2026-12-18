@@ -1,0 +1,26 @@
+PASS signed out
+PASS empty source
+PASS source playlist
+PASS cache and block list overview
+PASS reject negative image limit
+PASS image cache limit
+PASS clear disposable song cache
+PASS provider order and disabled sources
+PASS floating lyric animation
+PASS filter and history limit
+PASS duration and opacity
+PASS v14 backup created
+SAVED
+PASS signed out
+PASS separate destination
+PASS invalid archive rejected
+PASS account import rejects signed-out archive
+PASS signed out
+PASS destination replaced
+PASS layout restored
+PASS audio quality and lyrics offset restored
+PASS provider choices restored
+PASS translation preferences restored
+PASS romanization and skipped language restored
+PASS no translation secrets in preferences
+DONE

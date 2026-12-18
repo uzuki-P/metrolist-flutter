@@ -9,13 +9,17 @@
 param(
     [switch]$SilentVm,
     [switch]$Extended,
+    [ValidateRange(0, 720)][int]$SoakMinutes = 0,
     [switch]$NetworkRecovery,
     [switch]$InterruptStream,
+    [ValidateSet("Resume","SeekAgain","Pause")][string]$DuringOutage = "Resume",
+    [ValidateRange(12,60)][int]$OutageSeconds = 12,
     [string]$Engine = "$env:LOCALAPPDATA\Programs\Metrolist Flutter\backend\Metrolist.exe"
 )
 $ErrorActionPreference = "Stop"
+if ($SoakMinutes) { $Extended = $true }
 if (!$SilentVm) { throw "This test starts real playback. Pass -SilentVm to confirm you are on a silent test VM." }
-if (Get-Process -Name Metrolist -ErrorAction SilentlyContinue) { throw "Close Metrolist before running this test." }
+if (Get-Process -Name Metrolist -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path -LiteralPath $Engine).Path }) { throw "Close Metrolist before running this test." }
 if ($InterruptStream) { $NetworkRecovery = $true }
 if ($NetworkRecovery -and ($Extended -or !$PSBoundParameters.ContainsKey('Engine'))) {
     throw 'Pass a disposable -Engine path and omit -Extended for the network check.'
@@ -218,8 +222,6 @@ public class Test {
     Stage("play from search");
     PlayFromView("search 0 ed sheeran",id,"search");
 
-    Stage("offline");
-    Log("INFO network outage not simulated: the app has no offline API, offline playback untested");
 
     Stage("long playback");
     Cycle("ALL");
@@ -230,13 +232,14 @@ public class Test {
     var owned=new List<long>();
     long played=0, previous=Position(), stalled=0, sampled=0, last=0;
     var clock=Stopwatch.StartNew();
-    while(clock.ElapsedMilliseconds<310000){
+    long required=Math.Max(300000,60000L*Int32.Parse(Environment.GetEnvironmentVariable("SOAK_MINUTES")));
+    while(clock.ElapsedMilliseconds<required+10000){
       Pump(1000);
       long now=clock.ElapsedMilliseconds, at=Position(), step=at-previous;
       bool wrapped=step<0 && at<10000 && previous>Number("duration")-10000;
       if(step<0 && !wrapped) throw new Exception("position jumped back at ms="+now);
       if(Track()!=id) throw new Exception("track changed at ms="+now);
-      if(Running() && (step>0 || wrapped)){played+=wrapped ? at : step;stalled=0;}
+      if(Running() && (step>0 || wrapped)){played+=wrapped ? Number("duration")-previous+at : step;stalled=0;}
       else stalled+=now-last;
       if(stalled>5000) throw new Exception("playback stalled at ms="+now);
       previous=at; last=now;
@@ -249,7 +252,7 @@ public class Test {
       }
     }
     Log("long ms played="+played+" wall="+clock.ElapsedMilliseconds);
-    Check(played>=300000,"at least five minutes of playback");
+    Check(played>=required,"requested playback duration reached");
     Log("INFO working set MB first="+working.First()+" min="+working.Min()+" max="+working.Max()+" last="+working.Last());
     Log("INFO private MB first="+owned.First()+" min="+owned.Min()+" max="+owned.Max()+" last="+owned.Last());
     Cycle("OFF");
@@ -266,7 +269,19 @@ public class Test {
     Stage("network recovery");
     long target=Number("duration")*2/3;
     Send("seek "+target);
+    string action=Environment.GetEnvironmentVariable("OUTAGE_ACTION");
+    int total=Int32.Parse(Environment.GetEnvironmentVariable("OUTAGE_SECONDS"));
     Pump(8000);
+    if(action=="Pause"){
+      Check(Flag("playing"),"playback requested before pause");
+      Send("toggle");
+      Until(()=>!Flag("playing"),5,"user paused while offline");
+    } else if(action=="SeekAgain"){
+      target=Number("duration")/3;
+      Send("seek "+target);
+      Log("INFO replaced first seek while offline");
+    }
+    Pump((total-12)*1000);
     long held=Position();
     Pump(4000);
     bool stalled=!Running() || Flag("reconnecting") || Position()<target-1000 || Position()-held<1000;
@@ -274,6 +289,12 @@ public class Test {
     Log(stalled ? "INFO interruption observed" : "INFO stream continued from buffer");
     File.WriteAllText(Path.Combine(root,"resume"),"");
     Until(()=>File.Exists(Path.Combine(root,"online")),20,"outbound block removed");
+    if(action=="Pause"){
+      Pump(15000);
+      Check(!Flag("playing") && Math.Abs(Position()-held)<1500,"reconnection respects pause");
+      return;
+    }
+    Check(stalled,"seek was interrupted");
     Until(()=>Track()==id && Running() && Position()>target+2000 && Position()<target+120000,75,"original stream advancing without user input");
     Advancing("stream after interruption");
   }
@@ -325,6 +346,10 @@ public class Test {
     Send("view 1 search 0 "+(interrupt ? "1 hour relaxing piano music" : "ed sheeran"));
     Until(()=>Convert.ToInt32(results["request"])==1 && List(results,"results").Length>0,60,"search results");
     var found=Rows(results,"results");
+    if(Int32.Parse(Environment.GetEnvironmentVariable("SOAK_MINUTES"))>0){
+      Extended(found,new string[0]);
+      return;
+    }
     if(interrupt) {
       int pick=Array.FindIndex(found,r=>Convert.ToInt64(r["seconds"])>=1800);
       Check(pick>=0,"long track for unbuffered seek");
@@ -445,7 +470,7 @@ public class Test {
     if(Environment.GetEnvironmentVariable("CHECKEXTENDED")=="1") Extended(found,ids);
   }
   static void Main(){
-    int limit=Environment.GetEnvironmentVariable("CHECKEXTENDED")=="1" ? 1500000 : 480000;
+    int limit=Environment.GetEnvironmentVariable("CHECKEXTENDED")=="1" ? 1500000 + 60000*Int32.Parse(Environment.GetEnvironmentVariable("SOAK_MINUTES")) : 480000;
     var watchdog=new Timer(_=>{Log("FAIL TIMEOUT watchdog at stage "+stage);Environment.Exit(1);},null,limit,Timeout.Infinite);
     var reader=new Thread(()=>{
       try{string line;while((line=Console.ReadLine())!=null)inbox.Add(line);}
@@ -474,9 +499,12 @@ $start.EnvironmentVariables["METROLIST_BACKUP"] = ""
 $start.EnvironmentVariables["CHECKLOG"] = "$root\checks.log"
 $start.EnvironmentVariables["CHECKROOT"] = $root
 $start.EnvironmentVariables["CHECKEXTENDED"] = if ($Extended) { "1" } else { "" }
+$start.EnvironmentVariables["OUTAGE_ACTION"] = $DuringOutage
+$start.EnvironmentVariables["OUTAGE_SECONDS"] = "$OutageSeconds"
 $start.EnvironmentVariables["CHECKINTERRUPT"] = if ($InterruptStream) { "1" } else { "" }
 $start.EnvironmentVariables["CHECKNETWORK"] = if ($NetworkRecovery) { "1" } else { "" }
-$seconds = if ($Extended) { 1560 } else { 540 }
+$start.EnvironmentVariables["SOAK_MINUTES"] = "$SoakMinutes"
+$seconds = if ($Extended) { 1560 + 60*$SoakMinutes } else { 540 }
 Write-Output "Test files in $root"
 $process = [System.Diagnostics.Process]::Start($start)
 if ($NetworkRecovery) {

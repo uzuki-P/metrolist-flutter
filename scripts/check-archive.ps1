@@ -1,6 +1,6 @@
 param([string]$Engine = "$env:LOCALAPPDATA\Programs\Metrolist Flutter\backend\Metrolist.exe")
 $ErrorActionPreference = 'Stop'
-if (Get-Process -Name Metrolist -ErrorAction SilentlyContinue) { throw 'Close Metrolist before this check.' }
+if (Get-Process -Name Metrolist -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path -LiteralPath $Engine).Path }) { throw 'Close Metrolist before this check.' }
 $root = Join-Path $env:TEMP ("metrolist-archive-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
 Add-Type -ReferencedAssemblies System.Web.Extensions,System.Core -OutputAssembly "$root\check.exe" -OutputType ConsoleApplication -TypeDefinition @'
@@ -19,14 +19,19 @@ class Archive {
         if(!ok) throw new Exception(message);
         Log("PASS "+message);
     }
-    static object Read(string key) {
+    static object Read(string key,bool full=false) {
         var json = new JavaScriptSerializer();
         string line;
         while ((line=Console.ReadLine())!=null) {
             var row=json.Deserialize<Dict>(line);
-            if(row.ContainsKey(key) && !(row[key] is string)) return row[key];
+            if(row.ContainsKey(key) && !(row[key] is string)) return full ? row : row[key];
         }
         throw new Exception("Engine closed while waiting for "+key);
+    }
+    static Dict Storage(string action,object data) {
+        var body = new JavaScriptSerializer().Serialize(new {action=action, data=data});
+        Send("media 47 local storage "+body);
+        return (Dict)Read("mediaId",true);
     }
     static string[] Playlists() {
         return ((System.Collections.IEnumerable)Read("playlists")).Cast<Dict>().Select(p=>(string)p["title"]).ToArray();
@@ -41,6 +46,15 @@ class Archive {
                 Check(names.Length==0,"empty source");
                 Send("createPlaylist Original");
                 Check(Playlists().SequenceEqual(new[]{"Original"}),"source playlist");
+                var status=Storage("overview",new {});
+                Check((bool)status["success"] && status.ContainsKey("blockedArtists") && status.ContainsKey("blockedSongs"),"cache and block list overview");
+                Check(!(bool)Storage("setLimit",new {target="images",mb=-5})["success"],"reject negative image limit");
+                Check(Convert.ToInt32(Storage("setLimit",new {target="images",mb=512})["imageLimitMb"])==512,"image cache limit");
+                Check((bool)Storage("clear",new {target="songs"})["success"],"clear disposable song cache");
+                Send("preference lyricsAiProvider Google Translate");
+                Send("preference lyricsAiActivationMode Manual");
+                Send("preference lyricsAiSkipLanguages en");
+                Send("preference lyricsRomanizationEnabled true");
                 Send("preference audioQuality HIGH");
                 Send("preference globalLyricsOffsetMs 300");
                 Send("preference explicitFilter ONLY");
@@ -79,6 +93,9 @@ class Archive {
                 Check((bool)settings["topPlayer"] && (string)prefs["appLayout"]=="FOCUSED","layout restored");
                 Check((string)prefs["audioQuality"]=="HIGH" && Convert.ToInt32(prefs["globalLyricsOffsetMs"])==300,"audio quality and lyrics offset restored");
                 Check((string)prefs["lyricsEnabledProviders"]=="" && ((string)prefs["lyricsProviderOrder"]).StartsWith("KUGOU,"),"provider choices restored");
+                Check((string)prefs["lyricsAiProvider"]=="Google Translate" && (string)prefs["lyricsAiActivationMode"]=="Manual","translation preferences restored");
+                Check((bool)prefs["lyricsRomanizationEnabled"] && (string)prefs["lyricsAiSkipLanguages"]=="en","romanization and skipped language restored");
+                Check(!prefs.ContainsKey("lyricsAiApiKey") && !prefs.ContainsKey("lyricsOpenRouterOAuthSession"),"no translation secrets in preferences");
                 Log("DONE");
             }
         } catch(Exception e) { Log("FAIL "+e.Message); }

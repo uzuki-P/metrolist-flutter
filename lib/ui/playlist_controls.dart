@@ -537,9 +537,12 @@ class SongSwipeActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final remove = ctrl.swipeToRemoveSong && ctrl.editablePlaylist != null;
+    final editable = ctrl.editablePlaylist != null;
+    // v14 turns every swipe off while a playlist is unlocked for reordering.
+    final reordering = editable && !ctrl.playlistEditLock;
+    final remove = ctrl.swipeToRemoveSong && editable && !reordering;
     final next = ctrl.swipeToSong;
-    if (!enabled || !(remove || next)) return child;
+    if (!enabled || reordering || !(remove || next)) return child;
     final cs = Theme.of(context).colorScheme;
     Widget background(Alignment alignment, IconData icon, Color color) =>
         Container(

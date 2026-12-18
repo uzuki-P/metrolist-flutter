@@ -64,6 +64,23 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('translated text preserves the original line and seek time', (
+    tester,
+  ) async {
+    final original = lines[1];
+    addTearDown(() => lines[1] = original);
+    lines[1] = LyricLine.fromJson({
+      'text': 'Line 1',
+      'translation': 'Baris satu',
+      'time': 1000,
+    }, 1);
+    await pump(tester);
+    expect(find.text('Line 1'), findsOneWidget);
+    await tester.tap(find.text('Baris satu'));
+    await tester.pumpAndSettle();
+    expect(sought, 1000);
+  });
+
   Future<void> rightClick(WidgetTester tester, String text) async {
     await tester.tap(find.text(text), buttons: kSecondaryButton);
     await tester.pumpAndSettle();
