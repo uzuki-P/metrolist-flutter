@@ -197,12 +197,12 @@ void main() {
         final track = tester.getRect(find.text('First song'));
         if (width > 840) {
           expect(title.right, lessThan(track.left));
-          expect(find.text('Play').hitTestable(), findsOneWidget);
+          expect(find.text('Play all').hitTestable(), findsOneWidget);
           expect(find.text('Shuffle').hitTestable(), findsOneWidget);
         } else {
           expect(title.bottom, lessThan(track.top));
         }
-        expect(find.text('Search in playlist'), findsOneWidget);
+        expect(find.byTooltip('Search songs'), findsOneWidget);
       }
     },
   );

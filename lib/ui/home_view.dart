@@ -1182,6 +1182,7 @@ class _DetailTracksViewState extends State<DetailTracksView> {
   final _focus = FocusNode();
   // Bumped to empty the search field when reordering starts.
   int _searchEpoch = 0;
+  bool _searchOpen = false;
 
   MetrolistController get ctrl => widget.ctrl;
   bool get compact => widget.compact;
@@ -1249,6 +1250,7 @@ class _DetailTracksViewState extends State<DetailTracksView> {
     final sortKey = detailSortKey(ctrl);
     if (_route != ctrl.route) {
       _route = ctrl.route;
+      _searchOpen = false;
       _selecting = false;
       _selected.clear();
       _anchor = null;
@@ -1321,6 +1323,8 @@ class _DetailTracksViewState extends State<DetailTracksView> {
     final suggestions = editable && ctrl.playlistQuery.trim().isEmpty
         ? PlaylistSuggestions(ctrl: ctrl)
         : null;
+    // The search field stays open while a query is active.
+    final searchOpen = _searchOpen || ctrl.playlistQuery.isNotEmpty;
     Widget trackRow(BuildContext context, int i, bool narrow) {
       final t = tracks[i];
       final current = t.id.isNotEmpty && t.id == ctrl.track.id;
@@ -1343,13 +1347,13 @@ class _DetailTracksViewState extends State<DetailTracksView> {
           ? BorderRadius.circular(28)
           : detail
           ? BorderRadius.vertical(
-              top: Radius.circular(i == 0 ? 20 : 4),
-              bottom: Radius.circular(i == tracks.length - 1 ? 20 : 4),
+              top: Radius.circular(i == 0 ? 16 : 4),
+              bottom: Radius.circular(i == tracks.length - 1 ? 16 : 4),
             )
           : BorderRadius.circular(12);
       return Padding(
         key: ObjectKey(t),
-        padding: const EdgeInsets.only(bottom: 2),
+        padding: EdgeInsets.only(bottom: detail ? 3 : 2),
         child: SongSwipeActions(
           ctrl: ctrl,
           song: t,
@@ -1385,16 +1389,16 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                       : null,
                   onLongPress: detail ? () => _toggle(t, tracks) : null,
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: detail ? 8 : 10,
                       vertical: 6,
                     ),
                     child: Row(
                       children: [
                         MetrolistArtwork(
                           url: t.art,
-                          size: 44,
-                          radius: current ? 22 : 8,
+                          size: detail ? 48 : 44,
+                          radius: current ? (detail ? 24 : 22) : 8,
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -1407,8 +1411,10 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                                 maxLines: ctrl.multiline ? 2 : 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: detail ? 16 : 14,
+                                  fontWeight: detail
+                                      ? FontWeight.w500
+                                      : FontWeight.w600,
                                   color: current
                                       ? cs.onPrimaryContainer
                                       : cs.onSurface,
@@ -1419,6 +1425,8 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                                     ? _downloadStateLabel(ctrl, t.state, dlPct)
                                     : isDownloads && t.bytes > 0
                                     ? '${t.artist} · ${(t.bytes / 1048576).toStringAsFixed(1)} MiB'
+                                    : detail && t.seconds > 0
+                                    ? '${t.artist} \u2022 ${formatClock(t.seconds * 1000)}'
                                     : t.artist,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -1432,7 +1440,7 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                             ],
                           ),
                         ),
-                        if (!narrow && t.album.isNotEmpty)
+                        if (!detail && !narrow && t.album.isNotEmpty)
                           SizedBox(
                             width: 160,
                             child: Text(
@@ -1447,7 +1455,7 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                               ),
                             ),
                           ),
-                        if (t.seconds > 0) ...[
+                        if (!detail && t.seconds > 0) ...[
                           const SizedBox(width: 10),
                           Text(
                             formatClock(t.seconds * 1000),
@@ -1504,33 +1512,28 @@ class _DetailTracksViewState extends State<DetailTracksView> {
     Widget list(bool narrow) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (detail && sortable)
+        if (detail && sortable && searchOpen)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: TextField(
               key: ValueKey((ctrl.route, _searchEpoch)),
+              autofocus: true,
               onChanged: ctrl.setPlaylistQuery,
               decoration: InputDecoration(
                 isDense: true,
                 hintText: 'Search in playlist',
                 prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: ctrl.editablePlaylist == null
-                    ? null
-                    : Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'Add song',
-                            onPressed: () => addPlaylistSong(context, ctrl),
-                            icon: const Icon(Icons.playlist_add_rounded),
-                          ),
-                          IconButton(
-                            tooltip: 'Edit playlist',
-                            onPressed: () => editPlaylistDetails(context, ctrl),
-                            icon: const Icon(Icons.edit_outlined),
-                          ),
-                        ],
-                      ),
+                suffixIcon: IconButton(
+                  tooltip: 'Close search',
+                  onPressed: () => setState(() {
+                    _searchOpen = false;
+                    if (ctrl.playlistQuery.isNotEmpty) {
+                      ctrl.setPlaylistQuery('');
+                    }
+                    _searchEpoch++;
+                  }),
+                  icon: const Icon(Icons.close_rounded),
+                ),
               ),
             ),
           ),
@@ -1560,6 +1563,23 @@ class _DetailTracksViewState extends State<DetailTracksView> {
                     album: album,
                     locked: editable ? ctrl.playlistEditLock : null,
                     onLock: _setLock,
+                    onSearch: sortable && !searchOpen
+                        ? () => setState(() => _searchOpen = true)
+                        : null,
+                    extraActions: [
+                      if (editable) ...[
+                        IconButton(
+                          tooltip: 'Add song',
+                          onPressed: () => addPlaylistSong(context, ctrl),
+                          icon: const Icon(Icons.playlist_add_rounded),
+                        ),
+                        IconButton(
+                          tooltip: 'Edit playlist',
+                          onPressed: () => editPlaylistDetails(context, ctrl),
+                          icon: const Icon(Icons.edit_outlined),
+                        ),
+                      ],
+                    ],
                     onSort: (value) => _saveSort(sortKey, value, _descending),
                     onDirection: () => _saveSort(sortKey, _sort, !_descending),
                     onSelect: tracks.isEmpty
@@ -1646,7 +1666,7 @@ class _DetailTracksViewState extends State<DetailTracksView> {
     if (!detail) return list(compact);
     final body = LayoutBuilder(
       builder: (context, c) {
-        final wide = c.maxWidth >= 840 && !ctrl.route.startsWith('album ');
+        final wide = c.maxWidth >= 840;
         final header = _PlaylistHeader(
           page: detailPage,
           availableHeight: c.maxHeight,
@@ -1781,9 +1801,9 @@ class _PlaylistHeader extends StatelessWidget {
     final cover = MetrolistArtwork(
       url: page.art,
       size: wide
-          ? (availableHeight - 182).clamp(84.0, 336.0)
-          : (availableHeight * .48 - 64).clamp(60.0, 108.0),
-      radius: wide ? 28 : 18,
+          ? (availableHeight - 236).clamp(72.0, 336.0)
+          : (availableHeight * .48 - 64).clamp(60.0, 140.0),
+      radius: wide ? 20 : 28,
     );
     void menu(Offset point) {
       if (pl != null) {
@@ -1831,6 +1851,15 @@ class _PlaylistHeader extends StatelessWidget {
       );
     }
 
+    final description = page.description.isNotEmpty
+        ? Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: PlaylistDescription(
+              key: ValueKey(ctrl.route),
+              text: page.description,
+            ),
+          )
+        : null;
     final info = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -1843,8 +1872,8 @@ class _PlaylistHeader extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: wide ? 30 : 22,
-                  fontWeight: FontWeight.w700,
+                  fontSize: wide ? 28 : 24,
+                  fontWeight: FontWeight.w600,
                   height: 1.15,
                 ),
               ),
@@ -1878,7 +1907,17 @@ class _PlaylistHeader extends StatelessWidget {
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
+        ?description,
       ],
+    );
+    final infoCard = Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: info,
     );
     final actions = SizedBox(
       height: 48,
@@ -1892,28 +1931,7 @@ class _PlaylistHeader extends StatelessWidget {
                   shape: const RoundedRectangleBorder(
                     borderRadius: BorderRadius.horizontal(
                       left: Radius.circular(24),
-                      right: Radius.circular(6),
-                    ),
-                  ),
-                ),
-                onPressed: tracks.isEmpty
-                    ? null
-                    : () => playSelection(ctrl, tracks),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('Play'),
-              ),
-            ),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: SizedBox.expand(
-              child: FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.horizontal(
-                      left: Radius.circular(6),
-                      right: Radius.circular(24),
+                      right: Radius.circular(4),
                     ),
                   ),
                 ),
@@ -1922,6 +1940,27 @@ class _PlaylistHeader extends StatelessWidget {
                     : () => playSelection(ctrl, tracks, shuffle: true),
                 icon: const Icon(Icons.shuffle_rounded),
                 label: const Text('Shuffle'),
+              ),
+            ),
+          ),
+          const SizedBox(width: 2),
+          Expanded(
+            child: SizedBox.expand(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.horizontal(
+                      left: Radius.circular(4),
+                      right: Radius.circular(24),
+                    ),
+                  ),
+                ),
+                onPressed: tracks.isEmpty
+                    ? null
+                    : () => playSelection(ctrl, tracks),
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text('Play all'),
               ),
             ),
           ),
@@ -1943,25 +1982,18 @@ class _PlaylistHeader extends StatelessWidget {
           if (wide) ...[
             Center(child: cover),
             const SizedBox(height: 16),
-            info,
+            infoCard,
           ] else
             Row(
               children: [
                 cover,
-                const SizedBox(width: 16),
-                Expanded(child: info),
+                const SizedBox(width: 24),
+                Expanded(child: infoCard),
               ],
             ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           actions,
           Phase4Header(ctrl: ctrl),
-          if (page.description.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            PlaylistDescription(
-              key: ValueKey(ctrl.route),
-              text: page.description,
-            ),
-          ],
         ],
       ),
     );
