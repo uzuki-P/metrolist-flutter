@@ -1099,6 +1099,8 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     required bool reduced,
   }) {
     final showSheet = _shouldShowExternalSideSheet(c);
+    final stats = c.route.startsWith('stats');
+    final inset = compact ? 14.0 : (stats || c.isLibraryRoute() ? 16.0 : 24.0);
     final activeSheetKind = showSheet ? c.sideSheet : _lastSheetKind;
 
     return LayoutBuilder(
@@ -1132,9 +1134,13 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                     ),
                     clipBehavior: Clip.antiAlias,
                     padding: EdgeInsets.fromLTRB(
-                      compact ? 14 : 24,
-                      compact ? 16 : 24,
-                      compact ? 14 : 24,
+                      inset,
+                      stats
+                          ? 12
+                          : compact
+                          ? 16
+                          : 24,
+                      inset,
                       12,
                     ),
                     child: AnimatedSwitcher(

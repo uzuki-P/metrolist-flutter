@@ -166,7 +166,7 @@ class _LibraryViewState extends State<LibraryView> {
       children: [
         // Filter chips row matching v14 ChipShelf
         SizedBox(
-          height: 38,
+          height: 32,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: _libraryTabs.length,
@@ -174,14 +174,14 @@ class _LibraryViewState extends State<LibraryView> {
             itemBuilder: (context, i) {
               final (id, label) = _libraryTabs[i];
               return _LibraryFilterChip(
-                label: ctrl.label(id, label),
+                label: id == 'downloads' ? label : ctrl.label(id, label),
                 selected: ctrl.libraryTab == id,
                 onTap: () => ctrl.openLibraryTab(id),
               );
             },
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 25),
         // Sub-toolbar: Split sort pill with animated arrow rotation + primary action
         Row(
           children: [
@@ -270,11 +270,10 @@ class _LibraryViewState extends State<LibraryView> {
                       icon: const Icon(Icons.play_arrow_rounded, size: 18),
                       label: Text(ctrl.label('artist_play_all', 'Play all')),
                     ),
+                  _ViewToggle(grid: grid, onToggle: ctrl.togglePlaylistGrid),
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            _ViewToggle(grid: grid, onToggle: ctrl.togglePlaylistGrid),
           ],
         ),
         if (_searching)
@@ -297,7 +296,7 @@ class _LibraryViewState extends State<LibraryView> {
               ),
             ),
           ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 20),
         Expanded(
           child: AnimatedSwitcher(
             duration: reducedMotion
@@ -675,9 +674,7 @@ class _LibraryViewState extends State<LibraryView> {
 
       final overflow = MenuOverflow(open: menu);
       final cover = ClipRRect(
-        borderRadius: BorderRadius.circular(
-          entry.circle ? 999 : 12,
-        ),
+        borderRadius: BorderRadius.circular(entry.circle ? 999 : 12),
         child: art,
       );
       final child = grid

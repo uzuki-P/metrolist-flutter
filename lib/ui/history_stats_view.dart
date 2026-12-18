@@ -344,33 +344,44 @@ class _HistoryViewState extends State<HistoryView> {
       ],
     );
     if (rows.isEmpty && _filter.isEmpty && !failed && !more) {
-      return Stack(
+      return Column(
         children: [
-          if (pinned is bool)
-            Align(alignment: Alignment.topRight, child: pinMenu(pinned)),
-          Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.history_rounded,
-                  size: 48,
-                  color: cs.onSurfaceVariant.withValues(alpha: 0.3),
+          SizedBox(
+            height: 52,
+            child: pinned is bool
+                ? Align(alignment: Alignment.topRight, child: pinMenu(pinned))
+                : null,
+          ),
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.history_rounded,
+                      size: 48,
+                      color: cs.onSurfaceVariant.withValues(alpha: 0.3),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      _ctrl.label('history_empty', 'No play history yet'),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    IconButton.filledTonal(
+                      tooltip: _ctrl.label(
+                        'history_refresh',
+                        'Refresh history',
+                      ),
+                      onPressed: _ctrl.refresh,
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  _ctrl.label('history_empty', 'No play history yet'),
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleMedium?.copyWith(color: cs.onSurfaceVariant),
-                ),
-                const SizedBox(height: 8),
-                IconButton.filledTonal(
-                  tooltip: _ctrl.label('history_refresh', 'Refresh history'),
-                  onPressed: _ctrl.refresh,
-                  icon: const Icon(Icons.refresh_rounded),
-                ),
-              ],
+              ),
             ),
           ),
         ],
@@ -1071,38 +1082,30 @@ class _StatsViewState extends State<StatsView> {
             child: ListView(
               padding: const EdgeInsets.only(bottom: 24),
               children: [
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      'Statistics',
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.bold,
-                        color: cs.onSurface,
+                if (ctrl.hasDesktopSettings)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.standard,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        minimumSize: const Size(154, 40),
                       ),
+                      onPressed: () => ctrl.showDesktopSettings('wrapped'),
+                      child: const Text('Metrolist Wrapped'),
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Choose dates',
-                          onPressed: () => _pickRange(context),
-                          icon: const Icon(Icons.date_range_rounded),
-                        ),
-                        if (ctrl.hasDesktopSettings)
-                          FilledButton.tonalIcon(
-                            onPressed: () =>
-                                ctrl.showDesktopSettings('wrapped'),
-                            icon: const Icon(Icons.auto_awesome_rounded),
-                            label: const Text('Wrapped'),
-                          ),
-                      ],
-                    ),
-                  ],
+                  ),
+                const SizedBox(height: 12),
+                Text(
+                  'Statistics',
+                  style: TextStyle(
+                    fontSize: 34,
+                    height: 1.25,
+                    fontWeight: FontWeight.w500,
+                    color: cs.onSurface,
+                  ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 26),
                 if (st != null) ...[
                   Text(
                     st.timeMs > 0
@@ -1112,53 +1115,81 @@ class _StatsViewState extends State<StatsView> {
                   ),
                   const SizedBox(height: 8),
                   _playButtons(st),
-                  const Divider(height: 17),
-                  const SizedBox(height: 8),
+                  const Divider(height: 33),
+                  const SizedBox(height: 14),
                 ],
                 SizedBox(
-                  height: 36,
+                  height: 40,
                   child: Row(
                     children: [
-                      for (final (label, value) in const [
-                        ('Rolling', false),
-                        ('Calendar', true),
-                      ]) ...[
-                        _ConnectedPeriodSegment(
-                          label: label,
-                          selected: calendar == value,
-                          isFirst: !value,
-                          isLast: value,
-                          onTap: () => _setMode(value),
+                      PopupMenuButton<String>(
+                        tooltip: 'Period mode',
+                        onSelected: (mode) {
+                          if (mode == 'dates') {
+                            _pickRange(context);
+                          } else {
+                            _setMode(mode == 'calendar');
+                          }
+                        },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'rolling',
+                            child: Text('Continuous'),
+                          ),
+                          PopupMenuItem(
+                            value: 'calendar',
+                            child: Text('Calendar'),
+                          ),
+                          PopupMenuItem(
+                            value: 'dates',
+                            child: Text('Choose dates'),
+                          ),
+                        ],
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: cs.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+                            child: Row(
+                              children: [
+                                Text(
+                                  calendar ? 'Calendar' : 'Continuous',
+                                  style: Theme.of(context).textTheme.labelLarge,
+                                ),
+                                const Icon(Icons.expand_more, size: 18),
+                              ],
+                            ),
+                          ),
                         ),
-                        const SizedBox(width: 2),
-                      ],
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: _statsPeriods.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 2),
+                          itemBuilder: (context, i) {
+                            final (id, lbl) = _statsPeriods[i];
+                            return _ConnectedPeriodSegment(
+                              label: lbl,
+                              selected: id == activePeriod,
+                              isFirst: i == 0,
+                              isLast: i == _statsPeriods.length - 1,
+                              onTap: () {
+                                if (id != activePeriod || calendar) {
+                                  _openPeriod(id, calendar);
+                                }
+                              },
+                            );
+                          },
+                        ),
+                      ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 40,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _statsPeriods.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 2),
-                    itemBuilder: (context, i) {
-                      final (id, lbl) = _statsPeriods[i];
-                      return _ConnectedPeriodSegment(
-                        label: lbl,
-                        selected: id == activePeriod,
-                        isFirst: i == 0,
-                        isLast: i == _statsPeriods.length - 1,
-                        onTap: () {
-                          if (id != activePeriod || calendar) {
-                            _openPeriod(id, calendar);
-                          }
-                        },
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 34),
                 if (st == null && failed)
                   const SizedBox.shrink()
                 else if (st == null)
@@ -1460,20 +1491,20 @@ class _StatsViewState extends State<StatsView> {
   }
 
   Widget _noData(ColorScheme cs) => Padding(
-    padding: const EdgeInsets.only(bottom: 4),
+    padding: const EdgeInsets.only(bottom: 10),
     child: Text('No data', style: TextStyle(color: cs.onSurfaceVariant)),
   );
 
   Widget _sectionHeader(ColorScheme cs, String title, _StatsDetail detail) =>
       Padding(
-        padding: const EdgeInsets.only(bottom: 10),
+        padding: EdgeInsets.zero,
         child: Row(
           children: [
             Expanded(
               child: Text(
                 title,
                 style: TextStyle(
-                  fontSize: 22,
+                  fontSize: 28,
                   fontWeight: FontWeight.bold,
                   color: cs.primary,
                 ),

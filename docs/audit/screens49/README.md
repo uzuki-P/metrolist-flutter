@@ -17,3 +17,17 @@ The signed-out Kotlin engine also handled switching list and grid, creating a di
 The Windows release runner received an eight-song test queue and static search data through standard input. The [queue](q.png) opens on the right and [lyrics](lyrics.png) on the left. Ctrl+F opened search from Now Playing. Selecting the featured [search result](search.png) opened [playlist detail](playlist.png). The filter narrowed the list at wide and compact widths. These fixtures do not verify service responses, live artwork, synchronization, audio playback or exact pixel matches. The input tool dropped an initial capital in two fields. The cause is unresolved.
 
 Static analysis passed. All 178 tests passed on both Windows and Linux. Windows used cached dependencies. Signed-in layouts, dark mode, other DPI settings, advanced dialogs and animation frame pacing still need comparison.
+
+## Windows follow-up for 14.2.52+53
+
+The goal is visual parity with v14. The original captures, comparison area and RGB test are unchanged. Run `python3 docs/audit/screens49/compare52.py` for the new captures.
+
+| Panel | Different pixels in 14.2.49 | Different pixels in 14.2.52 | Remaining differences |
+| --- | ---: | ---: | --- |
+| [Library](library-52.png) | 52,280 | 40,670 | Chip shapes, automatic playlist artwork, import control and New playlist placement |
+| [History](history-52.png) | 5,508 | 3,182 | Overflow menu position, icon edges and text |
+| [Statistics](stats-52.png) | 168,325 | 71,890 | Palette, text, segment shapes and empty labels |
+
+All counts use 600,160 pixels per screen. The Statistics shuffle button, divider and section arrows now share the reference vertical bounds. The five automatic Library rows also align vertically. The missing Podcasts chip is intentional.
+
+Both Windows and Linux passed 178 tests. The Windows release runner opened the Calendar period from the new menu and showed the current week. Empty History also fit at 420 pixels. These checks cover a signed-out light theme. DNS resolution for the music service remained unavailable.

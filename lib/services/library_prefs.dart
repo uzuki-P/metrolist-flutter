@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 
 /// Orders for library tabs and track lists that the IPC data can back.
 enum LibrarySort {
-  added('Default order'),
+  added('Date added'),
   name('Name'),
   artist('Artist'),
   album('Album'),
@@ -165,10 +165,10 @@ class LibraryPrefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The sort of a library tab. Collections of names start alphabetical.
+  /// The sort of a library tab.
   (LibrarySort, bool) tabSort(String tab) {
     final value = _sorts['tab:$tab'];
-    final fallback = const {'playlists', 'artists', 'albums'}.contains(tab)
+    final fallback = const {'artists', 'albums'}.contains(tab)
         ? LibrarySort.name
         : LibrarySort.added;
     return (

@@ -77,9 +77,11 @@ void main() {
           home: Scaffold(body: StatsView(ctrl: engine)),
         ),
       );
-      await tester.tap(find.text('Wrapped'));
+      await tester.tap(find.text('Metrolist Wrapped'));
       expect(engine.sent, ['settings wrapped']);
-      await tester.tap(find.byTooltip('Choose dates'));
+      await tester.tap(find.byTooltip('Period mode'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose dates').last);
       await tester.pumpAndSettle();
       expect(find.byType(DateRangePickerDialog), findsOneWidget);
       await tester.binding.handlePopRoute();

@@ -88,7 +88,7 @@ class MetrolistApp extends StatelessWidget {
         if (appearance == next) return app;
         appearance = next;
         return app = MaterialApp(
-          title: 'Metrolist+ · Flutter 14.2.49',
+          title: 'Metrolist+ · Flutter 14.2.52',
           debugShowCheckedModeBanner: false,
           themeMode: _themeMode(ctrl.themeMode),
           locale: const Locale("en"),

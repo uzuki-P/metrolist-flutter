@@ -87,7 +87,9 @@ void main() {
     );
     final until = _ms(2026, 1, 16) - 1;
 
-    await tester.tap(find.text('Calendar'));
+    await tester.tap(find.byTooltip('Period mode'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Calendar').last);
     await tester.pumpAndSettle();
     // en_US weeks start on Sunday.
     expect(ctrl.opened.last, 'stats range ${_ms(2026, 1, 11)} $until');
@@ -103,7 +105,9 @@ void main() {
     await tester.tap(find.text('Lifetime'));
     await tester.pumpAndSettle();
     expect(ctrl.opened.last, 'stats all');
-    await tester.tap(find.text('Rolling'));
+    await tester.tap(find.byTooltip('Period mode'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continuous').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('6 months'));
     await tester.pumpAndSettle();
