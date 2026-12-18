@@ -305,6 +305,8 @@ class PlaylistSortBar extends StatelessWidget {
     this.album = false,
     this.locked,
     this.onLock,
+    this.onSearch,
+    this.extraActions = const [],
   });
 
   final PlaylistSort sort;
@@ -319,6 +321,12 @@ class PlaylistSortBar extends StatelessWidget {
   /// The playlist edit lock, or null where songs can't be reordered.
   final bool? locked;
   final ValueChanged<bool>? onLock;
+
+  /// Opens the in-list search field, shown as a round tonal button.
+  final VoidCallback? onSearch;
+
+  /// Extra trailing actions, such as adding songs to a local playlist.
+  final List<Widget> extraActions;
 
   @override
   Widget build(BuildContext context) {
@@ -337,36 +345,53 @@ class PlaylistSortBar extends StatelessWidget {
                 PopupMenuItem(value: value, child: Text(value.label)),
             ],
             child: Container(
-              padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
+              height: 48,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: cs.secondaryContainer,
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: const BorderRadius.horizontal(
+                  left: Radius.circular(24),
+                  right: Radius.circular(4),
+                ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    sort.label,
-                    style: TextStyle(color: cs.onSecondaryContainer),
-                  ),
-                  Icon(
-                    Icons.arrow_drop_down_rounded,
-                    color: cs.onSecondaryContainer,
-                  ),
-                ],
+              child: Text(
+                sort.label,
+                style: TextStyle(color: cs.onSecondaryContainer),
               ),
             ),
           ),
-          IconButton(
-            tooltip: descending ? 'Descending' : 'Ascending',
-            onPressed:
-                reordering || sort == PlaylistSort.original && !reversible
-                ? null
-                : onDirection,
-            icon: Icon(
-              descending
-                  ? Icons.arrow_downward_rounded
-                  : Icons.arrow_upward_rounded,
+          const SizedBox(width: 2),
+          Tooltip(
+            message: descending ? 'Descending' : 'Ascending',
+            child: Material(
+              color: cs.secondaryContainer,
+              borderRadius: const BorderRadius.horizontal(
+                left: Radius.circular(4),
+                right: Radius.circular(24),
+              ),
+              child: InkWell(
+                borderRadius: const BorderRadius.horizontal(
+                  left: Radius.circular(4),
+                  right: Radius.circular(24),
+                ),
+                onTap:
+                    reordering || sort == PlaylistSort.original && !reversible
+                    ? null
+                    : onDirection,
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: AnimatedRotation(
+                    turns: descending ? 0 : .5,
+                    duration: const Duration(milliseconds: 200),
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: cs.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -389,6 +414,13 @@ class PlaylistSortBar extends StatelessWidget {
           onPressed: onSelect,
           icon: const Icon(Icons.checklist_rounded),
         ),
+        ...extraActions,
+        if (onSearch != null)
+          IconButton.filledTonal(
+            tooltip: 'Search songs',
+            onPressed: onSearch,
+            icon: const Icon(Icons.search_rounded),
+          ),
       ],
     );
   }

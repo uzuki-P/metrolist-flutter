@@ -81,6 +81,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(ctrl.sideSheet, 'queue');
       expect(find.byType(QueuePanel), findsOneWidget);
+      if (width > 1000) {
+        expect(
+          tester.getCenter(find.byType(QueuePanel)).dx,
+          greaterThan(width / 2),
+        );
+      }
       if (width < 600) {
         final pane = tester.getRect(find.byType(QueuePanel));
         expect(pane.top, lessThan(100));

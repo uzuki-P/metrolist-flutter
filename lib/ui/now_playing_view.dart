@@ -293,7 +293,10 @@ class _NowPlayingViewState extends State<NowPlayingView>
         final horizontalT = ((progress - 0.55) / 0.45).clamp(0.0, 1.0);
 
         final artSize = lerpDouble(closedArt, openArt, liftT)!;
-        final artCenterX = lerpDouble(leftCenterX, rightCenterX, horizontalT)!;
+        final queue = _lastPane == 'queue';
+        final stackCenter = queue ? leftCenterX : rightCenterX;
+        final artCenterX = lerpDouble(leftCenterX, stackCenter, horizontalT)!;
+        final controlsCenter = lerpDouble(rightCenterX, stackCenter, liftT)!;
         final artTopY = lerpDouble((safeH - artSize) / 2.0, openTopY, liftT)!;
         final controlsTopY = lerpDouble(
           closedControlsY,
@@ -305,10 +308,9 @@ class _NowPlayingViewState extends State<NowPlayingView>
         return Stack(
           clipBehavior: Clip.none,
           children: [
-            // Left pane: queue or synced lyrics when open or animating
             if (_paneOpen || progress > 0.001)
               Positioned(
-                left: horizontalPad,
+                left: queue ? rightCenterX - paneW / 2 : horizontalPad,
                 top: 0,
                 width: paneW,
                 height: safeH,
@@ -318,7 +320,11 @@ class _NowPlayingViewState extends State<NowPlayingView>
                     opacity: progress,
                     child: Transform.translate(
                       offset: Offset(
-                        reduced ? 0.0 : -paneW * 0.14 * (1.0 - progress),
+                        reduced
+                            ? 0.0
+                            : (queue ? paneW : -paneW) *
+                                  0.14 *
+                                  (1.0 - progress),
                         0.0,
                       ),
                       child: AnimatedSwitcher(
@@ -349,9 +355,8 @@ class _NowPlayingViewState extends State<NowPlayingView>
               ),
             ),
 
-            // Right pane controls (slides smoothly beneath artwork when lyrics open)
             Positioned(
-              left: rightCenterX - controlsW / 2.0,
+              left: controlsCenter - controlsW / 2.0,
               top: controlsTopY,
               width: controlsW,
               child: ConstrainedBox(

@@ -298,7 +298,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
 
   void _focusSearch(AdaptiveLayoutMetrics layout) {
     final c = widget.ctrl;
-    if (c.floatingSearch) {
+    if (c.floatingSearch || c.route == 'now_playing') {
       showFloatingSearch(context, c).then((value) {
         if (mounted && value != null) c.submitSearch(value);
       });
@@ -318,6 +318,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     final layout = AdaptiveLayoutMetrics.of(context);
     final reduced = MetrolistMotion.isReducedMotion(context);
     final compact = layout.width < 900.0;
+    final expandedPlayer = c.route == 'now_playing';
     final useBottomNav = layout.useBottomNavBar || c.bottomNav;
     if (c.focusStartupSearch) {
       c.focusStartupSearch = false;
@@ -488,20 +489,16 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
             backgroundColor: cs.surfaceContainer,
             body: Column(
               children: [
-                _buildTopBar(context, c, cs, layout, reduced),
+                if (!expandedPlayer)
+                  _buildTopBar(context, c, cs, layout, reduced),
                 if (c.topPlayer) player,
                 // Main body: optional left wide navigation rail + inset content + animated side sheet
                 Expanded(
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      useBottomNav ? 8 : 3,
-                      4,
-                      8,
-                      0,
-                    ),
+                    padding: EdgeInsets.fromLTRB(useBottomNav ? 8 : 3, 4, 8, 0),
                     child: Row(
                       children: [
-                        if (!useBottomNav) ...[
+                        if (!useBottomNav && !expandedPlayer) ...[
                           _buildNavigationRail(
                             context,
                             c,
@@ -540,7 +537,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                   ),
                 if (!c.topPlayer) player,
                 // Compact bottom navigation bar matching v14 ShortNavigationBarCompact
-                if (useBottomNav)
+                if (useBottomNav && !expandedPlayer)
                   NavigationBar(
                     height: 64,
                     backgroundColor: cs.surfaceContainer,

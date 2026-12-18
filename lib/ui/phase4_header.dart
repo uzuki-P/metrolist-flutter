@@ -101,10 +101,10 @@ class _Phase4HeaderState extends State<Phase4Header> {
         .whereType<String>()
         .toList();
     return Padding(
-      padding: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.only(top: 16),
       child: Wrap(
-        spacing: 6,
-        runSpacing: 4,
+        spacing: 8,
+        runSpacing: 8,
         children: [
           FilledButton.tonalIcon(
             onPressed: pending ? null : () => toggle(id, !saved),

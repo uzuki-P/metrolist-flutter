@@ -109,7 +109,13 @@ class _ShelfHeading extends StatelessWidget {
 }
 
 class _ResultRow extends StatelessWidget {
-  const _ResultRow({required this.ctrl, required this.item, this.onOpen});
+  const _ResultRow({
+    required this.ctrl,
+    required this.item,
+    this.onOpen,
+    this.featured = false,
+  });
+  final bool featured;
   final MetrolistController ctrl;
   final CardItem item;
   final VoidCallback? onOpen;
@@ -131,76 +137,109 @@ class _ResultRow extends StatelessWidget {
 
     final row = MediaMenuTarget(
       open: menu,
-      child: ListTile(
-        leading: MetrolistArtwork(
-          url: item.art,
-          size: 48,
-          circle: item.kind == 'artist',
-        ),
-        title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle:
-            song == null || (song.artistId.isEmpty && song.albumId.isEmpty)
-            ? Text(
-                item.artist.isEmpty ? item.kind : item.artist,
+      child: Row(
+        children: [
+          if (featured)
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: InkWell(
+                onTap: () => ctrl.playCard(item),
+                child: MetrolistArtwork(
+                  url: item.art,
+                  size: 120,
+                  circle: item.kind == 'artist',
+                ),
+              ),
+            ),
+          Expanded(
+            child: ListTile(
+              minTileHeight: featured ? 144 : null,
+              contentPadding: featured
+                  ? const EdgeInsets.symmetric(horizontal: 8)
+                  : null,
+              leading: featured
+                  ? null
+                  : MetrolistArtwork(
+                      url: item.art,
+                      size: 48,
+                      circle: item.kind == 'artist',
+                    ),
+              title: Text(
+                item.title,
+                style: featured ? Theme.of(context).textTheme.titleLarge : null,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-              )
-            : _SongLinks(ctrl: ctrl, song: song, onOpen: onOpen),
-        onTap: () {
-          onOpen?.call();
-          ctrl.playCard(item);
-        },
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (song != null)
-              IconButton(
-                tooltip: song.liked ? 'Unlike' : 'Like',
-                icon: Icon(song.liked ? Icons.favorite : Icons.favorite_border),
-                onPressed: () =>
-                    ctrl.send('songAction ${ctrl.requestId} ${song.id} like'),
               ),
-            if (song != null)
-              IconButton(
-                tooltip: 'Add to playlist',
-                icon: const Icon(Icons.playlist_add_rounded),
-                onPressed: () async {
-                  final request = ctrl.requestId;
-                  final chosen = await pickPlaylist(context, ctrl);
-                  if (chosen != null) {
-                    ctrl.send(
-                      'songAction $request ${song.id} add ${chosen.id}',
-                    );
-                  }
-                },
+              subtitle:
+                  song == null ||
+                      (song.artistId.isEmpty && song.albumId.isEmpty)
+                  ? Text(
+                      item.artist.isEmpty ? item.kind : item.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    )
+                  : _SongLinks(ctrl: ctrl, song: song, onOpen: onOpen),
+              onTap: () {
+                onOpen?.call();
+                ctrl.playCard(item);
+              },
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (song != null)
+                    IconButton(
+                      tooltip: song.liked ? 'Unlike' : 'Like',
+                      icon: Icon(
+                        song.liked ? Icons.favorite : Icons.favorite_border,
+                      ),
+                      onPressed: () => ctrl.send(
+                        'songAction ${ctrl.requestId} ${song.id} like',
+                      ),
+                    ),
+                  if (song != null)
+                    IconButton(
+                      tooltip: 'Add to playlist',
+                      icon: const Icon(Icons.playlist_add_rounded),
+                      onPressed: () async {
+                        final request = ctrl.requestId;
+                        final chosen = await pickPlaylist(context, ctrl);
+                        if (chosen != null) {
+                          ctrl.send(
+                            'songAction $request ${song.id} add ${chosen.id}',
+                          );
+                        }
+                      },
+                    ),
+                  if (item.kind == 'album' || item.kind == 'playlist')
+                    IconButton(
+                      tooltip: 'Play',
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      onPressed: () => ctrl.send(
+                        'collection ${ctrl.requestId} play ${item.kind == 'playlist' ? 'remote' : 'album'} ${item.id}',
+                      ),
+                    ),
+                  if (item.kind == 'artist')
+                    IconButton(
+                      tooltip: 'Mix',
+                      icon: const Icon(Icons.sensors_rounded),
+                      onPressed: () => ctrl.send(
+                        'collection ${ctrl.requestId} play mix ${item.id}',
+                      ),
+                    ),
+                  if (item.kind == 'artist')
+                    IconButton(
+                      tooltip: 'Shuffle',
+                      icon: const Icon(Icons.shuffle_rounded),
+                      onPressed: () => ctrl.send(
+                        'collection ${ctrl.requestId} shuffle artist ${item.id}',
+                      ),
+                    ),
+                  MenuOverflow(open: menu),
+                ],
               ),
-            if (item.kind == 'album' || item.kind == 'playlist')
-              IconButton(
-                tooltip: 'Play',
-                icon: const Icon(Icons.play_arrow_rounded),
-                onPressed: () => ctrl.send(
-                  'collection ${ctrl.requestId} play ${item.kind == 'playlist' ? 'remote' : 'album'} ${item.id}',
-                ),
-              ),
-            if (item.kind == 'artist')
-              IconButton(
-                tooltip: 'Mix',
-                icon: const Icon(Icons.sensors_rounded),
-                onPressed: () => ctrl.send(
-                  'collection ${ctrl.requestId} play mix ${item.id}',
-                ),
-              ),
-            if (item.kind == 'artist')
-              IconButton(
-                tooltip: 'Shuffle',
-                icon: const Icon(Icons.shuffle_rounded),
-                onPressed: () => ctrl.send(
-                  'collection ${ctrl.requestId} shuffle artist ${item.id}',
-                ),
-              ),
-            MenuOverflow(open: menu),
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
     );
     if (song == null) return row;

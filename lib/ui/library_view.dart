@@ -12,7 +12,6 @@ import 'package:metrolist_flutter/ui/playlist_controls.dart';
 import 'package:metrolist_flutter/ui/widgets.dart';
 
 const _libraryTabs = [
-  ('all', 'All'),
   ('playlists', 'Playlists'),
   ('artists', 'Artists'),
   ('albums', 'Albums'),
@@ -41,6 +40,7 @@ class _LibraryViewState extends State<LibraryView> {
   String _matchedQuery = '';
   Object? _indexKey;
   Timer? _indexTimer;
+  bool _searching = false;
 
   @override
   void dispose() {
@@ -161,10 +161,10 @@ class _LibraryViewState extends State<LibraryView> {
         ? tracks.where((s) => s.state == 'DOWNLOADED').firstOrNull
         : tracks.firstOrNull;
 
-    return Column(
+    final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Expressive filter chips row matching v14 ChipShelf
+        // Filter chips row matching v14 ChipShelf
         SizedBox(
           height: 38,
           child: ListView.separated(
@@ -181,7 +181,7 @@ class _LibraryViewState extends State<LibraryView> {
             },
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 14),
         // Sub-toolbar: Split sort pill with animated arrow rotation + primary action
         Row(
           children: [
@@ -198,6 +198,22 @@ class _LibraryViewState extends State<LibraryView> {
                       sort,
                       !descending,
                     ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: _searching ? 'Close search' : 'Search library',
+              style: IconButton.styleFrom(
+                fixedSize: const Size.square(40),
+                backgroundColor: cs.secondaryContainer,
+                foregroundColor: cs.onSecondaryContainer,
+              ),
+              icon: Icon(
+                _searching ? Icons.close_rounded : Icons.search_rounded,
+              ),
+              onPressed: () {
+                if (_searching) ctrl.setQuery('');
+                setState(() => _searching = !_searching);
+              },
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -230,24 +246,6 @@ class _LibraryViewState extends State<LibraryView> {
                       onPressed: () =>
                           ctrl.showDesktopSettings('playlistImport'),
                     ),
-                  IconButton(
-                    tooltip: grid ? 'List view' : 'Grid view',
-                    icon: Icon(
-                      grid ? Icons.view_list_rounded : Icons.grid_view_rounded,
-                    ),
-                    onPressed: ctrl.togglePlaylistGrid,
-                  ),
-                  if (isPlaylists)
-                    FilledButton.tonalIcon(
-                      onPressed: () => _showPlaylistDialog(
-                        context,
-                        title: ctrl.label('new_playlist', 'New playlist'),
-                        confirmLabel: 'Create',
-                        onConfirm: (name) => createPlaylistAndOpen(ctrl, name),
-                      ),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: Text(ctrl.label('new_playlist', 'New playlist')),
-                    ),
                   if (isDownloads && ctrl.hasActiveDownloads) ...[
                     FilledButton.tonalIcon(
                       onPressed: () =>
@@ -275,9 +273,31 @@ class _LibraryViewState extends State<LibraryView> {
                 ],
               ),
             ),
+            const SizedBox(width: 8),
+            _ViewToggle(grid: grid, onToggle: ctrl.togglePlaylistGrid),
           ],
         ),
-        const SizedBox(height: 10),
+        if (_searching)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: TextFormField(
+              initialValue: ctrl.query,
+              autofocus: true,
+              onChanged: ctrl.setQuery,
+              decoration: InputDecoration(
+                hintText: 'Search library',
+                isDense: true,
+                filled: true,
+                fillColor: cs.surfaceContainer,
+                prefixIcon: const Icon(Icons.search_rounded),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+        const SizedBox(height: 12),
         Expanded(
           child: AnimatedSwitcher(
             duration: reducedMotion
@@ -322,6 +342,27 @@ class _LibraryViewState extends State<LibraryView> {
         ),
       ],
     );
+    if (!isPlaylists) return body;
+    return Stack(
+      children: [
+        Positioned.fill(child: body),
+        Positioned(
+          right: 4,
+          bottom: 4,
+          child: FloatingActionButton.extended(
+            heroTag: 'library-new-playlist',
+            onPressed: () => _showPlaylistDialog(
+              context,
+              title: ctrl.label('new_playlist', 'New playlist'),
+              confirmLabel: 'Create',
+              onConfirm: (name) => createPlaylistAndOpen(ctrl, name),
+            ),
+            icon: const Icon(Icons.add_rounded),
+            label: Text(ctrl.label('new_playlist', 'New playlist')),
+          ),
+        ),
+      ],
+    );
   }
 
   List<Song> _sortedTracks(LibrarySort sort, bool descending) {
@@ -361,7 +402,7 @@ class _LibraryViewState extends State<LibraryView> {
       String subtitle,
       String kind,
       IconData icon,
-      Color bg,
+      List<Color> bg,
       Color fg,
       VoidCallback open,
     ) {
@@ -372,10 +413,16 @@ class _LibraryViewState extends State<LibraryView> {
           key,
           title,
           subtitle,
-          ColoredBox(
-            color: bg,
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: bg,
+              ),
+            ),
             child: Center(
-              child: Icon(icon, color: fg, size: grid ? 52 : 26),
+              child: Icon(icon, color: fg, size: grid ? 52 : 24),
             ),
           ),
           open,
@@ -394,23 +441,23 @@ class _LibraryViewState extends State<LibraryView> {
     if (tab == 'all' || tab == 'playlists') {
       if (ctrl.showLiked) {
         special(
-          'Liked songs',
-          'Favorites',
+          'Liked',
+          'Favorite songs',
           'liked',
           Icons.favorite_rounded,
-          cs.primaryContainer,
-          cs.onPrimaryContainer,
+          const [Color(0xFFF2477E), Color(0xFFC2185B)],
+          const Color(0xFF5B0A2A),
           () => ctrl.openLibraryTab('liked'),
         );
       }
       if (ctrl.showDownloads) {
         special(
-          'Downloads',
+          'Downloaded',
           'Offline songs',
           'downloads',
           Icons.download_rounded,
-          cs.tertiaryContainer,
-          cs.onTertiaryContainer,
+          const [Color(0xFFFFB347), Color(0xFFFF8A4C)],
+          const Color(0xFF4A2200),
           () => ctrl.openLibraryTab('downloads'),
         );
       }
@@ -419,21 +466,25 @@ class _LibraryViewState extends State<LibraryView> {
         String title,
         String subtitle,
         IconData icon,
+        List<Color> bg,
+        Color fg,
       ) => special(
         title,
         subtitle,
         route,
         icon,
-        cs.secondaryContainer,
-        cs.onSecondaryContainer,
+        bg,
+        fg,
         () => ctrl.open(route, title),
       );
       if (ctrl.showTop) {
         automatic(
           'top100',
-          ctrl.label('my_top_100', 'My Top 100'),
-          'Most played songs',
+          ctrl.label('my_top_100', 'My top 100'),
+          'Your top songs',
           Icons.trending_up_rounded,
+          const [Color(0xFFB4EDA0), Color(0xFF6FD08C)],
+          const Color(0xFF0F3D1F),
         );
       }
       if (ctrl.showCached) {
@@ -442,14 +493,18 @@ class _LibraryViewState extends State<LibraryView> {
           ctrl.label('cached_playlist', 'Cached'),
           'Cached songs',
           Icons.cached_rounded,
+          const [Color(0xFFB6D96B), Color(0xFF6D7FE0)],
+          const Color(0xFF1B2A4A),
         );
       }
       if (ctrl.showUploaded) {
         automatic(
           'uploaded',
           ctrl.label('uploaded_playlist_name', 'Uploaded'),
-          'Uploaded songs',
+          'Your uploaded songs',
           Icons.cloud_upload_outlined,
+          const [Color(0xFF8FD3F4), Color(0xFF5C9CF5)],
+          const Color(0xFF0D2B5A),
         );
       }
     }
@@ -470,7 +525,7 @@ class _LibraryViewState extends State<LibraryView> {
             '${pl.count} ${pl.count == 1 ? 'song' : 'songs'}',
             MetrolistArtwork(
               url: pl.art,
-              size: grid ? artSize : 52,
+              size: grid ? artSize : 48,
               radius: 12,
             ),
             () => ctrl.open('playlist ${pl.index}', pl.title),
@@ -501,7 +556,7 @@ class _LibraryViewState extends State<LibraryView> {
               card.artist,
               MetrolistArtwork(
                 url: card.art,
-                size: grid ? artSize : 52,
+                size: grid ? artSize : 48,
                 radius: 12,
                 circle: card.kind == 'artist',
               ),
@@ -541,7 +596,7 @@ class _LibraryViewState extends State<LibraryView> {
           playable ? song.artist : song.state,
           MetrolistArtwork(
             url: song.art,
-            size: grid ? artSize : 52,
+            size: grid ? artSize : 48,
             radius: 12,
           ),
           playable
@@ -621,7 +676,7 @@ class _LibraryViewState extends State<LibraryView> {
       final overflow = MenuOverflow(open: menu);
       final cover = ClipRRect(
         borderRadius: BorderRadius.circular(
-          entry.circle ? 999 : (grid ? 20 : 12),
+          entry.circle ? 999 : 12,
         ),
         child: art,
       );
@@ -671,7 +726,7 @@ class _LibraryViewState extends State<LibraryView> {
               isFirst: i == 0,
               isLast: i == entries.length - 1,
               onTap: open,
-              leading: SizedBox.square(dimension: 52, child: cover),
+              leading: SizedBox.square(dimension: 48, child: cover),
               title: title,
               subtitle: subtitle,
               trailing: overflow,
@@ -704,7 +759,7 @@ class _LibraryViewState extends State<LibraryView> {
       return ListView.separated(
         itemCount: entries.length,
         itemBuilder: tile,
-        separatorBuilder: (_, _) => const SizedBox(height: 3),
+        separatorBuilder: (_, _) => const SizedBox.shrink(),
       );
     }
     return LayoutBuilder(
@@ -828,6 +883,66 @@ class _LibraryFilterChipState extends State<_LibraryFilterChip> {
   }
 }
 
+class _ViewToggle extends StatelessWidget {
+  const _ViewToggle({required this.grid, required this.onToggle});
+
+  final bool grid;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    Widget button(bool isGrid, IconData icon, String tip, BorderRadius br) {
+      final selected = grid == isGrid;
+      return Tooltip(
+        message: tip,
+        child: Material(
+          color: selected ? cs.primary : cs.secondaryContainer,
+          borderRadius: br,
+          child: InkWell(
+            borderRadius: br,
+            onTap: selected ? null : onToggle,
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: Icon(
+                icon,
+                size: 22,
+                color: selected ? cs.onPrimary : cs.onSecondaryContainer,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        button(
+          false,
+          Icons.view_list_rounded,
+          'List view',
+          const BorderRadius.horizontal(
+            left: Radius.circular(20),
+            right: Radius.circular(6),
+          ),
+        ),
+        const SizedBox(width: 3),
+        button(
+          true,
+          Icons.grid_view_rounded,
+          'Grid view',
+          const BorderRadius.horizontal(
+            left: Radius.circular(6),
+            right: Radius.circular(20),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _SplitSortControl extends StatefulWidget {
   const _SplitSortControl({
     required this.sort,
@@ -856,7 +971,7 @@ class _SplitSortControlState extends State<_SplitSortControl> {
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
     final trailingRadius = BorderRadius.horizontal(
       left: Radius.circular(_pressed ? 10 : 6),
-      right: const Radius.circular(17),
+      right: const Radius.circular(20),
     );
 
     return Row(
@@ -871,12 +986,12 @@ class _SplitSortControlState extends State<_SplitSortControl> {
               PopupMenuItem(value: value, child: Text(value.label)),
           ],
           child: Container(
-            height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             decoration: BoxDecoration(
               color: cs.secondaryContainer,
               borderRadius: const BorderRadius.horizontal(
-                left: Radius.circular(17),
+                left: Radius.circular(20),
                 right: Radius.circular(6),
               ),
             ),
@@ -884,7 +999,7 @@ class _SplitSortControlState extends State<_SplitSortControl> {
             child: Text(
               widget.sort.label,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 14,
                 fontWeight: FontWeight.w500,
                 color: cs.onSecondaryContainer,
               ),
@@ -897,8 +1012,8 @@ class _SplitSortControlState extends State<_SplitSortControl> {
               ? Duration.zero
               : MetrolistMotion.fastSpatialDuration,
           curve: MetrolistMotion.fastSpatialCurve,
-          width: 36,
-          height: 34,
+          width: 40,
+          height: 40,
           decoration: BoxDecoration(
             color: cs.secondaryContainer,
             borderRadius: trailingRadius,
@@ -935,8 +1050,7 @@ class _SplitSortControlState extends State<_SplitSortControl> {
   }
 }
 
-/// Segmented grouped row matching v14 ShapeUtils.segmentedGroupShape
-/// (20dp outer corners, 5dp inner corners, morphing all corners to 20dp on press).
+/// Flat compact row (48dp art, 56dp tall) matching the v14 library list.
 class _ExpressiveGroupedRow extends StatefulWidget {
   const _ExpressiveGroupedRow({
     required this.isFirst,
@@ -967,12 +1081,7 @@ class _ExpressiveGroupedRowState extends State<_ExpressiveGroupedRow> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final reducedMotion = MetrolistMotion.isReducedMotion(context);
-    final top = (widget.isFirst || _pressed) ? 20.0 : 5.0;
-    final bottom = (widget.isLast || _pressed) ? 20.0 : 5.0;
-    final br = BorderRadius.vertical(
-      top: Radius.circular(top),
-      bottom: Radius.circular(bottom),
-    );
+    final br = BorderRadius.circular(12);
 
     return AnimatedContainer(
       duration: reducedMotion
@@ -980,7 +1089,7 @@ class _ExpressiveGroupedRowState extends State<_ExpressiveGroupedRow> {
           : MetrolistMotion.fastSpatialDuration,
       curve: MetrolistMotion.fastSpatialCurve,
       decoration: BoxDecoration(
-        color: _pressed ? cs.surfaceContainerHighest : cs.surfaceContainer,
+        color: _pressed ? cs.surfaceContainerHighest : Colors.transparent,
         borderRadius: br,
       ),
       child: Material(
@@ -992,11 +1101,11 @@ class _ExpressiveGroupedRowState extends State<_ExpressiveGroupedRow> {
           },
           onTap: widget.onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(
               children: [
                 widget.leading,
-                const SizedBox(width: 14),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

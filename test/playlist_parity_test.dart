@@ -85,6 +85,8 @@ void main() {
     expect(find.byType(ReorderableListView), findsNothing);
     expect(find.text('Suggestions'), findsOneWidget);
 
+    await tester.tap(find.byTooltip('Search songs'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'bet');
     await tester.pumpAndSettle();
     expect(find.text('Suggestions'), findsNothing);

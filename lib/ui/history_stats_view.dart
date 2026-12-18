@@ -331,6 +331,52 @@ class _HistoryViewState extends State<HistoryView> {
       ),
     );
 
+    Widget pinMenu(bool pinned) => PopupMenuButton<String>(
+      tooltip: 'More options',
+      enabled: !_busy,
+      onSelected: (action) =>
+          _change(action, const [], 'Could not update Speed dial'),
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: pinned ? 'unpin' : 'pin',
+          child: Text(pinned ? 'Unpin from Speed dial' : 'Pin to Speed dial'),
+        ),
+      ],
+    );
+    if (rows.isEmpty && _filter.isEmpty && !failed && !more) {
+      return Stack(
+        children: [
+          if (pinned is bool)
+            Align(alignment: Alignment.topRight, child: pinMenu(pinned)),
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.history_rounded,
+                  size: 48,
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.3),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  _ctrl.label('history_empty', 'No play history yet'),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleMedium?.copyWith(color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 8),
+                IconButton.filledTonal(
+                  tooltip: _ctrl.label('history_refresh', 'Refresh history'),
+                  onPressed: _ctrl.refresh,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
     return Column(
       children: [
         bounded(
@@ -414,26 +460,7 @@ class _HistoryViewState extends State<HistoryView> {
                             ),
                       icon: const Icon(Icons.sync_rounded),
                     ),
-                    if (pinned is bool)
-                      PopupMenuButton<String>(
-                        tooltip: 'More options',
-                        enabled: !_busy,
-                        onSelected: (action) => _change(
-                          action,
-                          const [],
-                          'Could not update Speed dial',
-                        ),
-                        itemBuilder: (_) => [
-                          PopupMenuItem(
-                            value: pinned ? 'unpin' : 'pin',
-                            child: Text(
-                              pinned
-                                  ? 'Unpin from Speed dial'
-                                  : 'Pin to Speed dial',
-                            ),
-                          ),
-                        ],
-                      ),
+                    if (pinned is bool) pinMenu(pinned),
                   ],
                 )
               : Row(
@@ -1079,13 +1106,14 @@ class _StatsViewState extends State<StatsView> {
                 if (st != null) ...[
                   Text(
                     st.timeMs > 0
-                        ? '$periodLabel · ${playCountLabel(st.plays)} · ${formatListeningTime(st.timeMs)} of listening'
-                        : '$periodLabel · ${playCountLabel(st.plays)}',
+                        ? '$periodLabel: ${playCountLabel(st.plays)}, ${formatListeningTime(st.timeMs)} of listening.'
+                        : '$periodLabel: ${playCountLabel(st.plays)}.',
                     style: TextStyle(fontSize: 14, color: cs.onSurfaceVariant),
                   ),
-                  const SizedBox(height: 14),
-                  if (st.songs.any((s) => s.key >= 0)) _playButtons(st),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 8),
+                  _playButtons(st),
+                  const Divider(height: 17),
+                  const SizedBox(height: 8),
                 ],
                 SizedBox(
                   height: 36,
@@ -1144,41 +1172,105 @@ class _StatsViewState extends State<StatsView> {
                     ),
                   )
                 else ...[
-                  if (st.songs.isNotEmpty) ...[
+                  ...[
                     _sectionHeader(
                       cs,
                       '${st.trackCount} tracks',
                       _StatsDetail.tracks,
                     ),
                     const SizedBox(height: 10),
-                    SizedBox(
-                      height: 204,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: st.songs.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 12),
-                        itemBuilder: (context, i) {
-                          final s = st.songs[i];
-                          return _songMenu(
-                            ctrl,
-                            context,
-                            s.key,
-                            fallback: () => _searchSong(s),
-                            title: s.title,
-                            _StatsCardTile(
+                    if (st.songs.isEmpty)
+                      _noData(cs)
+                    else
+                      SizedBox(
+                        height: 204,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: st.songs.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(width: 12),
+                          itemBuilder: (context, i) {
+                            final s = st.songs[i];
+                            return _songMenu(
+                              ctrl,
+                              context,
+                              s.key,
+                              fallback: () => _searchSong(s),
+                              title: s.title,
+                              _StatsCardTile(
+                                width: 148,
+                                onTap: () => _playSong(s),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    MetrolistArtwork(
+                                      url: s.art,
+                                      size: 148,
+                                      radius: 16,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      '${i + 1}. ${s.title}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Text(
+                                      s.playTimeMs > 0
+                                          ? '${playCountLabel(s.playCount)} · ${formatStatsDuration(s.playTimeMs)}'
+                                          : playCountLabel(s.playCount),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    const SizedBox(height: 18),
+                  ],
+                  ...[
+                    _sectionHeader(
+                      cs,
+                      '${st.albumCount} albums',
+                      _StatsDetail.albums,
+                    ),
+                    const SizedBox(height: 10),
+                    if (st.albums.isEmpty)
+                      _noData(cs)
+                    else
+                      SizedBox(
+                        height: 204,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: st.albums.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(width: 12),
+                          itemBuilder: (context, i) {
+                            final a = st.albums[i];
+                            final tile = _StatsCardTile(
                               width: 148,
-                              onTap: () => _playSong(s),
+                              onTap: () => _openItem('album', a.id, a.title),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   MetrolistArtwork(
-                                    url: s.art,
+                                    url: a.art,
                                     size: 148,
                                     radius: 16,
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    '${i + 1}. ${s.title}',
+                                    '${i + 1}. ${a.title}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -1187,9 +1279,9 @@ class _StatsViewState extends State<StatsView> {
                                     ),
                                   ),
                                   Text(
-                                    s.playTimeMs > 0
-                                        ? '${playCountLabel(s.playCount)} · ${formatStatsDuration(s.playTimeMs)}'
-                                        : playCountLabel(s.playCount),
+                                    a.artist.isNotEmpty
+                                        ? '${playCountLabel(a.playCount)} · ${a.artist}'
+                                        : playCountLabel(a.playCount),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -1199,133 +1291,81 @@ class _StatsViewState extends State<StatsView> {
                                   ),
                                 ],
                               ),
-                            ),
-                          );
-                        },
+                            );
+                            return _itemMenu(
+                              context,
+                              'album',
+                              a.id,
+                              a.title,
+                              a.art,
+                              tile,
+                            );
+                          },
+                        ),
                       ),
-                    ),
                     const SizedBox(height: 18),
                   ],
-                  if (st.albums.isNotEmpty) ...[
-                    _sectionHeader(
-                      cs,
-                      '${st.albumCount} albums',
-                      _StatsDetail.albums,
-                    ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      height: 204,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: st.albums.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 12),
-                        itemBuilder: (context, i) {
-                          final a = st.albums[i];
-                          final tile = _StatsCardTile(
-                            width: 148,
-                            onTap: () => _openItem('album', a.id, a.title),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                MetrolistArtwork(
-                                  url: a.art,
-                                  size: 148,
-                                  radius: 16,
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  '${i + 1}. ${a.title}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                Text(
-                                  a.artist.isNotEmpty
-                                      ? '${playCountLabel(a.playCount)} · ${a.artist}'
-                                      : playCountLabel(a.playCount),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                          return _itemMenu(
-                            context,
-                            'album',
-                            a.id,
-                            a.title,
-                            a.art,
-                            tile,
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                  ],
-                  if (st.artists.isNotEmpty) ...[
+                  ...[
                     _sectionHeader(
                       cs,
                       '${st.artistCount} artists',
                       _StatsDetail.artists,
                     ),
                     const SizedBox(height: 10),
-                    SizedBox(
-                      height: 184,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: st.artists.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 14),
-                        itemBuilder: (context, i) {
-                          final a = st.artists[i];
-                          final tile = _StatsCardTile(
-                            width: 132,
-                            onTap: () => _openItem('artist', a.id, a.title),
-                            child: Column(
-                              children: [
-                                MetrolistArtwork(
-                                  url: a.art,
-                                  size: 124,
-                                  circle: true,
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  '${i + 1}. ${a.title}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
+                    if (st.artists.isEmpty)
+                      _noData(cs)
+                    else
+                      SizedBox(
+                        height: 184,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: st.artists.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(width: 14),
+                          itemBuilder: (context, i) {
+                            final a = st.artists[i];
+                            final tile = _StatsCardTile(
+                              width: 132,
+                              onTap: () => _openItem('artist', a.id, a.title),
+                              child: Column(
+                                children: [
+                                  MetrolistArtwork(
+                                    url: a.art,
+                                    size: 124,
+                                    circle: true,
                                   ),
-                                ),
-                                Text(
-                                  playCountLabel(a.playCount),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: cs.onSurfaceVariant,
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '${i + 1}. ${a.title}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
-                                ),
-                              ],
-                            ),
-                          );
-                          return _itemMenu(
-                            context,
-                            'artist',
-                            a.id,
-                            a.title,
-                            a.art,
-                            tile,
-                          );
-                        },
+                                  Text(
+                                    playCountLabel(a.playCount),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                            return _itemMenu(
+                              context,
+                              'artist',
+                              a.id,
+                              a.title,
+                              a.art,
+                              tile,
+                            );
+                          },
+                        ),
                       ),
-                    ),
                     const SizedBox(height: 22),
                   ],
                   Text(
@@ -1365,13 +1405,13 @@ class _StatsViewState extends State<StatsView> {
                     const SizedBox(height: 18),
                   ],
                   StatsBarChart(
-                    title: 'Daily activity',
+                    title: 'Activity',
                     buckets: st.daily,
                     formatLabel: formatDayBucket,
                   ),
                   const SizedBox(height: 18),
                   StatsBarChart(
-                    title: 'Hourly activity',
+                    title: 'Listening habits',
                     buckets: fillHours(st.hourly),
                     formatLabel: formatHourBucket,
                   ),
@@ -1384,23 +1424,44 @@ class _StatsViewState extends State<StatsView> {
     );
   }
 
-  Widget _playButtons(StatsData st) => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      FilledButton.icon(
-        onPressed: ctrl.pageLoading ? null : () => _playAll(st),
-        icon: const Icon(Icons.play_arrow_rounded),
-        label: const Text('Play all'),
-      ),
-      FilledButton.tonalIcon(
-        onPressed: ctrl.pageLoading
-            ? null
-            : () => ctrl.send('shuffleAll ${ctrl.requestId}'),
-        icon: const Icon(Icons.shuffle_rounded),
-        label: Text(ctrl.label('shuffle', 'Shuffle')),
-      ),
-    ],
+  Widget _playButtons(StatsData st) {
+    final playable = st.songs.any((s) => s.key >= 0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 56,
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(shape: const StadiumBorder()),
+            onPressed: ctrl.pageLoading || !playable
+                ? null
+                : () => ctrl.send('shuffleAll ${ctrl.requestId}'),
+            icon: const Icon(Icons.shuffle_rounded),
+            label: Text(
+              ctrl.label('shuffle', 'Shuffle'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+        ),
+        if (playable)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.tonalIcon(
+                onPressed: ctrl.pageLoading ? null : () => _playAll(st),
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text('Play all'),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _noData(ColorScheme cs) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Text('No data', style: TextStyle(color: cs.onSurfaceVariant)),
   );
 
   Widget _sectionHeader(ColorScheme cs, String title, _StatsDetail detail) =>
@@ -1418,10 +1479,11 @@ class _StatsViewState extends State<StatsView> {
                 ),
               ),
             ),
-            TextButton(
+            IconButton.filled(
               key: ValueKey('see_all_${detail.name}'),
+              tooltip: 'See all',
               onPressed: () => setState(() => _detail = detail),
-              child: const Text('See all'),
+              icon: const Icon(Icons.chevron_right_rounded),
             ),
           ],
         ),
@@ -1802,7 +1864,7 @@ class _StatsSummaryGridState extends State<_StatsSummaryGrid>
                     Expanded(
                       child: _summaryCell(
                         cs,
-                        'Listening time',
+                        'Time',
                         st.timeMs > 0 ? formatListeningTime(timeMs) : 'No data',
                       ),
                     ),

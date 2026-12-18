@@ -64,10 +64,10 @@ void main() {
         ],
       );
     await pump(tester, LibraryView(ctrl: ctrl, compact: false));
-    for (final title in ['My Top 100', 'Cached', 'Uploaded', 'Night album']) {
+    for (final title in ['My top 100', 'Cached', 'Uploaded', 'Night album']) {
       expect(find.text(title), findsOneWidget);
     }
-    await tester.tap(find.text('My Top 100'));
+    await tester.tap(find.text('My top 100'));
     expect(ctrl.route, 'top100');
     expect(ctrl.commands.last, 'view 8 top100');
   });
